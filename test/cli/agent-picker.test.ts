@@ -1,12 +1,12 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { existsSync, mkdirSync, utimesSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, utimesSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { runPicker } from '../../src/cli/app.mts';
 import { scriptedKeys } from '../helpers/scripted-keys.ts';
 import { localConfigPath, writeLocalConfig, type LocalConfig } from '../../src/local/config.mts';
 import { STARTER } from '../helpers/fixtures.ts';
 import { unstyled } from '../../src/core/style.mts';
-import { cleanDirs, cli, tenv, type Env } from '../helpers/env.ts';
+import { cleanDirs, cli, tenv, tmp, type Env } from '../helpers/env.ts';
 import { COMMANDS } from '../../src/cli/commands.mts';
 import { rememberAgentRun } from '../../src/agents/last-run.mts';
 import { savePhantomSignIn } from '../../src/agents/phantom-key.mts';
@@ -366,7 +366,12 @@ describe('phantom alone, without a terminal', () => {
   afterEach(() => cleanDirs());
 
   it('prints the way in: pi, opencode, claude, codex, settings and report, each a command the CLI has', async () => {
-    const r = await cli([], tenv());
+    const bin = tmp('phantom-picker-bin-');
+    for (const name of ['pi', 'opencode', 'claude', 'codex']) {
+      writeFileSync(path.join(bin, name), '#!/bin/sh\n');
+      chmodSync(path.join(bin, name), 0o755);
+    }
+    const r = await cli([], tenv({ PATH: `${bin}:/usr/bin:/bin` }));
     expect(r.code).toBe(0);
     const named = new Set([...r.out.matchAll(/\bphantom ([a-z]+)/g)].map((m) => m[1]));
     expect([...named].sort()).toEqual(['claude', 'codex', 'opencode', 'pi', 'report', 'settings']);
