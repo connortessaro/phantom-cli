@@ -4,7 +4,7 @@ Route your coding agents to your own accounts. Phantom picks **Standard** or **F
 
 ![Phantom CLI walkthrough](docs/walkthrough.gif)
 
-[Full video (MP4)](docs/walkthrough.mp4) · [Phantom](https://phantom.codes) · [phantom-mcp](https://github.com/connortessaro/phantom-mcp) · [Releases](https://github.com/connortessaro/phantom-cli/releases)
+[Phantom](https://phantom.codes) · [phantom-mcp](https://github.com/connortessaro/phantom-mcp) · [Releases](https://github.com/connortessaro/phantom-cli/releases)
 
 ## Install
 
@@ -14,11 +14,10 @@ curl -fsSL https://phantom.codes/install | sh
 
 ## Walkthrough
 
-The demo is recorded from the real CLI with a seeded local state (sample keys and request log), then composed with [Remotion](video/) from `tui-test` screenshots. Regenerate it with:
+The demo is recorded directly with `tui-test` from the real CLI with a seeded local state (sample keys and request log). Regenerate it with:
 
 ```sh
-./docs/walkthrough/record-scenes.sh
-cd video && pnpm install && pnpm render
+./docs/walkthrough/record-gif.sh
 ```
 
 ### What you are looking at
