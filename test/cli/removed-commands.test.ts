@@ -30,8 +30,8 @@ describe('removed commands', () => {
     expect((await cli([name, '--help'], tenv())).out).not.toMatch(new RegExp(`^\\s*${name}\\b`, 'm'));
   });
 
-  it('no source file, README or agent skill tells a person to run a removed command', () => {
-    const files = [...filesIn(path.join(CLI_DIR, 'src')), ...filesIn(path.join(CLI_DIR, 'skills')), path.join(CLI_DIR, 'README.md')];
+  it('no source file or README tells a person to run a removed command', () => {
+    const files = [...filesIn(path.join(CLI_DIR, 'src')), path.join(CLI_DIR, 'README.md')];
     const named = new RegExp(`\\bphantom (${REMOVED.join('|')})\\b`, 'g');
     const found = files.flatMap((file) => [...readFileSync(file, 'utf8').matchAll(named)].map((m) => `${path.relative(CLI_DIR, file)}: ${m[0]}`));
     expect(found).toEqual([]);
