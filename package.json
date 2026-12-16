@@ -10,8 +10,6 @@
     "inference",
     "cli",
     "openai-compatible",
-    "pi-package",
-    "agent-skill",
     "claude-code",
     "codex",
     "opencode",
@@ -41,11 +39,6 @@
     "typecheck": "tsc -p . --noEmit && tsc -p tsconfig.binary.json",
     "build:binary": "node scripts/build-binary.mjs",
     "smoke:binary": "node scripts/smoke-binary.mjs"
-  },
-  "pi": {
-    "skills": [
-      "./skills"
-    ]
   },
   "bugs": {
     "url": "https://github.com/connortessaro/phantom/issues"
