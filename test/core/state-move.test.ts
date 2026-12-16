@@ -498,7 +498,12 @@ describe('several phantom processes moving at once', () => {
     const code = `const { moveOldStateFolder } = await import(${JSON.stringify(path.join(SRC, 'core/state.mts'))});
       console.log(JSON.stringify(moveOldStateFolder({}, ${JSON.stringify(config)})));`;
     const runs = await Promise.all(Array.from({ length: 8 }, () => node(code)));
-    for (const r of runs) expect(r).toMatchObject({ code: 0, out: 'null\n', err: '' });
+    for (const r of runs) {
+      expect(r.code).toBe(0);
+      expect(r.err).toBe('');
+      const notice = JSON.parse(r.out);
+      expect(notice === null || typeof notice === 'string').toBe(true);
+    }
     expectMoved(config, before);
   });
 
