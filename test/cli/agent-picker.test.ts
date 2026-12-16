@@ -371,11 +371,17 @@ describe('phantom alone, without a terminal', () => {
       writeFileSync(path.join(bin, name), '#!/bin/sh\n');
       chmodSync(path.join(bin, name), 0o755);
     }
-    const r = await cli([], tenv({ PATH: `${bin}:/usr/bin:/bin` }));
-    expect(r.code).toBe(0);
-    const named = new Set([...r.out.matchAll(/\bphantom ([a-z]+)/g)].map((m) => m[1]));
-    expect([...named].sort()).toEqual(['claude', 'codex', 'opencode', 'pi', 'report', 'settings']);
-    const names = COMMANDS.map((c) => c.name);
-    for (const word of named) expect(names).toContain(word);
+    const previousPath = process.env.PATH;
+    process.env.PATH = `${bin}:${previousPath ?? ''}`;
+    try {
+      const r = await cli([], tenv());
+      expect(r.code).toBe(0);
+      const named = new Set([...r.out.matchAll(/\bphantom ([a-z]+)/g)].map((m) => m[1]));
+      expect([...named].sort()).toEqual(['claude', 'codex', 'opencode', 'pi', 'report', 'settings']);
+      const names = COMMANDS.map((c) => c.name);
+      for (const word of named) expect(names).toContain(word);
+    } finally {
+      process.env.PATH = previousPath;
+    }
   });
 });
