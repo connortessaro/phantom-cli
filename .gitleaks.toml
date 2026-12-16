@@ -1,0 +1,9 @@
+# Secret scanning for phantom. Run: gitleaks detect -c .gitleaks.toml
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Placeholders and test fixtures"
+regexes = [
+  '''sk-phantom-\.\.\.''',
+]

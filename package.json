@@ -1,0 +1,63 @@
+{
+  "name": "@phantomcodes/cli",
+  "version": "1.11.0",
+  "description": "Starts your coding agents (pi, Codex, Claude Code) and routes their requests to your own accounts with phantom: the Vercel AI Gateway, Z.ai and your ChatGPT plan.",
+  "keywords": [
+    "phantom",
+    "api-key",
+    "agent",
+    "llm",
+    "inference",
+    "cli",
+    "openai-compatible",
+    "pi-package",
+    "agent-skill",
+    "claude-code",
+    "codex",
+    "opencode",
+    "ai-agents",
+    "router",
+    "chatgpt"
+  ],
+  "homepage": "https://phantom.codes/",
+  "repository": "git+https://github.com/connortessaro/phantom-cli.git",
+  "type": "module",
+  "private": true,
+  "engines": {
+    "node": ">=24"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/server": "^2.5.0",
+    "@phantomcodes/mcp": "github:connortessaro/phantom-mcp#890b0b4",
+    "ink": "^8.0.0",
+    "jsonc-parser": "^3.3.1",
+    "react": "^19.3.1",
+    "zod": "^4.6.6"
+  },
+  "scripts": {
+    "build": "tsc -p .",
+    "dev": "bun src/phantom.mts",
+    "test": "vitest run",
+    "typecheck": "tsc -p . --noEmit && tsc -p tsconfig.binary.json",
+    "build:binary": "node scripts/build-binary.mjs",
+    "smoke:binary": "node scripts/smoke-binary.mjs"
+  },
+  "pi": {
+    "skills": [
+      "./skills"
+    ]
+  },
+  "bugs": {
+    "url": "https://github.com/connortessaro/phantom/issues"
+  },
+  "license": "Apache-2.0",
+  "author": "Harbor Financial LLC",
+  "devDependencies": {
+    "@types/node": "^24.19.2",
+    "@types/react": "^19.3.3",
+    "@vitest/coverage-v8": "^5.0.3",
+    "ink-testing-library": "^4.0.0",
+    "typescript": "^6.0.3",
+    "vitest": "^5.0.5"
+  }
+}

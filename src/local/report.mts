@@ -1,0 +1,184 @@
+// docs: `phantom report`: reads requests.jsonl and requests.1.jsonl and sums up what phantom on this computer did, optionally since a time: requests by tier, by account and model with tokens and timings, reasons, tasks that ran on Frontier from the start, moved up to it partway or came back down and failures. Counts the log lines it couldn't read, which `phantom report` (command.mts) says on stderr
+import { existsSync, readFileSync } from 'node:fs';
+import { die } from '../core/errors.mts';
+import type { Env } from '../core/state.mts';
+import { TIERS, type Tier } from './config.mts';
+import { requestLogPaths, withCurrentNames, type Outcome, type RequestRecord } from './request-log.mts';
+
+export type Report = {
+  since: string | null;
+  requests: number;
+  from: string | null;
+  to: string | null;
+  tiers: Record<Tier, number>;
+  models: {
+    account: string;
+    model: string;
+    requests: number;
+    tokens_in: number;
+    tokens_out: number;
+    total_ms_p50: number | null;
+    total_ms_p95: number | null;
+    first_byte_ms_p50: number | null;
+  }[];
+  reasons: { reason: string; requests: number }[];
+  conversations: { count: number; started_on_frontier: number; moved_up: number; came_back_down: number };
+  failures: { outcome: Outcome; status: number | null; requests: number }[];
+};
+
+export function readRequests(env: Env): RequestRecord[] {
+  return readRequestLog(env).records;
+}
+
+export function readRequestLog(env: Env): { records: RequestRecord[]; unreadable: number } {
+  const { previous, current } = requestLogPaths(env);
+  const lines = [previous, current]
+    .filter((file) => existsSync(file))
+    .flatMap((file) => readFileSync(file, 'utf8').split('\n'))
+    .filter((line) => line.trim());
+  const records = lines.flatMap((line) => {
+    try {
+      const record: unknown = withCurrentNames(JSON.parse(line));
+      return isRecord(record) ? [record] : [];
+    } catch {
+      return [];
+    }
+  });
+  return { records, unreadable: lines.length - records.length };
+}
+
+function isRecord(value: unknown): value is RequestRecord {
+  const r = value as Partial<RequestRecord> | null;
+  return (
+    typeof r?.at === 'string' &&
+    !Number.isNaN(Date.parse(r.at)) &&
+    TIERS.includes(r.picked!) &&
+    [r.reason, r.account, r.model, r.outcome].every((field) => typeof field === 'string') &&
+    typeof r.ms?.total === 'number'
+  );
+}
+
+export function parseSince(text: string, now: Date): Date {
+  const back = /^(\d+)([hd])$/.exec(text);
+  if (back) {
+    const date = new Date(now.getTime() - Number(back[1]) * (back[2] === 'h' ? 3_600_000 : 86_400_000));
+    if (Number.isNaN(date.getTime())) die(`--since ${text} goes back further than a date can. Try a smaller number, such as 30d, or a date such as 2026-11-28.`, 'local_report_since');
+    return date;
+  }
+  const day = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text);
+  if (day) {
+    const date = new Date(`${text}T00:00:00.000Z`);
+    // 2026-02-31 parses as 3 March, so a date must come back as it was typed.
+    if (!Number.isNaN(date.getTime()) && date.toISOString().startsWith(text)) return date;
+  }
+  die('--since takes hours or days back, such as 1h, 1d or 7d, or a date such as 2026-11-28.', 'local_report_since');
+}
+
+export function summarize(all: RequestRecord[], since: Date | null): Report {
+  const records = all.filter((r) => !since || new Date(r.at) >= since).sort((a, b) => a.at.localeCompare(b.at));
+  const tiers = { standard: 0, frontier: 0 };
+  for (const r of records) tiers[r.picked]++;
+
+  const models = [...groupBy(records, (r) => `${r.account}\0${r.model}`).values()].map((group) => {
+    const totals = group.map((r) => r.ms.total);
+    const firstBytes = group.flatMap((r) => (r.ms.first_byte === null ? [] : [r.ms.first_byte]));
+    return {
+      account: group[0].account,
+      model: group[0].model,
+      requests: group.length,
+      tokens_in: sum(group.map((r) => r.tokens?.in ?? 0)),
+      tokens_out: sum(group.map((r) => r.tokens?.out ?? 0)),
+      total_ms_p50: percentile(totals, 50),
+      total_ms_p95: percentile(totals, 95),
+      first_byte_ms_p50: percentile(firstBytes, 50),
+    };
+  });
+
+  const conversations = { count: 0, started_on_frontier: 0, moved_up: 0, came_back_down: 0 };
+  for (const group of groupBy(records.filter((r) => r.conversation !== null), (r) => r.conversation!).values()) {
+    let sawStandard = false;
+    let movedUp = false;
+    let cameBack = false;
+    for (const r of group) {
+      if (r.picked === 'frontier' && sawStandard) movedUp = true;
+      if (r.picked === 'standard' && movedUp) cameBack = true;
+      if (r.picked === 'standard') sawStandard = true;
+    }
+    conversations.count++;
+    if (group[0].picked === 'frontier') conversations.started_on_frontier++;
+    if (movedUp) conversations.moved_up++;
+    if (cameBack) conversations.came_back_down++;
+  }
+
+  const failed = records.filter((r) => r.outcome !== 'ok');
+  return {
+    since: since?.toISOString() ?? null,
+    requests: records.length,
+    from: records[0]?.at ?? null,
+    to: records.at(-1)?.at ?? null,
+    tiers,
+    models: mostFirst(models, (m) => `${m.account} ${m.model}`),
+    reasons: mostFirst([...groupBy(records, (r) => r.reason)].map(([reason, group]) => ({ reason, requests: group.length })), (x) => x.reason),
+    conversations,
+    failures: mostFirst(
+      [...groupBy(failed, (r) => `${r.outcome} ${r.status}`).values()].map((group) => ({ outcome: group[0].outcome, status: group[0].status, requests: group.length })),
+      (f) => `${f.outcome} ${f.status}`,
+    ),
+  };
+}
+
+export function reportText(r: Report): string {
+  if (!r.requests) return r.since ? `No requests saved since ${readableUtcTime(r.since)}.` : 'No requests saved yet. phantom saves one line per request while it runs (phantom pi).';
+  const ms = (n: number | null) => (n === null ? 'none' : `${n.toLocaleString('en-US')} ms`);
+  const requests = (n: number) => `${n} ${n === 1 ? 'request' : 'requests'}`;
+  return [
+    `${requests(r.requests)}, from ${readableUtcTime(r.from!)} to ${readableUtcTime(r.to!)}${r.since ? ` (since ${readableUtcTime(r.since)})` : ''}.`,
+    '',
+    'Tiers',
+    `  Standard  ${requests(r.tiers.standard)}`,
+    `  Frontier  ${requests(r.tiers.frontier)}`,
+    '',
+    'By account and model',
+    ...r.models.flatMap((m) => [
+      `  ${m.model} on ${m.account}: ${requests(m.requests)}, ${m.tokens_in.toLocaleString('en-US')} tokens in, ${m.tokens_out.toLocaleString('en-US')} out`,
+      `    total time: median ${ms(m.total_ms_p50)}, 95th percentile ${ms(m.total_ms_p95)}; first byte: median ${ms(m.first_byte_ms_p50)}`,
+    ]),
+    '',
+    'Reasons',
+    ...r.reasons.map((x) => `  ${x.reason}: ${x.requests}`),
+    '',
+    `Tasks (one per message you typed): ${r.conversations.count}. ${r.conversations.started_on_frontier} ran on Frontier from the start, ${r.conversations.moved_up} moved up partway, and ${r.conversations.came_back_down} of the ones that moved up came back down to Standard.`,
+    `Failures: ${r.failures.length ? r.failures.map((f) => `${f.requests} ${f.outcome}${f.status === null ? '' : ` (${f.status})`}`).join(', ') : 'none'}.`,
+  ].join('\n');
+}
+
+const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+function readableUtcTime(iso: string): string {
+  const month = MONTH_NAMES[Number(iso.slice(5, 7)) - 1];
+  const day = Number(iso.slice(8, 10));
+  return `${month} ${day}, ${iso.slice(0, 4)} ${iso.slice(11, 16)} UTC`;
+}
+
+function groupBy<T>(items: T[], key: (item: T) => string): Map<string, T[]> {
+  const groups = new Map<string, T[]>();
+  for (const item of items) {
+    const k = key(item);
+    const group = groups.get(k);
+    if (group) group.push(item);
+    else groups.set(k, [item]);
+  }
+  return groups;
+}
+
+function mostFirst<T extends { requests: number }>(rows: T[], name: (row: T) => string): T[] {
+  return [...rows].sort((a, b) => b.requests - a.requests || name(a).localeCompare(name(b)));
+}
+
+const sum = (values: number[]) => values.reduce((a, b) => a + b, 0);
+
+function percentile(values: number[], p: number): number | null {
+  if (!values.length) return null;
+  const sorted = [...values].sort((a, b) => a - b);
+  return sorted[Math.ceil((p / 100) * sorted.length) - 1];
+}

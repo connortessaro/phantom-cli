@@ -1,0 +1,1114 @@
+import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
+import { RUN_TOKEN, recordLine } from '../helpers/record-line.ts';
+import { die } from '../../src/core/errors.mts';
+import path from 'node:path';
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { createServer, request as httpRequest, type IncomingMessage, type ServerResponse } from 'node:http';
+import { connect } from 'node:net';
+import { networkInterfaces } from 'node:os';
+import type { AddressInfo } from 'node:net';
+import { startLocalServer, type LocalServer, type LocalServerOptions } from '../../src/local/server.mts';
+import { parseLocalConfig, type LocalConfig } from '../../src/local/config.mts';
+import type { Picker, TierPick } from '../../src/local/decide.mts';
+import { requestLog, requestLogPaths, type RequestLog, type RequestRecord } from '../../src/local/request-log.mts';
+import { stateDir, type Env } from '../../src/core/state.mts';
+import { tenv, cleanDirs } from '../helpers/env.ts';
+import { VERSION } from '../../src/core/version.mts';
+import { traceLog, tracesFolder, type TraceLog } from '../../src/local/traces.mts';
+import { endpointsFor } from '../helpers/endpoints.ts';
+
+const realFetch = globalThis.fetch;
+const GATEWAY_KEY = 'planted-gateway-placeholder';
+const ZAI_KEY = 'planted-zai-placeholder';
+const PROMPT = 'PLANTED-PROMPT-TEXT fix the flux capacitor';
+
+type Seen = { path: string; headers: IncomingMessage['headers']; body: string };
+type Fake = { url: string; seen: Seen[]; answer: (res: ServerResponse, seen: Seen) => void; close(): Promise<void> };
+
+async function startFake(): Promise<Fake> {
+  const fake: Fake = {
+    url: '',
+    seen: [],
+    answer: (res) => {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ id: 'c1', choices: [{ message: { role: 'assistant', content: 'ok' } }], usage: { prompt_tokens: 12, completion_tokens: 3 } }));
+    },
+    close: () => new Promise((r) => server.close(() => r())),
+  };
+  const server = createServer((req, res) => {
+    let body = '';
+    req.on('data', (c) => (body += c));
+    req.on('end', () => {
+      const seen = { path: req.url ?? '', headers: req.headers, body };
+      fake.seen.push(seen);
+      fake.answer(res, seen);
+    });
+  });
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()));
+  fake.url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  return fake;
+}
+
+const CONFIG = {
+  accounts: { gw: { kind: 'gateway', keyEnv: 'AI_GATEWAY_API_KEY' }, zai: { kind: 'zai-coding-plan', keyEnv: 'ZAI_API_KEY' } },
+  tiers: {
+    standard: { account: 'zai', model: 'glm-5.4' },
+    frontier: { account: 'gw', model: 'anthropic/claude-sonnet-5.5' },
+  },
+};
+
+let gateway: Fake;
+let zai: Fake;
+let server: LocalServer | undefined;
+let logs: string[];
+let warnings: string[];
+let nextPick: TierPick;
+let picker: Picker;
+let env: Env;
+let requests: RequestLog;
+
+async function start(config: object = CONFIG, extra: Partial<LocalServerOptions> = {}) {
+  requests = requestLog({ env, warn: (line) => warnings.push(line) });
+  const parsed = parseLocalConfig(JSON.stringify(config)) as LocalConfig;
+  server = await startLocalServer({
+    config: parsed,
+    keys: { gw: GATEWAY_KEY, zai: ZAI_KEY },
+    endpoints: endpointsFor(parsed, env),
+    picker: (headers, messages) => picker(headers, messages),
+    token: RUN_TOKEN,
+    warn: (line) => warnings.push(line),
+    record: (r) => {
+      logs.push(recordLine(r));
+      requests.write(r);
+    },
+    ...extra,
+  });
+  return server;
+}
+
+async function saved(): Promise<RequestRecord[]> {
+  await requests.idle();
+  const file = requestLogPaths(env).current;
+  if (!existsSync(file)) return [];
+  return readFileSync(file, 'utf8').trim().split('\n').map((line) => JSON.parse(line));
+}
+
+const chat = (body: string, headers: Record<string, string> = {}, signal?: AbortSignal) =>
+  realFetch(`${server!.url}/v1/chat/completions`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${RUN_TOKEN}`, ...headers }, body, signal });
+
+const breaksMidStream = (res: ServerResponse) => {
+  res.writeHead(200, { 'content-type': 'text/event-stream' });
+  res.write('data: {"choices":[{"delta":{"content":"Hel"}}]}\n\n', () => res.socket?.destroy());
+};
+
+async function hangUpWhilePicking(body: string) {
+  let asked!: () => void;
+  let answer!: () => void;
+  const wasAsked = new Promise<void>((r) => (asked = r));
+  const mayAnswer = new Promise<void>((r) => (answer = r));
+  picker = async () => {
+    asked();
+    await mayAnswer;
+    return nextPick;
+  };
+  const before = logs.length;
+  const hangUp = new AbortController();
+  const sent = chat(body, {}, hangUp.signal).catch(() => 'hung up');
+  await wasAsked;
+  hangUp.abort();
+  await sent;
+  await new Promise((r) => setTimeout(r, 50));
+  answer();
+  await vi.waitFor(() => expect(logs.length).toBe(before + 1));
+  picker = async () => nextPick;
+}
+
+const simple = JSON.stringify({ model: 'phantom', messages: [{ role: 'user', content: PROMPT }] });
+
+beforeEach(async () => {
+  gateway = await startFake();
+  zai = await startFake();
+  logs = [];
+  warnings = [];
+  env = tenv();
+  nextPick = { tier: 'standard', reason: 'router:auto' };
+  picker = async () => nextPick;
+  globalThis.fetch = vi.fn(async (input: string | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (url.startsWith('https://ai-gateway.vercel.sh/')) return realFetch(gateway.url + new URL(url).pathname, init);
+    if (url.startsWith('https://api.z.ai/')) return realFetch(zai.url + new URL(url).pathname, init);
+    throw new Error(`unexpected fetch ${url}`);
+  }) as unknown as typeof fetch;
+});
+
+afterEach(async () => {
+  globalThis.fetch = realFetch;
+  await server?.close();
+  server = undefined;
+  await gateway.close();
+  await zai.close();
+  cleanDirs();
+});
+
+describe('local/server: where each request goes', () => {
+  it('each request goes to the tier phantom picks: Standard to its account and model, Frontier to its own', async () => {
+    await start();
+    nextPick = { tier: 'standard', reason: 'router:auto' };
+    const a = await chat(simple);
+    expect(a.status).toBe(200);
+    expect(a.headers.get('x-phantom-local-tier')).toBe('standard');
+    expect(a.headers.get('x-phantom-local-reason')).toBe('router:auto');
+    expect(a.headers.get('x-phantom-local-mode')).toBeNull();
+    expect(zai.seen).toHaveLength(1);
+    expect(zai.seen[0].path).toBe('/api/coding/paas/v4/chat/completions');
+    expect(zai.seen[0].headers.authorization).toBe(`Bearer ${ZAI_KEY}`);
+    expect(JSON.parse(zai.seen[0].body).model).toBe('glm-5.4');
+
+    nextPick = { tier: 'frontier', reason: 'said-failed' };
+    const b = await chat(simple);
+    expect(b.headers.get('x-phantom-local-tier')).toBe('frontier');
+    expect(gateway.seen).toHaveLength(1);
+    expect(gateway.seen[0].path).toBe('/v1/chat/completions');
+    expect(gateway.seen[0].headers.authorization).toBe(`Bearer ${GATEWAY_KEY}`);
+    expect(JSON.parse(gateway.seen[0].body).model).toBe('anthropic/claude-sonnet-5.5');
+    expect(logs).toEqual([
+      expect.stringMatching(/^\S+ picked=standard reason=router:auto account=zai model=glm-5\.4 status=200 tokens=12\+3 ms=\d+$/),
+      expect.stringMatching(/^\S+ picked=frontier reason=said-failed account=gw model=anthropic\/claude-sonnet-5\.5 status=200 tokens=12\+3 ms=\d+$/),
+    ]);
+  });
+
+  it('a catalog provider phantom names nowhere gets Chat Completions at its URL, with its key as a Bearer header and the body unchanged except model', async () => {
+    const deepseek = await startFake();
+    const DEEPSEEK_KEY = 'planted-deepseek-placeholder';
+    const route = globalThis.fetch;
+    globalThis.fetch = vi.fn(async (input: string | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.startsWith('https://api.deepseek.com/')) return realFetch(deepseek.url + new URL(url).pathname, init);
+      return route(input, init);
+    }) as unknown as typeof fetch;
+    const config = { accounts: { ...CONFIG.accounts, deepseek: { kind: 'deepseek', key: { from: 'saved' } } }, tiers: { ...CONFIG.tiers, standard: { account: 'deepseek', model: 'deepseek-v4-flash' } } };
+    await start(config, { keys: { deepseek: DEEPSEEK_KEY, gw: GATEWAY_KEY } });
+    const body = JSON.stringify({ model: 'phantom', messages: [{ role: 'user', content: PROMPT }], temperature: 0.2 });
+    expect((await chat(body)).status).toBe(200);
+    expect(deepseek.seen).toHaveLength(1);
+    expect(deepseek.seen[0].path).toBe('/chat/completions');
+    expect(deepseek.seen[0].headers.authorization).toBe(`Bearer ${DEEPSEEK_KEY}`);
+    expect(JSON.parse(deepseek.seen[0].body)).toEqual({ ...JSON.parse(body), model: 'deepseek-v4-flash' });
+    expect(zai.seen).toEqual([]);
+    await deepseek.close();
+  });
+
+  it('a local.json an older phantom wrote with "mode": "shadow" still sends a Standard pick to Standard', async () => {
+    await start({ ...CONFIG, mode: 'shadow' });
+    nextPick = { tier: 'standard', reason: 'router:auto' };
+    const r = await chat(simple);
+    expect(r.status).toBe(200);
+    expect(r.headers.get('x-phantom-local-tier')).toBe('standard');
+    expect(r.headers.get('x-phantom-local-mode')).toBeNull();
+    expect(zai.seen).toHaveLength(1);
+    expect(gateway.seen).toHaveLength(0);
+    expect(logs[0]).toMatch(/^\S+ picked=standard reason=router:auto account=zai model=glm-5\.4 status=200/);
+  });
+
+  it("sends none of the agent's headers: its auth, session and tool name stay on this computer", async () => {
+    await start();
+    await chat(simple, { 'x-claude-code-session-id': 's1', 'user-agent': 'opencode/1.0', 'x-api-key': 'agent-key' });
+    const h = zai.seen[0].headers;
+    expect(h['user-agent']).toMatch(/^phantom-local\//);
+    expect(h['x-claude-code-session-id']).toBeUndefined();
+    expect(h['x-api-key']).toBeUndefined();
+    expect(h.authorization).toBe(`Bearer ${ZAI_KEY}`);
+  });
+});
+
+describe('local/server: what passes through unchanged', () => {
+  it('a tool-call request reaches the account byte for byte except its model', async () => {
+    await start();
+    const sent = `{"model":  "phantom",
+  "messages":[{"role":"user","content":"run ls"},{"role":"assistant","content":null,"tool_calls":[{"id":"call_1","type":"function","function":{"name":"bash","arguments":"{\\"cmd\\":\\"ls\\"}"}}]},{"role":"tool","tool_call_id":"call_1","content":"a.txt\\n"}],
+  "tools":[{"type":"function","function":{"name":"bash","parameters":{"type":"object","properties":{"cmd":{"type":"string"}}}}}],
+  "tool_choice":"auto", "temperature": 1.0, "x_unknown": {"keep": "\\u00e9"} }`;
+    await chat(sent);
+    expect(zai.seen[0].body).toBe(sent.replace('"phantom"', '"glm-5.4"'));
+  });
+
+  it('a body with no model reaches the account with its tier\'s model added, and nothing else changed', async () => {
+    await start();
+    await chat('{"messages":[]}');
+    expect(JSON.parse(zai.seen[0].body)).toEqual({ messages: [], model: 'glm-5.4' });
+  });
+
+  it('a streamed answer comes back chunk for chunk, with its usage logged', async () => {
+    await start();
+    const chunks = [
+      'data: {"choices":[{"delta":{"content":"Hel"}}]}\n\n',
+      'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c","function":{"name":"bash","arguments":"{}"}}]}}]}\n\n',
+      'data: {"choices":[],"usage":{"prompt_tokens":40,"completion_tokens":7}}\n\n',
+      'data: [DONE]\n\n',
+    ];
+    zai.answer = (res) => {
+      res.writeHead(200, { 'content-type': 'text/event-stream', 'x-request-id': 'z1' });
+      for (const c of chunks) res.write(c);
+      res.end();
+    };
+    const r = await chat(JSON.stringify({ model: 'x', stream: true, stream_options: { include_usage: true }, messages: [{ role: 'user', content: PROMPT }] }));
+    expect(r.headers.get('content-type')).toBe('text/event-stream');
+    expect(r.headers.get('x-request-id')).toBe('z1');
+    expect(await r.text()).toBe(chunks.join(''));
+    expect(JSON.parse(zai.seen[0].body).stream).toBe(true);
+    expect(logs[0]).toMatch(/status=200 tokens=40\+7 ms=\d+$/);
+  });
+
+  it('an account that drops the connection mid-answer: the agent sees a broken answer, not a finished one', async () => {
+    await start();
+    zai.answer = breaksMidStream;
+    const r = await chat(JSON.stringify({ model: 'x', stream: true, messages: [{ role: 'user', content: PROMPT }] }));
+    expect(r.status).toBe(200);
+    await expect(r.text()).rejects.toThrow();
+    await vi.waitFor(() => expect(logs).toHaveLength(1));
+    expect(logs[0]).toMatch(/ account=zai model=glm-5\.4 status=200 stream-failed ms=\d+$/);
+  });
+});
+
+describe('local/server: when the agent hangs up', () => {
+  it('while the picker is still deciding: nothing goes to any account, and the log says client-closed', async () => {
+    await start();
+    await hangUpWhilePicking(simple);
+    expect(zai.seen).toHaveLength(0);
+    expect(gateway.seen).toHaveLength(0);
+    expect(logs[0]).toMatch(/^\S+ picked=standard reason=router:auto account=zai model=glm-5\.4 status=client-closed ms=\d+$/);
+  });
+
+  it('while the account is still thinking: client-closed', async () => {
+    await start();
+    let thinking!: () => void;
+    const asked = new Promise<void>((r) => (thinking = r));
+    let upstream: ServerResponse | undefined;
+    zai.answer = (res) => {
+      upstream = res;
+      thinking();
+    };
+    const hangUp = new AbortController();
+    const sent = chat(simple, {}, hangUp.signal).catch(() => 'hung up');
+    await asked;
+    hangUp.abort();
+    expect(await sent).toBe('hung up');
+    await vi.waitFor(async () => expect(await saved()).toHaveLength(1));
+    upstream?.end();
+    const [line] = await saved();
+    expect(line).toMatchObject({ account: 'zai', status: null, outcome: 'client-closed' });
+    expect(gateway.seen).toHaveLength(0);
+  });
+});
+
+describe('local/server: when an account says no', () => {
+  it('401 or 403: passes through unchanged and is logged with its status, with no line while the agent runs (phantom pi names it after the agent exits)', async () => {
+    await start();
+    zai.answer = (res) => {
+      res.writeHead(401, { 'content-type': 'application/json' });
+      res.end('{"error":{"message":"bad key"}}');
+    };
+    const r = await chat(simple);
+    expect(r.status).toBe(401);
+    expect(await r.text()).toBe('{"error":{"message":"bad key"}}');
+    expect(warnings).toEqual([]);
+    await vi.waitFor(async () => expect(await saved()).toEqual([expect.objectContaining({ account: 'zai', status: 401, outcome: 'upstream-error' })]));
+  });
+
+  it('masks a key pasted as an account name in the 502 text', async () => {
+    const named = 'Zx9planted0account0name0key0';
+    const config = { accounts: { [named]: CONFIG.accounts.zai, gw: CONFIG.accounts.gw }, tiers: { ...CONFIG.tiers, standard: { account: named, model: 'glm-5.4' } } };
+    await start(config, { keys: { [named]: ZAI_KEY, gw: GATEWAY_KEY } });
+    zai.answer = (res) => {
+      res.writeHead(401, { 'content-type': 'application/json' });
+      res.end('{}');
+    };
+    await (await chat(simple)).text();
+    expect(warnings.join('\n')).not.toContain(named);
+    await zai.close();
+    const r = await chat(simple);
+    expect(r.status).toBe(502);
+    expect(await r.text()).toContain('could not reach account \\"Zx9p****\\"');
+    expect(warnings.join('\n')).not.toContain(named);
+    zai = await startFake();
+  });
+
+  it.each([500, 503])('returns %i from the selected provider', async (status) => {
+    await start();
+    zai.answer = (res) => {
+      res.writeHead(status, { 'content-type': 'application/json' });
+      res.end('{"error":{"message":"slow down"}}');
+    };
+    const r = await chat(simple);
+    expect(r.status).toBe(status);
+    expect(await r.json()).toEqual({ error: { message: 'slow down' } });
+    expect(zai.seen).toHaveLength(1);
+    expect(gateway.seen).toHaveLength(0);
+    const [line] = await saved();
+    expect(line).toMatchObject({ account: 'zai', model: 'glm-5.4', status, outcome: 'upstream-error' });
+  });
+
+  it('429: answers from the selected provider and tries no other account', async () => {
+    await start();
+    zai.answer = (res) => {
+      res.writeHead(429, { 'content-type': 'application/json' });
+      res.end('{"error":{"message":"slow down"}}');
+    };
+    const r = await chat(simple);
+    expect(r.status).toBe(429);
+    expect((await r.json()).error.message).toContain('slow down');
+    expect(zai.seen).toHaveLength(1);
+    expect(gateway.seen).toHaveLength(0);
+    const [line] = await saved();
+    expect(line).toMatchObject({ account: 'zai', model: 'glm-5.4', status: 429, outcome: 'upstream-error' });
+  });
+
+  it('429 with no Retry-After: answers at once with what the account said', async () => {
+    const waits: number[] = [];
+    await start(CONFIG, { wait: async (ms) => void waits.push(ms) });
+    zai.answer = (res) => {
+      res.writeHead(429);
+      res.end('limit');
+    };
+    const r = await chat(simple);
+    expect(r.status).toBe(429);
+    expect((await r.json()).error.message).toContain('limit');
+    expect(zai.seen).toHaveLength(1);
+    expect(waits).toEqual([]);
+  });
+
+  it("Z.ai's plan at its limit: the agent's error and pi's footer say which tier and account, and when Z.ai says it resets", async () => {
+    const waits: number[] = [];
+    await start(CONFIG, { wait: async (ms) => void waits.push(ms) });
+    zai.answer = (res) => {
+      res.writeHead(429, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ error: { code: '1308', message: 'Usage limit reached for 5 hour. Your limit will reset at 2026-12-07 15:00:00' } }));
+    };
+    const r = await chat(simple);
+    expect(r.status).toBe(429);
+    const { error } = await r.json();
+    expect(error.code).toBe('1308');
+    expect(error.message).toContain('Standard');
+    expect(error.message).toContain('2026-12-07 15:00:00');
+    expect(r.headers.get('x-phantom-local-notice')).toContain('2026-12-07 15:00:00');
+    expect(waits).toEqual([]);
+    expect(gateway.seen).toHaveLength(0);
+    const [line] = await saved();
+    expect(line).toMatchObject({ account: 'zai', status: 429, outcome: 'upstream-error', code: '1308' });
+  });
+
+  it('429 with a Retry-After longer than a minute: answers at once, keeps the header, and says how long', async () => {
+    const waits: number[] = [];
+    await start(CONFIG, { wait: async (ms) => void waits.push(ms) });
+    zai.answer = (res) => {
+      res.writeHead(429, { 'retry-after': '7200' });
+      res.end();
+    };
+    const r = await chat(simple);
+    expect(r.status).toBe(429);
+    expect(r.headers.get('retry-after')).toBe('7200');
+    expect((await r.json()).error.message).toContain('2 hours');
+    expect(zai.seen).toHaveLength(1);
+    expect(waits).toEqual([]);
+  });
+
+  it("Phantom AI's free daily cap: its own error reaches the agent unchanged, and pi's footer shows it", async () => {
+    const phantomError = { error: { message: 'Free models allow 200 requests a day per workspace through coding agents.', type: 'rate_limit_error', code: 'free_daily_cap' } };
+    globalThis.fetch = (async (input: string | URL, init?: RequestInit) =>
+      String(input).startsWith('https://phantom.test/')
+        ? new Response(JSON.stringify(phantomError), { status: 429, headers: { 'content-type': 'application/json', 'retry-after': '36000' } })
+        : realFetch(input, init)) as typeof fetch;
+    const config = { ...CONFIG, accounts: { ...CONFIG.accounts, phantom: { kind: 'phantom' } }, tiers: { ...CONFIG.tiers, standard: { account: 'phantom', model: 'phantom:free' } } };
+    await start(config, { phantom: { baseUrl: 'https://phantom.test/v1', key: () => 'planted-phantom-placeholder' } });
+    const r = await chat(simple);
+    expect(r.status).toBe(429);
+    expect(r.headers.get('retry-after')).toBe('36000');
+    expect(await r.json()).toEqual(phantomError);
+    expect(r.headers.get('x-phantom-local-notice')).toContain(phantomError.error.message);
+  });
+
+  it('a Phantom AI answer that is not streamed has no 30-second deadline: a slow Frontier answer still reaches the agent', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'], shouldAdvanceTime: true });
+    try {
+      let release!: () => void;
+      let asked!: () => void;
+      const wasAsked = new Promise<void>((r) => (asked = r));
+      globalThis.fetch = (async (input: string | URL, init?: RequestInit) => {
+        if (!String(input).startsWith('https://phantom.test/')) return realFetch(input, init);
+        asked();
+        await new Promise<void>((resolve, reject) => {
+          release = resolve;
+          init?.signal?.addEventListener('abort', () => reject(init.signal!.reason));
+        });
+        return new Response(JSON.stringify({ id: 'p1', choices: [{ message: { role: 'assistant', content: 'slow but whole' } }] }), { headers: { 'content-type': 'application/json' } });
+      }) as typeof fetch;
+      const config = { ...CONFIG, accounts: { ...CONFIG.accounts, phantom: { kind: 'phantom' } }, tiers: { ...CONFIG.tiers, standard: { account: 'phantom', model: 'phantom:free' } } };
+      await start(config, { phantom: { baseUrl: 'https://phantom.test/v1', key: () => 'planted-phantom-placeholder' } });
+      const answer = chat(simple);
+      await wasAsked;
+      await vi.advanceTimersByTimeAsync(45_000);
+      release();
+      const r = await answer;
+      expect(r.status).toBe(200);
+      expect((await r.json()).choices[0].message.content).toBe('slow but whole');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('a throw inside the request handler answers 500 naming the error, and warns, instead of failing unseen', async () => {
+    picker = async () => {
+      throw new TypeError("Cannot read properties of undefined (reading 'role')");
+    };
+    await start();
+    const r = await chat(simple);
+    expect(r.status).toBe(500);
+    expect(await r.json()).toEqual({ error: { type: 'server_error', message: "phantom failed on this request (TypeError: Cannot read properties of undefined (reading 'role'))." } });
+    expect(warnings).toContain("phantom failed on a request (TypeError: Cannot read properties of undefined (reading 'role')).");
+    expect(warnings.join('\n')).not.toContain(PROMPT);
+  });
+
+  it('a Phantom key the Keychain will not give answers 503 with how to unlock it, not a sign-in prompt', async () => {
+    const config = { ...CONFIG, accounts: { ...CONFIG.accounts, phantom: { kind: 'phantom' } }, tiers: { ...CONFIG.tiers, standard: { account: 'phantom', model: 'phantom:free' } } };
+    const locked = 'state/key points to a macOS Keychain item that could not be read. If the Keychain is locked (common over SSH), run: security unlock-keychain';
+    await start(config, { phantom: { baseUrl: 'https://phantom.test/v1', key: () => die(locked, 'keychain_failed') } });
+    const r = await chat(simple);
+    expect(r.status).toBe(503);
+    expect(await r.json()).toEqual({ error: { type: 'phantom_key_unreadable', message: locked } });
+    expect(warnings).toContain(locked);
+  });
+
+  it('429 with Retry-After: waits that long, then the account answers', async () => {
+    const waits: number[] = [];
+    await start(CONFIG, { wait: async (ms) => void waits.push(ms) });
+    let tries = 0;
+    zai.answer = (res) => {
+      tries += 1;
+      if (tries === 1) {
+        res.writeHead(429, { 'retry-after': '3' });
+        res.end('limit');
+        return;
+      }
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ id: 'c2', choices: [{ message: { role: 'assistant', content: 'ok' } }] }));
+    };
+    const r = await chat(simple);
+    expect(r.status).toBe(200);
+    expect(zai.seen).toHaveLength(2);
+    expect(waits).toEqual([3000]);
+    const [line] = await saved();
+    expect(line).toMatchObject({ account: 'zai', status: 200, outcome: 'ok' });
+  });
+
+  it('Retry-After retries the selected model', async () => {
+    const waits: number[] = [];
+    await start(CONFIG, { wait: async (ms) => void waits.push(ms) });
+    let tries = 0;
+    zai.answer = (res) => {
+      tries += 1;
+      if (tries === 1) {
+        res.writeHead(429, { 'retry-after': '2' });
+        res.end('limit');
+        return;
+      }
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ id: 'c2', choices: [{ message: { role: 'assistant', content: 'ok' } }] }));
+    };
+    gateway.answer = (res) => {
+      res.writeHead(503);
+      res.end();
+    };
+    const r = await chat(simple);
+    expect(r.status).toBe(200);
+    expect(waits).toEqual([2000]);
+    expect(zai.seen).toHaveLength(2);
+    expect(gateway.seen).toHaveLength(0);
+  });
+
+  it('a hex Retry-After is not a number of seconds: no wait, passes through', async () => {
+    const waits: number[] = [];
+    await start(CONFIG, { wait: async (ms) => void waits.push(ms) });
+    zai.answer = (res) => {
+      res.writeHead(429, { 'retry-after': '0x3c' });
+      res.end('limit');
+    };
+    const r = await chat(simple);
+    expect(r.status).toBe(429);
+    expect(zai.seen).toHaveLength(1);
+    expect(waits).toEqual([]);
+  });
+
+  it('429 with Retry-After every time: waits once, then passes the last one through', async () => {
+    const waits: number[] = [];
+    await start(CONFIG, { wait: async (ms) => void waits.push(ms) });
+    zai.answer = (res) => {
+      res.writeHead(429, { 'retry-after': '3' });
+      res.end('limit');
+    };
+    const r = await chat(simple);
+    expect(r.status).toBe(429);
+    expect(r.headers.get('retry-after')).toBe('3');
+    expect((await r.json()).error.message).toContain('3 seconds');
+    expect(zai.seen).toHaveLength(2);
+    expect(waits).toEqual([3000]);
+  });
+
+  it('a Retry-After over a minute is passed through without waiting', async () => {
+    const waits: number[] = [];
+    await start(CONFIG, { wait: async (ms) => void waits.push(ms) });
+    zai.answer = (res) => {
+      res.writeHead(429, { 'retry-after': '300' });
+      res.end('limit');
+    };
+    const r = await chat(simple);
+    expect(r.status).toBe(429);
+    expect(r.headers.get('retry-after')).toBe('300');
+    expect(zai.seen).toHaveLength(1);
+    expect(waits).toEqual([]);
+  });
+
+  it('the agent hangs up during the wait: the wait ends and there is no second try', async () => {
+    const waits: number[] = [];
+    await start(CONFIG, {
+      wait: (ms, signal) =>
+        new Promise<void>((resolve) => {
+          waits.push(ms);
+          signal.addEventListener('abort', () => resolve(), { once: true });
+        }),
+    });
+    zai.answer = (res) => {
+      res.writeHead(429, { 'retry-after': '30' });
+      res.end('limit');
+    };
+    const hangUp = new AbortController();
+    const sent = chat(simple, {}, hangUp.signal).catch(() => 'hung up');
+    await vi.waitFor(() => expect(waits).toEqual([30_000]));
+    hangUp.abort();
+    await sent;
+    await vi.waitFor(async () => expect(await saved()).toHaveLength(1));
+    expect(zai.seen).toHaveLength(1);
+    expect((await saved())[0]).toMatchObject({ outcome: 'client-closed', status: null });
+  });
+
+  describe('an account that is not reached names why', () => {
+    const offline = (code: string) => new TypeError('fetch failed', { cause: Object.assign(new Error(`connect ${code}`), { code }) });
+
+    function failUpstream(host: string, error: Error) {
+      const redirecting = globalThis.fetch;
+      globalThis.fetch = vi.fn(async (input: string | URL, init?: RequestInit) => {
+        if (String(input).startsWith(`https://${host}/`)) throw error;
+        return redirecting(input, init);
+      }) as unknown as typeof fetch;
+    }
+
+    it("the network reason reaches the log, 502 response, and notice", async () => {
+      await start();
+      failUpstream('api.z.ai', offline('ENOTFOUND'));
+      const r = await chat(simple);
+      expect(r.status).toBe(502);
+      expect((await r.json()).error.message).toBe('phantom could not reach account "zai" (ENOTFOUND).');
+      expect(r.headers.get('x-phantom-local-notice')).toBe(
+        "phantom: Standard (glm-5.4 on zai) couldn't be reached (ENOTFOUND).",
+      );
+      const [line] = await saved();
+      expect(line).toMatchObject({ account: 'zai', code: 'ENOTFOUND', status: null, outcome: 'unreachable' });
+      expect(gateway.seen).toHaveLength(0);
+      expect(logs[0]).toContain('code=ENOTFOUND');
+    });
+
+    it.each([
+      ['no cause at all', new TypeError('fetch failed')],
+      ['a cause code that is not a plain token', offline('not a code: really')],
+    ])('%s: the error name stands, and no code is logged', async (_name, error) => {
+      await start();
+      failUpstream('api.z.ai', error);
+      const r = await chat(simple);
+      expect(r.status).toBe(502);
+      expect((await r.json()).error.message).toBe('phantom could not reach account "zai" (TypeError).');
+      expect(r.headers.get('x-phantom-local-notice')).toBe("phantom: Standard (glm-5.4 on zai) couldn't be reached.");
+      const [line] = await saved();
+      expect(line.code).toBeUndefined();
+      expect(line.because).toBeUndefined();
+    });
+  });
+});
+
+describe("local/server: an image no tier's model reads", () => {
+  const image = { type: 'image_url', image_url: { url: 'data:image/png;base64,AAAA' } };
+
+  it('the account gets a note in place of each new image, so the model says it could not look and answers from the text', async () => {
+    await start(CONFIG, { targetReadsImages: async () => false });
+    nextPick = { tier: 'standard', reason: 'router:auto' };
+    const r = await chat(JSON.stringify({ messages: [{ role: 'user', content: [{ type: 'text', text: 'what is this' }, image] }] }));
+    expect(r.status).toBe(200);
+    const sent = JSON.parse(zai.seen[0].body);
+    expect(sent.model).toBe('glm-5.4');
+    expect(sent.messages[0].content).toEqual([{ type: 'text', text: 'what is this' }, { type: 'text', text: expect.stringMatching(/models don't have vision/) }]);
+    expect(zai.seen[0].body).not.toContain('base64');
+    expect(r.headers.get('x-phantom-local-notice')).toBe("phantom: glm-5.4 on zai can't read images, so it was told it can't see your image and answered from your text.");
+  });
+
+  it('an image a model reads goes to the account as it came', async () => {
+    await start(CONFIG, { targetReadsImages: async () => true });
+    nextPick = { tier: 'standard', reason: 'image' };
+    await chat(JSON.stringify({ messages: [{ role: 'user', content: [{ type: 'text', text: 'what is this' }, image] }] }));
+    expect(JSON.parse(zai.seen[0].body).messages[0].content[1]).toEqual(image);
+  });
+});
+
+describe("local/server: what pi's footer shows for each answer", () => {
+  it('a plain answer: a status line naming who answered, and no notice', async () => {
+    await start();
+    nextPick = { tier: 'frontier', reason: 'said-failed' };
+    const r = await chat(simple);
+    expect(r.headers.get('x-phantom-local-status')).toBe('phantom: Frontier, anthropic/claude-sonnet-5.5 on gw, you said it failed');
+    expect(r.headers.get('x-phantom-local-notice')).toBeNull();
+  });
+
+  it("an account's error answer and phantom's own 502 both carry a notice", async () => {
+    await start();
+    zai.answer = (res) => {
+      res.writeHead(500);
+      res.end();
+    };
+    const piped = await chat(simple);
+    expect(piped.headers.get('x-phantom-local-notice')).toBe('phantom: Standard (glm-5.4 on zai) answered 500.');
+
+    await zai.close();
+    const unreachable = await chat(simple);
+    expect(unreachable.status).toBe(502);
+    expect(unreachable.headers.get('x-phantom-local-notice')).toBe("phantom: Standard (glm-5.4 on zai) couldn't be reached (ECONNREFUSED).");
+    zai = await startFake();
+  });
+});
+
+describe('local/server: who may call it', () => {
+  it('listens on 127.0.0.1 only', async () => {
+    const s = await start();
+    expect(s.url).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
+    const port = Number(new URL(s.url).port);
+    const lan = Object.values(networkInterfaces()).flat().find((i) => i && i.family === 'IPv4' && !i.internal)?.address;
+    if (lan) {
+      const refused = await new Promise<boolean>((resolve) => {
+        const socket = connect(port, lan);
+        socket.once('connect', () => {
+          socket.destroy();
+          resolve(false);
+        });
+        socket.once('error', () => resolve(true));
+      });
+      expect(refused).toBe(true);
+    }
+  });
+
+  it('refuses another Host (DNS rebinding) and any web page (Origin)', async () => {
+    const s = await start();
+    const raw = (headers: Record<string, string>) =>
+      new Promise<number>((resolve, reject) => {
+        const req = httpRequest({ host: '127.0.0.1', port: new URL(s.url).port, path: '/v1/chat/completions', method: 'POST', headers: { authorization: `Bearer ${RUN_TOKEN}`, ...headers } }, (res) => {
+          res.resume();
+          resolve(res.statusCode ?? 0);
+        });
+        req.on('error', reject);
+        req.end(simple);
+      });
+    expect(await raw({ host: 'evil.example' })).toBe(403);
+    expect(await raw({ host: `127.0.0.1:${new URL(s.url).port}`, origin: 'https://evil.example' })).toBe(403);
+    expect(zai.seen).toHaveLength(0);
+  });
+
+  it('serves a request addressed to localhost:<port> as well as 127.0.0.1', async () => {
+    const s = await start();
+    const status = await new Promise<number>((resolve, reject) => {
+      const req = httpRequest({ host: '127.0.0.1', port: new URL(s.url).port, path: '/v1/chat/completions', method: 'POST', headers: { host: `localhost:${new URL(s.url).port}`, authorization: `Bearer ${RUN_TOKEN}` } }, (res) => {
+        res.resume();
+        resolve(res.statusCode ?? 0);
+      });
+      req.on('error', reject);
+      req.end(simple);
+    });
+    expect(status).toBe(200);
+    expect(zai.seen).toHaveLength(1);
+  });
+
+  it("with a run's token, serves only requests that carry it, and the token reaches no log, account or answer", async () => {
+    const token = 'planted-run-token-placeholder';
+    await start(CONFIG, { token });
+    const asked = (headers: Record<string, string>) => chat(simple, headers);
+    const refused = await asked({ authorization: 'Bearer not-the-token' });
+    expect(refused.status).toBe(401);
+    expect(await refused.text()).not.toContain(token);
+    expect((await realFetch(`${server!.url}/v1/chat/completions`, { method: 'POST', body: simple })).status).toBe(401);
+    expect((await realFetch(`${server!.url}/v1/models`)).status).toBe(401);
+    expect(zai.seen).toHaveLength(0);
+    expect(await saved()).toEqual([]);
+
+    const served = await asked({ authorization: `Bearer ${token}` });
+    expect(served.status).toBe(200);
+    expect(await served.text()).not.toContain(token);
+    expect((await realFetch(`${server!.url}/v1/models`, { headers: { authorization: `Bearer ${token}` } })).status).toBe(200);
+    expect(zai.seen).toHaveLength(1);
+    const file = requestLogPaths(env).current;
+    await requests.idle();
+    expect(JSON.stringify([logs, warnings, zai.seen, readFileSync(file, 'utf8')])).not.toContain(token);
+  });
+
+  it('answers 413 to a body over 32 MB, and sends nothing to any account', async () => {
+    await start();
+    const big = JSON.stringify({ model: 'phantom', messages: [{ role: 'user', content: 'x'.repeat(32 * 1024 * 1024) }] });
+    const r = await chat(big);
+    expect(r.status).toBe(413);
+    expect((await r.json()).error.message).toMatch(/32 MB/);
+    expect(zai.seen).toHaveLength(0);
+    expect((await chat(simple)).status).toBe(200);
+  });
+
+  it('lists phantom as its model, refuses a body that is not JSON, and 404s anything else', async () => {
+    await start();
+    const models = await (await realFetch(`${server!.url}/v1/models`, { headers: { authorization: `Bearer ${RUN_TOKEN}` } })).json();
+    expect(models.data.map((m: { id: string }) => m.id)).toEqual(['phantom']);
+    expect((await chat('not json')).status).toBe(400);
+    expect((await chat('[1]')).status).toBe(400);
+    expect((await realFetch(`${server!.url}/v1/embeddings`, { method: 'POST', headers: { authorization: `Bearer ${RUN_TOKEN}` }, body: '{}' })).status).toBe(404);
+  });
+});
+
+describe('local/server: never prints a key or the prompt', () => {
+  it('logs, warnings and its own error answers hold neither, across success, refusal, failure, a broken stream and a hang-up', async () => {
+    await start();
+    const answers: string[] = [];
+    const body = JSON.stringify({ model: 'phantom', messages: [{ role: 'user', content: PROMPT }] });
+    answers.push(await (await chat(body)).text());
+    zai.answer = (res) => {
+      res.writeHead(403);
+      res.end('{}');
+    };
+    answers.push(await (await chat(body)).text());
+    await zai.close();
+    await gateway.close();
+    answers.push(await (await chat(body)).text());
+    answers.push(await (await chat(`{"messages": "${PROMPT}" `)).text());
+    gateway = await startFake();
+    zai = await startFake();
+    zai.answer = breaksMidStream;
+    await chat(body)
+      .then((r) => r.text())
+      .catch(() => '');
+    await vi.waitFor(() => expect(logs.length).toBe(4));
+    await hangUpWhilePicking(body);
+    await requests.idle();
+    const file = readFileSync(requestLogPaths(env).current, 'utf8');
+    expect(file.trim().split('\n')).toHaveLength(5);
+    const printed = [...logs, ...warnings, ...answers.slice(1), file].join('\n');
+    expect(logs.length).toBe(5);
+    expect(printed).toMatch(/stream-failed/);
+    expect(printed).toMatch(/client-closed/);
+    for (const secret of [GATEWAY_KEY, ZAI_KEY, 'PLANTED-PROMPT-TEXT', 'whatever-the-agent-sends']) expect(printed).not.toContain(secret);
+  });
+});
+
+describe('local/server: the request log', () => {
+  const streamed = JSON.stringify({ model: 'x', stream: true, stream_options: { include_usage: true }, messages: [{ role: 'user', content: PROMPT }] });
+
+  it('an ok answer: one line with the tiers, account, model, outcome, timings and tokens, and its id in the answer header', async () => {
+    await start();
+    const r = await chat(JSON.stringify({ model: 'phantom', messages: [{ role: 'system', content: 'be brief' }, { role: 'user', content: PROMPT }] }));
+    expect(r.status).toBe(200);
+    const [line] = await saved();
+    expect(line).toEqual({
+      v: 2,
+      at: expect.stringMatching(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/),
+      id: expect.stringMatching(/^r_[0-9a-f]{8}$/),
+      run: expect.stringMatching(/^run_[0-9a-f]{8}$/),
+      phantom: VERSION,
+      sensitivity: 'balanced',
+      conversation: expect.stringMatching(/^c_[0-9a-f]{8}$/),
+      messages: 2,
+      stream: false,
+      picked: 'standard',
+      reason: 'router:auto',
+      account: 'zai',
+      model: 'glm-5.4',
+      status: 200,
+      outcome: 'ok',
+      ms: { decide: expect.any(Number), first_byte: expect.any(Number), total: expect.any(Number) },
+      tokens: { in: 12, out: 3 },
+      signals: { messages: 2, user_turns: 1, tool_calls: 0, tool_errors_last_turn: 0, images: 0, tokens_est: expect.any(Number) },
+    });
+    expect(line.ms.decide).toBeLessThanOrEqual(line.ms.first_byte!);
+    expect(line.ms.first_byte).toBeLessThanOrEqual(line.ms.total);
+    expect(r.headers.get('x-phantom-local-request-id')).toBe(line.id);
+    expect(logs[0]).toMatch(new RegExp(` ms=${line.ms.total}$`));
+  });
+
+  it('v2 fields: one run id for every request this server answers, and the sensitivity it ran with', async () => {
+    const sensitive = { ...CONFIG, sensitivity: 'strict' };
+    await start(sensitive);
+    nextPick = { tier: 'standard', reason: 'router:dimensions' };
+    await (await chat(simple)).text();
+    nextPick = { tier: 'frontier', reason: 'said-failed' };
+    await (await chat(simple)).text();
+    const [first, second] = await saved();
+    expect(first).toMatchObject({ v: 2, sensitivity: 'strict', reason: 'router:dimensions' });
+    expect(second).toMatchObject({ v: 2, sensitivity: 'strict', reason: 'said-failed' });
+    expect(second.run).toBe(first.run);
+    await server!.close();
+    await start();
+    await (await chat(simple)).text();
+    const third = (await saved())[2];
+    expect(third.run).not.toBe(first.run);
+  });
+
+  it('the same task keeps its conversation id; a new user message starts another', async () => {
+    await start();
+    const turn = (content: string) => JSON.stringify({ model: 'phantom', messages: [{ role: 'user', content }] });
+    await chat(turn('first task'), { 'x-phantom-session': 's1' });
+    await chat(turn('first task'), { 'x-phantom-session': 's1' });
+    await chat(turn('second task'), { 'x-phantom-session': 's1' });
+    await chat(JSON.stringify({ model: 'phantom', messages: [] }));
+    const [a, b, c, none] = await saved();
+    expect(a.conversation).toBe(b.conversation);
+    expect(c.conversation).not.toBe(a.conversation);
+    expect(none.conversation).toBeNull();
+    expect(none.messages).toBe(0);
+  });
+
+  it('an ok stream: stream true, with the usage its last event carried', async () => {
+    await start();
+    zai.answer = (res) => {
+      res.writeHead(200, { 'content-type': 'text/event-stream' });
+      res.write('data: {"choices":[{"delta":{"content":"Hel"}}]}\n\n');
+      res.end('data: {"choices":[],"usage":{"prompt_tokens":40,"completion_tokens":7}}\n\ndata: [DONE]\n\n');
+    };
+    const r = await chat(streamed);
+    await r.text();
+    const [line] = await saved();
+    expect(line).toMatchObject({ stream: true, status: 200, outcome: 'ok', tokens: { in: 40, out: 7 } });
+    expect(r.headers.get('x-phantom-local-request-id')).toBe(line.id);
+  });
+
+  it('a 401 from the account: upstream-error with its status, and no tokens', async () => {
+    await start();
+    zai.answer = (res) => {
+      res.writeHead(401, { 'content-type': 'application/json' });
+      res.end('{"error":{"message":"bad key"}}');
+    };
+    const r = await chat(simple);
+    await r.text();
+    const [line] = await saved();
+    expect(line).toMatchObject({ account: 'zai', status: 401, outcome: 'upstream-error', tokens: null });
+    expect(r.headers.get('x-phantom-local-request-id')).toBe(line.id);
+  });
+
+  it('an account that drops the stream: stream-failed, with the status it had sent', async () => {
+    await start();
+    zai.answer = breaksMidStream;
+    await chat(streamed)
+      .then((r) => r.text())
+      .catch(() => '');
+    await vi.waitFor(async () => expect(await saved()).toHaveLength(1));
+    const [line] = await saved();
+    expect(line).toMatchObject({ status: 200, outcome: 'stream-failed', tokens: null });
+    expect(line.ms.first_byte).toEqual(expect.any(Number));
+  });
+
+  it('the agent hangs up while the picker decides: client-closed, no status and no first byte', async () => {
+    await start();
+    await hangUpWhilePicking(simple);
+    const [line] = await saved();
+    expect(line).toMatchObject({ account: 'zai', model: 'glm-5.4', status: null, outcome: 'client-closed', tokens: null });
+    expect(line.ms.first_byte).toBeNull();
+  });
+
+  it('the agent hangs up mid-answer: client-closed, with the status the account sent', async () => {
+    await start();
+    let upstream: ServerResponse | undefined;
+    zai.answer = (res) => {
+      upstream = res;
+      res.writeHead(200, { 'content-type': 'text/event-stream' });
+      res.write('data: {"choices":[{"delta":{"content":"Hel"}}]}\n\n');
+    };
+    const hangUp = new AbortController();
+    const r = await chat(streamed, {}, hangUp.signal);
+    await r.body!.getReader().read();
+    hangUp.abort();
+    await vi.waitFor(async () => expect(await saved()).toHaveLength(1));
+    upstream?.end();
+    const [line] = await saved();
+    expect(line).toMatchObject({ status: 200, outcome: 'client-closed' });
+  });
+
+  it('the agent hangs up right after [DONE], before the account closes its connection: ok, with the tokens', async () => {
+    await start();
+    let upstream: ServerResponse | undefined;
+    zai.answer = (res) => {
+      upstream = res;
+      res.writeHead(200, { 'content-type': 'text/event-stream' });
+      res.write('data: {"choices":[{"delta":{"content":"Hel"}}]}\n\ndata: {"choices":[],"usage":{"prompt_tokens":40,"completion_tokens":7}}\n\ndata: [DONE]\n\n');
+    };
+    const hangUp = new AbortController();
+    const r = await chat(streamed, {}, hangUp.signal);
+    const reader = r.body!.getReader();
+    const decoder = new TextDecoder();
+    let text = '';
+    while (!text.includes('data: [DONE]')) text += decoder.decode((await reader.read()).value, { stream: true });
+    hangUp.abort();
+    await vi.waitFor(async () => expect(await saved()).toHaveLength(1));
+    upstream?.end();
+    const [line] = await saved();
+    expect(line).toMatchObject({ status: 200, outcome: 'ok', tokens: { in: 40, out: 7 } });
+  });
+
+  it("an account that can't be reached: unreachable, with no status or first byte", async () => {
+    await start();
+    await zai.close();
+    await gateway.close();
+    await (await chat(simple)).text();
+    const [line] = await saved();
+    expect(line).toMatchObject({ account: 'zai', status: null, outcome: 'unreachable', tokens: null });
+    expect(line.ms.first_byte).toBeNull();
+    gateway = await startFake();
+    zai = await startFake();
+  });
+
+  it('a log that cannot be written never breaks a request, and says so once', async () => {
+    mkdirSync(stateDir(env), { recursive: true });
+    writeFileSync(path.join(stateDir(env), 'local'), '');
+    await start();
+    expect((await chat(simple)).status).toBe(200);
+    expect((await chat(simple)).status).toBe(200);
+    await requests.idle();
+    expect(warnings.filter((w) => /request log/.test(w))).toHaveLength(1);
+  });
+
+  it('the file is mode 600', async () => {
+    await start();
+    await (await chat(simple)).text();
+    await saved();
+    expect(statSync(requestLogPaths(env).current).mode & 0o777).toBe(0o600);
+  });
+});
+
+describe('local/server: traces (the full prompt and answer)', () => {
+  let traces: TraceLog;
+  const startTracing = (config: object = CONFIG, extra: Partial<LocalServerOptions> = {}) => {
+    traces = traceLog({ env, warn: (line) => warnings.push(line) });
+    return start(config, { trace: traces.write, ...extra });
+  };
+  const traced = async () => {
+    await traces.idle();
+    const folder = tracesFolder(env);
+    if (!existsSync(folder)) return [];
+    return readdirSync(folder).sort().flatMap((file) => readFileSync(path.join(folder, file), 'utf8').trim().split('\n').map((line) => JSON.parse(line)));
+  };
+
+  const toolTurn = (stream: boolean) => `{"model":"phantom","stream":${stream},${stream ? '"stream_options":{"include_usage":true},' : ''}
+    "messages":[{"role":"system","content":"You are pi."},{"role":"user","content":"${PROMPT}"},
+      {"role":"assistant","content":null,"tool_calls":[{"id":"call_1","type":"function","function":{"name":"bash","arguments":"{\\"cmd\\":\\"ls\\"}"}}]},
+      {"role":"tool","tool_call_id":"call_1","content":"a.txt\\n"}],
+    "tools":[{"type":"function","function":{"name":"bash","parameters":{"type":"object","properties":{"cmd":{"type":"string"}}}}}],
+    "tool_choice":"auto","reasoning_effort":"high","x_unknown":{"keep":"\\u00e9"}}`;
+
+  const ANSWER = {
+    reasoning: 'The file is there; read it next.',
+    text: 'Reading a.txt.',
+    tool_calls: [{ id: 'call_2', type: 'function', function: { name: 'bash', arguments: '{"cmd":"cat a.txt"}' } }],
+    usage: { prompt_tokens: 40, completion_tokens: 7, total_tokens: 47 },
+  };
+
+  it('a streamed answer: the trace holds the body pi sent and the answer pi received, reasoning and tool call included', async () => {
+    await startTracing();
+    const chunks = [
+      'data: {"choices":[{"index":0,"delta":{"role":"assistant","reasoning_content":"The file is there; "}}]}\n\n',
+      'data: {"choices":[{"index":0,"delta":{"reasoning_content":"read it next."}}]}\n\n',
+      'data: {"choices":[{"index":0,"delta":{"content":"Reading "}}]}\n\n',
+      'data: {"choices":[{"index":0,"delta":{"content":"a.txt."}}]}\n\n',
+      'data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_2","type":"function","function":{"name":"bash","arguments":"{\\"cmd\\":"}}]}}]}\n\n',
+      'data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"\\"cat a.txt\\"}"}}]},"finish_reason":"tool_calls"}]}\n\n',
+      'data: {"choices":[],"usage":{"prompt_tokens":40,"completion_tokens":7,"total_tokens":47}}\n\n',
+      'data: [DONE]\n\n',
+    ];
+    zai.answer = (res) => {
+      res.writeHead(200, { 'content-type': 'text/event-stream' });
+      for (const c of chunks) res.write(c);
+      res.end();
+    };
+    const sent = toolTurn(true);
+    const r = await chat(sent);
+    expect(await r.text()).toBe(chunks.join(''));
+    const [trace] = await traced();
+    expect(trace.request).toEqual(JSON.parse(sent));
+    expect(trace.answer).toEqual({
+      account: 'zai', model: 'glm-5.4', status: 200, outcome: 'ok',
+      text: ANSWER.text, reasoning: ANSWER.reasoning, tool_calls: ANSWER.tool_calls, finish_reason: 'tool_calls', usage: ANSWER.usage,
+      ms: expect.objectContaining({ total: expect.any(Number) }),
+    });
+    const [line] = await saved();
+    expect(trace).toMatchObject({ v: 2, id: line.id, run: line.run, conversation: line.conversation, at: line.at, decision: { picked: 'standard', reason: 'router:auto' } });
+    expect(trace.tiers).toEqual(CONFIG.tiers);
+  });
+
+  it('a whole (non-streamed) answer: the trace holds the body pi sent and the message pi received', async () => {
+    await startTracing();
+    const completion = {
+      id: 'c9', object: 'chat.completion', model: 'glm-5.4',
+      choices: [{ index: 0, message: { role: 'assistant', content: ANSWER.text, reasoning_content: ANSWER.reasoning, tool_calls: ANSWER.tool_calls }, finish_reason: 'tool_calls' }],
+      usage: ANSWER.usage,
+    };
+    zai.answer = (res) => {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify(completion));
+    };
+    const sent = toolTurn(false);
+    const got = await (await chat(sent)).json();
+    const [trace] = await traced();
+    expect(trace.request).toEqual(JSON.parse(sent));
+    const message = got.choices[0].message;
+    expect(trace.answer).toMatchObject({ text: message.content, reasoning: message.reasoning_content, tool_calls: message.tool_calls, finish_reason: got.choices[0].finish_reason, usage: got.usage });
+  });
+
+  it('a stream that breaks: whatever arrived, with the outcome; an error status: the body the agent got', async () => {
+    await startTracing();
+    zai.answer = breaksMidStream;
+    await chat(toolTurn(true))
+      .then((r) => r.text())
+      .catch(() => '');
+    await vi.waitFor(async () => expect(await traced()).toHaveLength(1));
+    zai.answer = (res) => {
+      res.writeHead(429, { 'content-type': 'application/json' });
+      res.end('{"error":{"message":"slow down"}}');
+    };
+    await (await chat(simple)).text();
+    const [broken, limited] = await traced();
+    expect(broken.answer).toMatchObject({ outcome: 'stream-failed', text: 'Hel', finish_reason: null });
+    expect(limited.answer).toMatchObject({ outcome: 'upstream-error', status: 429, text: null });
+    expect(JSON.parse(limited.answer.raw).error.message).toContain('slow down');
+  });
+
+  it('holds no header, key or token: not the accounts\' keys, the run token or the agent\'s own key', async () => {
+    const token = 'planted-run-token-placeholder';
+    await startTracing(CONFIG, { token });
+    await (await chat(toolTurn(false), { authorization: `Bearer ${token}`, 'x-api-key': 'planted-agent-key', 'x-claude-code-session-id': 'planted-session' })).text();
+    const [trace] = await traced();
+    expect(trace.request.messages[1].content).toBe(PROMPT);
+    const file = readdirSync(tracesFolder(env)).map((f) => readFileSync(path.join(tracesFolder(env), f), 'utf8')).join('');
+    for (const secret of [token, GATEWAY_KEY, ZAI_KEY, 'planted-agent-key', 'planted-session', 'authorization']) expect(file).not.toContain(secret);
+  });
+
+  it('without a trace log nothing is kept: no traces folder', async () => {
+    await start();
+    await (await chat(toolTurn(false))).text();
+    await saved();
+    expect(existsSync(tracesFolder(env))).toBe(false);
+  });
+
+  it('a trace that cannot be saved never breaks the answer, and says so once', async () => {
+    mkdirSync(path.join(stateDir(env), 'local'), { recursive: true });
+    writeFileSync(tracesFolder(env), '');
+    await startTracing();
+    expect((await chat(simple)).status).toBe(200);
+    expect((await chat(simple)).status).toBe(200);
+    await traces.idle();
+    expect(warnings.filter((w) => /trace/.test(w))).toHaveLength(1);
+  });
+});
