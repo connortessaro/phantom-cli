@@ -35,6 +35,7 @@
   "scripts": {
     "build": "tsc -p .",
     "dev": "bun src/phantom.mts",
+    "tui:browser": "node scripts/tui-in-browser.mjs",
     "test": "vitest run",
     "typecheck": "tsc -p . --noEmit && tsc -p tsconfig.binary.json",
     "build:binary": "node scripts/build-binary.mjs",

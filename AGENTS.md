@@ -18,6 +18,13 @@ Use Node 24 or newer, and Bun at the version in `binary/bun-version.txt`. Run
 files and Node refuses JSX. `pnpm typecheck`, `pnpm test` and
 `pnpm test --coverage` (thresholds in `vitest.config.mts`) run the checks.
 
+To show a TUI change to a person, run `pnpm tui:browser` and give them the
+`TUI_IN_BROWSER=` address it prints. It serves the TUI in a browser through `ttyd`
+(`brew install ttyd`), on loopback only, with a temporary `HOME` and state folder,
+the Keychain off and no variables from your shell. `--seed-state-dir <folder>` starts
+from a copy of a state folder (a `local.json`, a `local/requests.jsonl`); `--port <n>`
+changes the port. Use it whenever a screen changed.
+
 Tests use stubbed fetch, a temporary `HOME` and state folder, and a stand-in for
 the macOS Keychain. They never use saved user keys, the real Keychain, the
 real `~/.claude` or another agent's config, or paid inference.
