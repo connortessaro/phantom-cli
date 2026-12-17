@@ -31,13 +31,15 @@ function fakeServer(rule: Rule = recoveryRule) {
 
 type ImageReaders = { standard: boolean | 'unknown'; frontier: boolean | 'unknown' };
 
-function picker(askForTier: AskForTier | null, settings: { sensitivity?: 'balanced' | 'conservative' | 'strict'; maxMoveUpTokens?: number; imageReaders?: () => Promise<ImageReaders> } = {}) {
+function picker(askForTier: AskForTier, settings: { sensitivity?: 'balanced' | 'conservative' | 'strict'; maxMoveUpTokens?: number; imageReaders?: () => Promise<ImageReaders> } = {}) {
   const warnings: string[] = [];
   const pick = phantomPicker({ askForTier, warn: (line) => warnings.push(line), ...settings });
   return { pick, warnings };
 }
 
 const none = new Headers();
+
+const KEY = { get: async () => 'sk-phantom-test', refused: () => {} };
 
 const realFetch = globalThis.fetch;
 afterEach(() => {
@@ -51,7 +53,7 @@ describe("local/decide: phantom asks Phantom's server for the tier", () => {
 
   it("sends the messages, the agent's session and the sensitivity, on the Phantom key, and uses the tier and reason that come back", async () => {
     const fetched = stubFetch(() => json({ tier: 'frontier', reason: 'router:dimensions' }));
-    const { pick, warnings } = picker(askPhantomForTier('sk-phantom-test', SERVER), { sensitivity: 'strict' });
+    const { pick, warnings } = picker(askPhantomForTier(KEY, SERVER), { sensitivity: 'strict' });
     const messages = [user('Fix the build'), call('a'), result('a', 'error: build failed')];
     expect(await pick(new Headers({ 'x-claude-code-session-id': 'session-7' }), messages)).toEqual({ tier: 'frontier', reason: 'router:dimensions' });
     expect(calls(fetched)).toEqual([
@@ -67,7 +69,7 @@ describe("local/decide: phantom asks Phantom's server for the tier", () => {
 
   it('sends no session header when the agent names no session', async () => {
     const fetched = stubFetch(() => json({ tier: 'standard', reason: 'router:fall_open' }));
-    const { pick } = picker(askPhantomForTier('sk-phantom-test', SERVER));
+    const { pick } = picker(askPhantomForTier(KEY, SERVER));
     expect(await pick(none, [user('hi')])).toEqual({ tier: 'standard', reason: 'router:fall_open' });
     expect(calls(fetched)[0].headers).not.toHaveProperty('x-phantom-session');
     expect(calls(fetched)[0].body).toEqual({ messages: [user('hi')], sensitivity: 'balanced' });
@@ -75,7 +77,7 @@ describe("local/decide: phantom asks Phantom's server for the tier", () => {
 
   it("a helper agent's side job stays on Standard and never asks the server, even when its text says a fix failed", async () => {
     const fetched = stubFetch(() => json({ tier: 'frontier', reason: 'said-failed' }));
-    const { pick } = picker(askPhantomForTier('sk-phantom-test', SERVER));
+    const { pick } = picker(askPhantomForTier(KEY, SERVER));
     const helper = new Headers({ 'x-claude-code-agent-id': 'explore-1' });
     expect(await pick(helper, [user('Fix it'), agent('ok'), user('still broken')])).toEqual({ tier: 'standard', reason: 'helper' });
     expect(await pick(new Headers({ 'x-openai-subagent': 'review' }), toolError)).toEqual({ tier: 'standard', reason: 'helper' });
@@ -86,7 +88,7 @@ describe("local/decide: phantom asks Phantom's server for the tier", () => {
     vi.useFakeTimers();
     try {
       const fetched = stubFetch((_url, init) => new Promise((_resolve, reject) => init.signal?.addEventListener('abort', () => reject(init.signal?.reason))));
-      const { pick, warnings } = picker(askPhantomForTier('sk-phantom-test', SERVER));
+      const { pick, warnings } = picker(askPhantomForTier(KEY, SERVER));
       const first = pick(none, [user('hi')]);
       await vi.advanceTimersByTimeAsync(4_999);
       expect(warnings).toEqual([]);
@@ -103,15 +105,15 @@ describe("local/decide: phantom asks Phantom's server for the tier", () => {
 
   it.each([
     ['offline', () => Promise.reject(Object.assign(new TypeError('fetch failed'), { cause: { code: 'ENOTFOUND' } })), 'unreachable', /could not find phantom\.test\. Check that you are online/, /key/i],
-    ['a key Phantom AI refuses', () => json({ error: 'invalid_key' }, 401), 'key-refused', /Phantom AI refused the Phantom key \(HTTP 401\)\. Run phantom doctor to check it, then phantom login\./, /online|network|connection/i],
-    ['a key Phantom AI forbids', () => json({ error: { code: 'forbidden', message: 'no' } }, 403), 'key-refused', /refused the Phantom key \(HTTP 403\)/, /online|network|connection/i],
+    ['a key Phantom AI refuses', () => json({ error: 'invalid_key' }, 401), 'key-refused', /Phantom AI refused this computer's Phantom key \(HTTP 401\), so phantom makes a new one on the next try\./, /online|network|connection/i],
+    ['a key Phantom AI forbids', () => json({ error: { code: 'forbidden', message: 'no' } }, 403), 'key-refused', /refused this computer's Phantom key \(HTTP 403\)/, /online|network|connection/i],
     ['a server error', () => new Response('<html>down</html>', { status: 503 }), 'server-error', /not answering right now \(HTTP 503\)/, /key/i],
     ['too many requests', () => new Response('Too Many Requests', { status: 429, headers: { 'content-type': 'text/plain' } }), 'rate-limited', /too many requests from this network \(HTTP 429\)/, /PHANTOM_BASE_URL|key/i],
     ['a request too large', () => new Response('Request Entity Too Large', { status: 413 }), 'request-too-large', /too large \(HTTP 413\)/, /PHANTOM_BASE_URL|key/i],
     ['an answer with no tier', () => json({ tier: 'medium', reason: 'router:dimensions' }), 'bad-answer', /answered without a tier/, /key/i],
   ])('%s: Standard, the cause in plain words, one warning, and no second call while it waits', async (_name, answer, cause, words, notWords) => {
     const fetched = stubFetch(answer);
-    const { pick, warnings } = picker(askPhantomForTier('sk-phantom-test', SERVER));
+    const { pick, warnings } = picker(askPhantomForTier(KEY, SERVER));
     const first = await pick(none, [user('hi')]);
     expect(first).toEqual({ tier: 'standard', reason: 'router:unavailable', noTier: { cause, sentence: expect.stringMatching(words) } });
     expect(first.noTier?.sentence).not.toMatch(notWords);
@@ -150,7 +152,7 @@ describe("local/decide: phantom asks Phantom's server for the tier", () => {
     try {
       let answer = () => new Response('<html>down</html>', { status: 503 });
       const fetched = stubFetch(() => answer());
-      const { pick } = picker(askPhantomForTier('sk-phantom-test', SERVER));
+      const { pick } = picker(askPhantomForTier(KEY, SERVER));
       expect((await pick(none, [user('hi')])).reason).toBe('router:unavailable');
       answer = () => json({ tier: 'frontier', reason: 'router:override' });
       await vi.advanceTimersByTimeAsync(29_999);
@@ -168,7 +170,7 @@ describe("local/decide: phantom asks Phantom's server for the tier", () => {
     vi.useFakeTimers();
     try {
       const fetched = stubFetch(() => new Response('Too Many Requests', { status: 429, headers: { 'retry-after': '120' } }));
-      const { pick } = picker(askPhantomForTier('sk-phantom-test', SERVER));
+      const { pick } = picker(askPhantomForTier(KEY, SERVER));
       await pick(none, [user('hi')]);
       await vi.advanceTimersByTimeAsync(119_999);
       await pick(none, [user('still waiting')]);
@@ -181,11 +183,24 @@ describe("local/decide: phantom asks Phantom's server for the tier", () => {
     }
   });
 
-  it('no Phantom key: Frontier without asking, and a helper still stays on Standard', async () => {
-    const { pick, warnings } = picker(null);
-    expect(await pick(none, [user('hi')])).toEqual({ tier: 'frontier', reason: 'router:unavailable', noTier: { cause: 'no-phantom-key', sentence: 'There is no Phantom key. Run phantom login, or set PHANTOM_API_KEY.' } });
+  it('gets the key only when it asks for a tier, and forgets a key Phantom AI refuses', async () => {
+    stubFetch(() => json({ error: 'invalid_key' }, 401));
+    const key = { get: vi.fn(async () => 'sk-phantom-test'), refused: vi.fn() };
+    const { pick } = picker(askPhantomForTier(key, SERVER));
+    expect(key.get).not.toHaveBeenCalled();
+    await pick(none, [user('hi')]);
+    expect(key.get).toHaveBeenCalledOnce();
+    expect(key.refused).toHaveBeenCalledOnce();
+  });
+
+  it('no key, because Phantom AI could not make one: Standard with the reason, and a helper still stays on Standard', async () => {
+    const fetched = stubFetch(() => json({ tier: 'frontier', reason: 'router:dimensions' }));
+    const unreachable = { get: async () => Promise.reject(new CliError('phantom could not find phantom.test. Check that you are online.', 'network_error')), refused: () => {} };
+    const { pick, warnings } = picker(askPhantomForTier(unreachable, SERVER));
+    expect(await pick(none, [user('hi')])).toEqual({ tier: 'standard', reason: 'router:unavailable', noTier: { cause: 'unreachable', sentence: 'phantom could not find phantom.test. Check that you are online.' } });
     expect(await pick(new Headers({ 'x-claude-code-agent-id': 'explore-1' }), [user('hi')])).toEqual({ tier: 'standard', reason: 'helper' });
-    expect(warnings).toEqual([]);
+    expect(fetched).not.toHaveBeenCalled();
+    expect(warnings).toHaveLength(1);
   });
 
   describe('a conversation too large for one tier request (Vercel refuses a body over 4.5 MB)', () => {
@@ -195,14 +210,14 @@ describe("local/decide: phantom asks Phantom's server for the tier", () => {
     it('a conversation under 4 MB goes as it came, images and all', async () => {
       const fetched = stubFetch(() => json({ tier: 'standard', reason: 'router:fall_open' }));
       const messages = [user([{ type: 'text', text: 'see' }, image(1_000_000)]), call('a'), result('a', 'ok')];
-      await picker(askPhantomForTier('sk-phantom-test', SERVER)).pick(none, messages);
+      await picker(askPhantomForTier(KEY, SERVER)).pick(none, messages);
       expect(JSON.parse(sentBody(fetched, 0)).messages).toEqual(messages);
     });
 
     it("over 4 MB: drops images' bytes first, keeping a part of the same type where each was", async () => {
       const fetched = stubFetch(() => json({ tier: 'standard', reason: 'router:fall_open' }));
       const messages = [user('x'.repeat(1_500_000)), agent('ok'), user([{ type: 'text', text: 'see' }, image(3_000_000)]), call('a'), { role: 'tool', tool_call_id: 'a', content: [{ type: 'text', text: 'shot' }, image(500)] }];
-      await picker(askPhantomForTier('sk-phantom-test', SERVER)).pick(none, messages);
+      await picker(askPhantomForTier(KEY, SERVER)).pick(none, messages);
       const body = sentBody(fetched, 0);
       expect(Buffer.byteLength(body)).toBeLessThan(4_000_000);
       expect(JSON.parse(body).messages).toEqual([
@@ -217,7 +232,7 @@ describe("local/decide: phantom asks Phantom's server for the tier", () => {
     it('still over 4 MB without images: drops the oldest messages, keeping the newest ones the router decides on', async () => {
       const fetched = stubFetch(() => json({ tier: 'frontier', reason: 'router:override' }));
       const messages = [user('x'.repeat(2_500_000)), agent('y'.repeat(1_000_000)), user('z'.repeat(1_000_000)), call('a'), result('a', 'fatal: out of memory')];
-      const { pick, warnings } = picker(askPhantomForTier('sk-phantom-test', SERVER));
+      const { pick, warnings } = picker(askPhantomForTier(KEY, SERVER));
       expect(await pick(none, messages)).toEqual({ tier: 'frontier', reason: 'router:override' });
       const body = sentBody(fetched, 0);
       expect(Buffer.byteLength(body)).toBeLessThan(4_000_000);
@@ -272,11 +287,6 @@ describe('local/decide: the move-up limit, on top of the tier the server picked'
   it("the router's override moves a large conversation up anyway", async () => {
     const { pick } = picker(fakeServer(() => ({ tier: 'frontier', reason: 'router:override' })));
     expect(await pick(none, [user('x'.repeat(400_000))])).toEqual({ tier: 'frontier', reason: 'router:override' });
-  });
-
-  it('no tier from the server holds a large conversation on Standard too', async () => {
-    const { pick } = picker(null);
-    expect(await pick(none, [user('x'.repeat(400_000))])).toEqual({ tier: 'standard', reason: 'too-large' });
   });
 
   it('remembers the last 1,000 tasks: an older one forgets it was on Frontier', async () => {

@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, existsSync } from 
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { keychain, removeSecret, writeSecret } from '../../src/core/secrets.mts';
-import { keyPath, resolveApiKey } from '../../src/agents/phantom-key.mts';
+import { keyPath, savedPhantomKey } from '../../src/agents/phantom-key.mts';
 import { saveOldKey } from '../helpers/old-keys.ts';
 
 describe('core/secrets (keychain)', () => {
@@ -32,7 +32,7 @@ describe('core/secrets (keychain)', () => {
     const e = env();
     const saved = saveOldKey(e, 'sk-phantom-secret');
     expect(readFileSync(saved, 'utf-8')).toMatch(/^pai-keychain:[0-9a-f]+\n$/);
-    expect(resolveApiKey(e)?.key).toBe('sk-phantom-secret');
+    expect(savedPhantomKey(e)).toBe('sk-phantom-secret');
     removeSecret(keyPath(e));
     expect(items.size).toBe(0);
   });
@@ -40,7 +40,7 @@ describe('core/secrets (keychain)', () => {
   it('moves a secret file written before into the Keychain on first read', () => {
     const e = env();
     writeFileSync(path.join(e.PHANTOM_STATE_DIR, 'key'), 'sk-phantom-old\n');
-    expect(resolveApiKey(e)?.key).toBe('sk-phantom-old');
+    expect(savedPhantomKey(e)).toBe('sk-phantom-old');
     expect(readFileSync(path.join(e.PHANTOM_STATE_DIR, 'key'), 'utf-8')).toMatch(/^pai-keychain:/);
     expect([...items.values()]).toEqual(['sk-phantom-old\n']);
   });
@@ -49,7 +49,7 @@ describe('core/secrets (keychain)', () => {
     const e = env();
     setOk = false;
     writeFileSync(path.join(e.PHANTOM_STATE_DIR, 'key'), 'sk-phantom-old\n');
-    expect(resolveApiKey(e)?.key).toBe('sk-phantom-old');
+    expect(savedPhantomKey(e)).toBe('sk-phantom-old');
     expect(readFileSync(path.join(e.PHANTOM_STATE_DIR, 'key'), 'utf-8')).toBe('sk-phantom-old\n');
   });
 
@@ -71,7 +71,7 @@ describe('core/secrets (keychain)', () => {
 
   it('deletes the new Keychain item when the pointer file cannot be written, and leaves no half-written file', () => {
     const e = env();
-    const file = path.join(e.PHANTOM_STATE_DIR, 'keys', 'work');
+    const file = keyPath(e);
     mkdirSync(`${file}.${process.pid}.tmp`, { recursive: true });
     expect(() => writeSecret(e, file, 'sk-phantom-secret')).toThrow(/EISDIR/);
     expect(vi.mocked(keychain.set)).toHaveBeenCalledTimes(1);
@@ -82,7 +82,7 @@ describe('core/secrets (keychain)', () => {
   it('says so when a pointer leads nowhere', () => {
     const e = env();
     writeFileSync(path.join(e.PHANTOM_STATE_DIR, 'key'), 'pai-keychain:gone\n');
-    expect(() => resolveApiKey(e)).toThrow(/could not be read/);
+    expect(() => savedPhantomKey(e)).toThrow(/could not be read/);
   });
 
   it('deletes the keychain entry if reading back does not match', () => {
@@ -90,7 +90,7 @@ describe('core/secrets (keychain)', () => {
     const deleteSpy = vi.spyOn(keychain, 'delete');
     vi.spyOn(keychain, 'get').mockReturnValue('mismatch');
     writeFileSync(path.join(e.PHANTOM_STATE_DIR, 'key'), 'sk-phantom-old\n');
-    expect(resolveApiKey(e)?.key).toBe('sk-phantom-old');
+    expect(savedPhantomKey(e)).toBe('sk-phantom-old');
     expect(deleteSpy).toHaveBeenCalled();
   });
 });

@@ -1,15 +1,13 @@
+import { CLAIMS } from '../core/claims.mts';
 import { DEFAULT_BASE_URL } from '../core/request.mts';
 import { paint, type Paint } from '../core/style.mts';
 
 export type EnvVar = {
   name: string;
   about: string;
-  secret?: boolean;
 };
 
 export const ENV_VARS: readonly EnvVar[] = [
-  { name: 'PHANTOM_API_KEY', about: "a Phantom AI key: phantom on this computer asks Phantom AI for each tier with it, and an agent started with --server runs on Phantom's server with it", secret: true },
-  { name: 'PHANTOM_KEY_NAME', about: 'use a key an older phantom saved by name; wins over PHANTOM_API_KEY' },
   { name: 'PHANTOM_BASE_URL', about: `Phantom's server, https:// only (default ${DEFAULT_BASE_URL})` },
   { name: 'PHANTOM_STATE_DIR', about: 'where phantom keeps local.json and keys (default ~/.config/phantom)' },
   { name: 'PHANTOM_CATALOG_URL', about: "where phantom fetches models.dev's model catalog, at most once a day (default https://models.dev); it must be an https:// address, and off fetches nothing and uses the saved copy or the one built in" },
@@ -36,9 +34,6 @@ const HELP_GROUPS: Array<{ heading: string; rows: HelpRow[] }> = [
     rows: [
       { command: 'phantom settings', about: 'accounts, tiers and agents' },
       { command: 'phantom settings key set <account>', about: 'save a key, in the Keychain on a Mac' },
-      { command: 'phantom login', about: 'sign in to Phantom AI' },
-      { command: 'phantom logout', about: 'sign out of Phantom AI' },
-      { command: 'phantom mcp', about: 'let an agent manage your keys and billing' },
     ],
   },
   {
@@ -81,11 +76,11 @@ export function helpText(p: Paint): string {
     '                    Improve AI model is on (phantom settings --improve-ai-model',
     '                    on). --improve-ai-model off stops saving and sharing from',
     '                    the next agent you start. rm -r the folder deletes them.',
-    `  ${p.muted('Improve AI model is off until phantom settings --improve-ai-model on.')}`,
+    `  ${p.muted(`Improve AI model is ${CLAIMS.improveAiModel.defaultSetting} until phantom settings --improve-ai-model on.`)}`,
     `  ${p.muted('Then each request\'s prompt and answer, with keys and common token')}`,
     `  ${p.muted("patterns removed on this computer, and each command's name, this CLI's")}`,
-    `  ${p.muted('version and your system go to Phantom AI, which keeps them 90 days.')}`,
-    `  ${p.muted('Never shared for phantom:zdr or ZDR models. DO_NOT_TRACK stops all sharing.')}`,
+    `  ${p.muted(`version and your system go to Phantom AI, which keeps them ${CLAIMS.improveAiModel.retentionDays} days.`)}`,
+    `  ${p.muted('DO_NOT_TRACK stops all sharing.')}`,
     '',
     `  ${p.bold(p.muted('ENVIRONMENT'))}`,
     ...ENV_VARS.map((v) => `    ${v.name.padEnd(envWidth)}${v.about}`),

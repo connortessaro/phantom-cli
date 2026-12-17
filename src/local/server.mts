@@ -5,9 +5,7 @@ import { applyEdits, modify } from 'jsonc-parser';
 import { VERSION } from '../core/version.mts';
 import { OVER_BODY_CAP, loopbackRefusal, readCappedBody, type LoopbackRefusal } from '../core/loopback.mts';
 import type { Session } from '../chatgpt/session.mts';
-import { CHATGPT_PLAN, PHANTOM_AI } from './accounts.mts';
-import { apiBase } from '../core/request.mts';
-import { CliError } from '../core/errors.mts';
+import { CHATGPT_PLAN } from './accounts.mts';
 import { shown } from './keys.mts';
 import { chatToPlanRequest, chunksToCompletion, classifyPlanError, readPlan, sessionProblem, signInAdvice, type ChatChunk } from './chatgpt-plan.mts';
 import { readChatAnswer, type AgentFormat, type AgentRequest, type Json } from './chat-answer.mts';
@@ -17,7 +15,7 @@ import { TIER_NAME, type LocalConfig, type Target, type Tier } from './config.mt
 import { conversationId, signalsOf, taskHasImages, withTaskImagesAsNotes, type Picker, type ReadsImages, type TierPick } from './decide.mts';
 import type { Outcome, RequestRecord } from './request-log.mts';
 import { MAX_WAIT_MS, pause, retryAfterMs } from './retry-after.mts';
-import { errorMessageOf, isUsageLimit, limitReply } from './limits.mts';
+import { isUsageLimit, limitReply } from './limits.mts';
 import { KEY_FIX, keyRefusedNote, problemNotice, statusLine, type KeyRefusal } from './status-line.mts';
 import type { TraceInput } from './traces.mts';
 
@@ -36,7 +34,6 @@ export type LocalServerOptions = {
   takeSaveProblems?: () => string[];
   targetReadsImages?: (target: Target) => Promise<ReadsImages>;
   chatgpt?: () => Promise<Session>;
-  phantom?: { baseUrl?: string; key: () => string | null };
   token: string;
   trace?: (input: TraceInput) => void;
   wait?: (ms: number, signal: AbortSignal) => Promise<void>;
@@ -164,7 +161,6 @@ type RelayContext = {
   firstByte: number;
   received: { sse: boolean };
   headersFor: (status: number, outcome?: Outcome, advice?: string, code?: string) => Record<string, string>;
-  refusedKeyAdvice: (status: number) => string | undefined;
   keep: (text: string) => void;
   finish: (end: Ended) => void;
 };
@@ -186,7 +182,7 @@ async function relayTranslated(ctx: RelayContext, attempt: Attempt, format: Agen
   const { res, target } = ctx;
   if (attempt.kind === 'reply' || !attempt.answer.ok) {
     const answered = attempt.kind === 'reply' ? attempt : await answeredWith(attempt.answer);
-    const advice = attempt.kind === 'reply' ? attempt.advice : ctx.refusedKeyAdvice(answered.status);
+    const advice = attempt.kind === 'reply' ? attempt.advice : undefined;
     res.writeHead(answered.status, { 'content-type': 'application/json', ...answered.headers, ...ctx.headersFor(answered.status, answered.outcome, advice, answered.code) });
     res.end(format.error(answered.status, answered.body));
     ctx.keep(answered.body);
@@ -219,12 +215,11 @@ async function relayTranslated(ctx: RelayContext, attempt: Attempt, format: Agen
 
 async function relayAnswer(ctx: RelayContext, answer: Response): Promise<void> {
   const { res } = ctx;
-  const advice = ctx.refusedKeyAdvice(answer.status);
   const back: Record<string, string> = {};
   answer.headers.forEach((value, name) => {
     if (!HOP_BACK.has(name.toLowerCase())) back[name] = value;
   });
-  res.writeHead(answer.status, { ...back, ...ctx.headersFor(answer.status, undefined, advice) });
+  res.writeHead(answer.status, { ...back, ...ctx.headersFor(answer.status) });
   ctx.received.sse = (answer.headers.get('content-type') ?? '').includes('event-stream');
   const usage = new UsageReader(ctx.received.sse);
   const decoder = new TextDecoder();
@@ -270,36 +265,18 @@ export async function startLocalServer(opts: LocalServerOptions): Promise<LocalS
   const { config, keys, endpoints } = opts;
   const token = Buffer.from(opts.token);
   const run = `run_${randomBytes(4).toString('hex')}`;
-  const phantomUrl = `${apiBase(opts.phantom?.baseUrl)}/chat/completions`;
   let port = 0;
   const inFlight = new Set<Promise<void>>();
 
-  async function tryKeyAccount(target: Target, kind: 'key' | 'phantom', raw: string, accept: string | undefined, signal: AbortSignal): Promise<Attempt> {
-    let phantomKey: string | null = null;
-    if (kind === 'phantom') {
-      try {
-        phantomKey = opts.phantom?.key() ?? null;
-      } catch (err) {
-        if (!(err instanceof CliError)) throw err;
-        opts.warn(err.message);
-        return { kind: 'reply', status: 503, body: JSON.stringify(errorBody('phantom_key_unreadable', err.message)), outcome: 'not-signed-in', logStatus: null, advice: err.message };
-      }
-    }
-    if (kind === 'phantom' && !phantomKey) {
-      const advice = 'Run phantom login to sign in to Phantom AI.';
-      const body = JSON.stringify(errorBody('phantom_not_signed_in', advice));
-      return { kind: 'reply', status: 503, body, outcome: 'not-signed-in', logStatus: null, advice };
-    }
+  async function tryKeyAccount(target: Target, raw: string, accept: string | undefined, signal: AbortSignal): Promise<Attempt> {
     let answer: Response;
     try {
-      const accountHeaders: Record<string, string> = kind === 'phantom' ? { authorization: `Bearer ${phantomKey}`, 'x-phantom-agent': 'coding-agent' } : { authorization: `Bearer ${keys[target.account]}` };
-      const request: RequestInit = {
+      answer = await fetch(endpoints[endpointKey(target)], {
         method: 'POST',
-        headers: { 'content-type': 'application/json', accept: accept ?? 'application/json', 'user-agent': `phantom-local/${VERSION}`, ...accountHeaders },
+        headers: { 'content-type': 'application/json', accept: accept ?? 'application/json', 'user-agent': `phantom-local/${VERSION}`, authorization: `Bearer ${keys[target.account]}` },
         body: withModel(raw, target.model),
         signal,
-      };
-      answer = kind === 'phantom' ? await fetch(phantomUrl, { ...request, redirect: 'error' }) : await fetch(endpoints[endpointKey(target)], request);
+      });
     } catch (err) {
       return unreachable(target, err);
     }
@@ -443,7 +420,6 @@ export async function startLocalServer(opts: LocalServerOptions): Promise<LocalS
         firstByte: msSince(arrived),
         received,
         headersFor: (status, outcome, advice, code) => headersFor(status, imagesLeftOut, outcome, advice, code),
-        refusedKeyAdvice,
         keep,
         finish,
       };
@@ -459,7 +435,7 @@ export async function startLocalServer(opts: LocalServerOptions): Promise<LocalS
       const sentBody = imagesLeftOut ? { ...body, messages: withTaskImagesAsNotes(body.messages as unknown[]) } : body;
       const attempt = await inPlainWords(account.provider === CHATGPT_PLAN.provider
         ? await tryPlan(target, sentBody, abort.signal)
-        : await tryKeyAccount(target, account.provider === PHANTOM_AI.provider ? 'phantom' : 'key', imagesLeftOut ? JSON.stringify(sentBody) : raw, accept, abort.signal));
+        : await tryKeyAccount(target, imagesLeftOut ? JSON.stringify(sentBody) : raw, accept, abort.signal));
       if (abort.signal.aborted) {
         if (attempt.kind !== 'reply') await attempt.answer.body?.cancel().catch(() => {});
         return finish(noAnswer('client-closed'));
@@ -494,27 +470,12 @@ export async function startLocalServer(opts: LocalServerOptions): Promise<LocalS
 
     async function inPlainWords(attempt: Attempt): Promise<Attempt> {
       const status = attempt.kind === 'reply' ? attempt.status : attempt.answer.status;
-      const phantom = account.provider === PHANTOM_AI.provider;
-      const atLimit = phantom ? status === 429 || status === 402 : status === 429 || (attempt.kind === 'reply' && isUsageLimit(attempt.code));
+      const atLimit = status === 429 || (attempt.kind === 'reply' && isUsageLimit(attempt.code));
       if (!atLimit) return attempt;
       const answered = attempt.kind === 'reply' ? attempt : await answeredWith(attempt.answer);
-      if (phantom) {
-        const advice = errorMessageOf(answered.body);
-        return { ...answered, ...(status === 429 && { retry: true }), ...(advice && { advice }) };
-      }
       const retryAfter = answered.headers?.['retry-after'] ?? null;
       const limit = limitReply({ tier, account: target.account, provider: account.provider }, { text: answered.body, retryAfter, code: answered.code });
       return { ...answered, status: 429, body: limit.body, retry: true, advice: limit.advice, ...(limit.code && { code: limit.code }) };
-    }
-
-    function refusedKeyAdvice(status: number): string | undefined {
-      if (status !== 401 && status !== 403) return undefined;
-      if (account.provider === PHANTOM_AI.provider) {
-        const advice = 'Phantom AI refused the saved key. Run phantom logout, then phantom login.';
-        opts.warn(advice);
-        return advice;
-      }
-      return undefined;
     }
 
   }

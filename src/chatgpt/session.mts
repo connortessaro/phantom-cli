@@ -5,9 +5,8 @@ import { die } from '../core/errors.mts';
 import { makePrivateFolder, stateDir, writePrivate, type Env } from '../core/state.mts';
 
 /**
- * Sign in with ChatGPT lets `phantom codex` send `openai/*` models to OpenAI on
- * the user's own ChatGPT plan, from this computer, so the plan pays instead of
- * Phantom credit. The tokens live only in a file here (mode 600) and go only to
+ * Sign in with ChatGPT lets a tier run on the user's own ChatGPT plan, from this
+ * computer. The tokens live only in a file here (mode 600) and go only to
  * auth.openai.com and api.openai.com: never to Phantom AI, never into output.
  *
  * The flow follows OpenAI's guide for open-source and locally run apps:

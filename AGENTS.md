@@ -3,10 +3,11 @@
 The Phantom CLI (`phantom`) is the Apache-2.0 command line for Phantom AI
 ([LICENSE](LICENSE)). It starts coding agents and routes their requests to the
 user's own accounts with phantom: `phantom` (pi, OpenCode, Settings and Report),
-`phantom pi|opencode|codex|claude`, `phantom login`, `phantom logout`,
-`phantom settings`, `phantom report`, `phantom doctor`, `phantom status`,
-`phantom docs`, `phantom mcp` (served by the separate public
-`phantom-mcp` repository), and `phantom feedback` and `phantom bug`.
+`phantom pi|opencode|codex|claude`, `phantom settings`, `phantom report`,
+`phantom replay`, `phantom doctor`, `phantom status`, `phantom docs`, and
+`phantom feedback` and `phantom bug`. It needs no Phantom account: the first
+time it asks Phantom AI for a tier, it gets a Phantom key from
+`POST /v1/cli-keys` (`src/agents/phantom-key.mts`).
 Its old name was pai.
 Read the security rules below before changing code.
 
@@ -44,25 +45,21 @@ There is no npm release. When the catalog changes, run
 These are the places a bug counts as a vulnerability:
 
 - **Saved secrets.** `phantom settings key set` saves an account's key,
-  `phantom login` saves the Phantom key, and
+  phantom saves the Phantom key it gets on first use, and
   `phantom settings chatgpt login` saves the ChatGPT sign-in. On macOS a saved key
   goes in the login Keychain, and the file under `~/.config/phantom/` (or
   `PHANTOM_STATE_DIR`) holds only a pointer to the Keychain item. Elsewhere, or
   with `PHANTOM_KEYCHAIN=0`, the file holds the secret. Files are mode 600 and
   folders mode 700. local.json holds where a key comes from, never the key. A
   secret written with looser permissions, written elsewhere, or printed is a
-  vulnerability. `phantom login` also saves the workspace id and a management
-  token (`src/agents/management-session.mts`) the same way, and `phantom mcp`
-  reads it.
+  vulnerability. phantom sends the Phantom key only to the site that made it,
+  and a key sent anywhere else is a vulnerability.
 - **The agent never holds the real key.** `phantom claude`, `codex`, `pi` and `opencode` start
-  the agent with a one-run token for the local proxy or router, and the environment
+  the agent with a one-run token for the local router, and the environment
   they pass on has no `PHANTOM_API_KEY`, no `PHANTOM_KEY`, no `PHANTOM_KEY_NAME`, and none of the
   variables local.json reads account keys from, nor any name in models.dev's `keyEnv` list
   for an account's provider. A change that puts a key in the
-  agent's environment, arguments or files is a vulnerability. `phantom mcp` is
-  the one exception, by design: a key its create and rotate tools make goes to
-  the agent in the tool's answer, shown once. It never hands over the saved
-  Phantom key or the management token.
+  agent's environment, arguments or files is a vulnerability.
 - **Keys in output.** No command prints a key: not `settings show`, not the
   screens, not the routing line, not the hidden prompt (dots only). A name the
   person typed goes through `shown` in `src/local/keys.mts`, which masks a key

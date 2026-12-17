@@ -1,11 +1,12 @@
 import { createHmac, randomBytes } from 'node:crypto';
+import type { PhantomKeySource } from '../agents/phantom-key.mts';
 import { CliError, PhantomApiError } from '../core/errors.mts';
 import { answerError, apiBase, fetchAnswer } from '../core/request.mts';
 import { agentSession, isHelperAgent } from './agent-headers.mts';
 import type { Sensitivity, Tier } from './config.mts';
 import { retryAfterMs } from './retry-after.mts';
 
-export type NoTierCause = 'no-phantom-key' | 'key-refused' | 'rate-limited' | 'request-too-large' | 'timed-out' | 'unreachable' | 'server-error' | 'bad-answer' | 'phantom-error';
+export type NoTierCause = 'key-refused' | 'rate-limited' | 'request-too-large' | 'timed-out' | 'unreachable' | 'server-error' | 'bad-answer' | 'phantom-error';
 
 export type NoTier = { cause: NoTierCause; sentence: string };
 
@@ -34,8 +35,6 @@ const MOVES_UP_AT_ANY_SIZE = new Set(['router:override', 'said-failed', 'agent-f
 
 const UNAVAILABLE = 'router:unavailable';
 
-const NO_PHANTOM_KEY: TierPick = { tier: 'frontier', reason: UNAVAILABLE, noTier: { cause: 'no-phantom-key', sentence: 'There is no Phantom key. Run phantom login, or set PHANTOM_API_KEY.' } };
-
 const MAX_REMEMBERED = 1_000;
 
 class TierCallRefused extends PhantomApiError {
@@ -47,8 +46,9 @@ class TierCallRefused extends PhantomApiError {
   }
 }
 
-export function askPhantomForTier(apiKey: string, baseUrl: string): AskForTier {
+export function askPhantomForTier(key: PhantomKeySource, baseUrl: string): AskForTier {
   return async (messages, session, sensitivity) => {
+    const apiKey = await key.get();
     const { res, answer } = await fetchAnswer(
       `${apiBase(baseUrl)}/tier`,
       {
@@ -62,7 +62,8 @@ export function askPhantomForTier(apiKey: string, baseUrl: string): AskForTier {
     if (!res.ok) {
       const refusal = answerError(res.status, answer);
       const keyRefused = res.status === 401 || res.status === 403;
-      const message = keyRefused ? `Phantom AI refused the Phantom key (HTTP ${res.status}). Run phantom doctor to check it, then phantom login.` : refusal.message;
+      if (keyRefused) key.refused();
+      const message = keyRefused ? `Phantom AI refused this computer's Phantom key (HTTP ${res.status}), so phantom makes a new one on the next try.` : refusal.message;
       throw new TierCallRefused(refusal, message, res.status === 429 ? retryAfterMs(res.headers.get('retry-after')) : null);
     }
     const { tier, reason } = (answer.json ?? {}) as { tier?: unknown; reason?: unknown };
@@ -122,7 +123,7 @@ function remember(memory: Map<string, Tier>, convo: string, tier: Tier): void {
 }
 
 export function phantomPicker(opts: {
-  askForTier: AskForTier | null;
+  askForTier: AskForTier;
   warn: (line: string) => void;
   sensitivity?: Sensitivity;
   maxMoveUpTokens?: number;
@@ -142,7 +143,6 @@ export function phantomPicker(opts: {
 
   async function firstPick(headers: Headers, messages: unknown, convo: string | null): Promise<TierPick> {
     if (isHelperAgent(headers)) return { tier: 'standard', reason: 'helper' };
-    if (!opts.askForTier) return NO_PHANTOM_KEY;
     const keptOrStandard = (noTier: NoTier): TierPick => ({ tier: (convo && lastTier.get(convo)) || 'standard', reason: UNAVAILABLE, noTier });
     if (tierCallsPaused && Date.now() < tierCallsPaused.until) return keptOrStandard(tierCallsPaused.noTier);
     try {

@@ -1,4 +1,16 @@
-import { groupLooseTools } from '../agents/proxy.mts';
+/** Responses fields the ChatGPT plan refuses: https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations */
+export const PLAN_REFUSES = ['background', 'conversation', 'max_output_tokens', 'max_tool_calls', 'metadata', 'moderation', 'multi_agent', 'prompt', 'prompt_cache_retention', 'safety_identifier', 'temperature', 'top_logprobs', 'top_p', 'truncation', 'user', 'previous_response_id'];
+
+type Tool = { type?: unknown; name?: unknown };
+
+const isLoose = (tool: Tool) => tool?.type === 'function' || tool?.type === 'custom';
+
+/** The ChatGPT plan takes function and custom tools only inside a namespace (same page as {@link PLAN_REFUSES}). */
+function groupLooseTools(tools: Tool[], namespace: { name: string; description: string }): Tool[] {
+  const loose = tools.filter(isLoose);
+  if (!loose.length) return tools;
+  return [{ type: 'namespace', ...namespace, tools: loose } as Tool, ...tools.filter((tool) => !isLoose(tool))];
+}
 
 /**
  * Agents speak Chat Completions to phantom on this computer. The ChatGPT plan takes
@@ -36,7 +48,7 @@ export function chatToPlanRequest(body: Json, model: string): Json {
   const tools = functionTools(body.tools);
   const request: Json = { model, input: inputItems(body.messages, new Set(tools.map((tool) => tool.name))) };
   const { offered, choice } = toolChoice(body.tool_choice, tools);
-  if (offered.length) request.tools = groupLooseTools(offered, TOOL_NAMESPACE).tools;
+  if (offered.length) request.tools = groupLooseTools(offered, TOOL_NAMESPACE);
   if (choice) request.tool_choice = choice;
   if (typeof body.parallel_tool_calls === 'boolean') request.parallel_tool_calls = body.parallel_tool_calls;
   if (typeof body.reasoning_effort === 'string') request.reasoning = { effort: body.reasoning_effort };

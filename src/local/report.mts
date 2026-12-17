@@ -167,7 +167,10 @@ const UNAVAILABLE = 'router:unavailable';
 
 const NOT_SAVED = 'not-saved';
 
-const CAUSE_WORDS: Record<NoTierCause | typeof NOT_SAVED, string> = {
+/** Logged by an older phantom, from before it made its own key, for a run with no Phantom key. */
+const NO_PHANTOM_KEY = 'no-phantom-key';
+
+const CAUSE_WORDS: Record<NoTierCause | typeof NOT_SAVED | typeof NO_PHANTOM_KEY, string> = {
   'no-phantom-key': 'no Phantom key',
   'key-refused': 'Phantom key refused',
   'rate-limited': 'too many requests',

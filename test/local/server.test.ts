@@ -1,6 +1,5 @@
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
 import { RUN_TOKEN, recordLine } from '../helpers/record-line.ts';
-import { die } from '../../src/core/errors.mts';
 import path from 'node:path';
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { createServer, request as httpRequest, type IncomingMessage, type ServerResponse } from 'node:http';
@@ -448,50 +447,6 @@ describe('local/server: when an account says no', () => {
     expect(waits).toEqual([]);
   });
 
-  it("Phantom AI's free daily cap: its own error reaches the agent unchanged, and pi's footer shows it", async () => {
-    const phantomError = { error: { message: 'Free models allow 200 requests a day per workspace through coding agents.', type: 'rate_limit_error', code: 'free_daily_cap' } };
-    globalThis.fetch = (async (input: string | URL, init?: RequestInit) =>
-      String(input).startsWith('https://phantom.test/')
-        ? new Response(JSON.stringify(phantomError), { status: 429, headers: { 'content-type': 'application/json', 'retry-after': '36000' } })
-        : realFetch(input, init)) as typeof fetch;
-    const config = { ...CONFIG, accounts: { ...CONFIG.accounts, phantom: { kind: 'phantom' } }, tiers: { ...CONFIG.tiers, standard: { account: 'phantom', model: 'phantom:free' } } };
-    await start(config, { phantom: { baseUrl: 'https://phantom.test/v1', key: () => 'planted-phantom-placeholder' } });
-    const r = await chat(simple);
-    expect(r.status).toBe(429);
-    expect(r.headers.get('retry-after')).toBe('36000');
-    expect(await r.json()).toEqual(phantomError);
-    expect(r.headers.get('x-phantom-local-notice')).toContain(phantomError.error.message);
-  });
-
-  it('a Phantom AI answer that is not streamed has no 30-second deadline: a slow Frontier answer still reaches the agent', async () => {
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'], shouldAdvanceTime: true });
-    try {
-      let release!: () => void;
-      let asked!: () => void;
-      const wasAsked = new Promise<void>((r) => (asked = r));
-      globalThis.fetch = (async (input: string | URL, init?: RequestInit) => {
-        if (!String(input).startsWith('https://phantom.test/')) return realFetch(input, init);
-        asked();
-        await new Promise<void>((resolve, reject) => {
-          release = resolve;
-          init?.signal?.addEventListener('abort', () => reject(init.signal!.reason));
-        });
-        return new Response(JSON.stringify({ id: 'p1', choices: [{ message: { role: 'assistant', content: 'slow but whole' } }] }), { headers: { 'content-type': 'application/json' } });
-      }) as typeof fetch;
-      const config = { ...CONFIG, accounts: { ...CONFIG.accounts, phantom: { kind: 'phantom' } }, tiers: { ...CONFIG.tiers, standard: { account: 'phantom', model: 'phantom:free' } } };
-      await start(config, { phantom: { baseUrl: 'https://phantom.test/v1', key: () => 'planted-phantom-placeholder' } });
-      const answer = chat(simple);
-      await wasAsked;
-      await vi.advanceTimersByTimeAsync(45_000);
-      release();
-      const r = await answer;
-      expect(r.status).toBe(200);
-      expect((await r.json()).choices[0].message.content).toBe('slow but whole');
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
   it('a throw inside the request handler answers 500 naming the error, and warns, instead of failing unseen', async () => {
     picker = async () => {
       throw new TypeError("Cannot read properties of undefined (reading 'role')");
@@ -502,16 +457,6 @@ describe('local/server: when an account says no', () => {
     expect(await r.json()).toEqual({ error: { type: 'server_error', message: "phantom failed on this request (TypeError: Cannot read properties of undefined (reading 'role'))." } });
     expect(warnings).toContain("phantom failed on a request (TypeError: Cannot read properties of undefined (reading 'role')).");
     expect(warnings.join('\n')).not.toContain(PROMPT);
-  });
-
-  it('a Phantom key the Keychain will not give answers 503 with how to unlock it, not a sign-in prompt', async () => {
-    const config = { ...CONFIG, accounts: { ...CONFIG.accounts, phantom: { kind: 'phantom' } }, tiers: { ...CONFIG.tiers, standard: { account: 'phantom', model: 'phantom:free' } } };
-    const locked = 'state/key points to a macOS Keychain item that could not be read. If the Keychain is locked (common over SSH), run: security unlock-keychain';
-    await start(config, { phantom: { baseUrl: 'https://phantom.test/v1', key: () => die(locked, 'keychain_failed') } });
-    const r = await chat(simple);
-    expect(r.status).toBe(503);
-    expect(await r.json()).toEqual({ error: { type: 'phantom_key_unreadable', message: locked } });
-    expect(warnings).toContain(locked);
   });
 
   it('429 with Retry-After: waits that long, then the account answers', async () => {

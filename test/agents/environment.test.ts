@@ -11,6 +11,7 @@ const shell = {
   PATH: '/usr/bin',
   HOME: '/home/someone',
   PHANTOM_API_KEY: SECRET,
+  PHANTOM_KEY: SECRET,
   PHANTOM_KEY_NAME: 'work',
   PHANTOM_AGENT_TOKEN: 'stale-token-from-an-outer-run',
   ANTHROPIC_AUTH_TOKEN: 'other',
@@ -21,9 +22,10 @@ afterEach(cleanDirs);
 describe.each(['claude', 'codex', 'pi', 'opencode'] as const)('phantom %s child environment', (name) => {
   const launched = () => AGENTS[name].launch('http://127.0.0.1:1', [], shell, tmp(), 'run-token');
 
-  it('drops the real key and the saved key name', () => {
+  it('drops the Phantom key variables an older phantom read', () => {
     const { env } = launched();
     expect(env.PHANTOM_API_KEY).toBeUndefined();
+    expect(env.PHANTOM_KEY).toBeUndefined();
     expect(env.PHANTOM_KEY_NAME).toBeUndefined();
   });
 
@@ -111,14 +113,11 @@ describe.each(['claude', 'codex', 'pi', 'opencode'] as const)('phantom %s child 
 describe('phantom claude background model', () => {
   const settingsEnv = (env: Record<string, string | undefined>) => JSON.parse(AGENTS.claude.launch('http://127.0.0.1:1', [], env, tmp(), 'run-token').args[1]).env;
 
-  it('follows the model chosen with phantom models, so zero data retention covers background calls', () => {
+  it('is phantom, and ignores a model an older phantom saved with phantom models', () => {
+    expect(settingsEnv({ PHANTOM_STATE_DIR: tmp() }).ANTHROPIC_DEFAULT_HAIKU_MODEL).toBe('claude-code/phantom');
     const env = { PHANTOM_STATE_DIR: tmp() };
     saveModel(env, 'phantom:private');
-    expect(settingsEnv(env).ANTHROPIC_DEFAULT_HAIKU_MODEL).toBe('claude-code/phantom:private');
-  });
-
-  it('is phantom until a model is chosen', () => {
-    expect(settingsEnv({ PHANTOM_STATE_DIR: tmp() }).ANTHROPIC_DEFAULT_HAIKU_MODEL).toBe('claude-code/phantom');
+    expect(settingsEnv(env).ANTHROPIC_DEFAULT_HAIKU_MODEL).toBe('claude-code/phantom');
   });
 
   it('leaves a background model the user set in their shell alone', () => {

@@ -4,7 +4,9 @@ import { tenv, cleanDirs, cli } from '../helpers/env.ts';
 import { BASE, calls, json, stubFetch } from '../helpers/fetch.ts';
 import { STARTER } from '../helpers/fixtures.ts';
 import { writeLocalConfig } from '../../src/local/config.mts';
-import { PHANTOM_AI, phantomRouterNamed } from '../../src/local/accounts.mts';
+import type { PhantomKeySource } from '../../src/agents/phantom-key.mts';
+import { CLAIMS } from '../../src/core/claims.mts';
+import { saveMadeKey } from '../helpers/old-keys.ts';
 import { redactSecrets, REDACTED } from '../../src/local/redact.mts';
 import {
   doNotTrack,
@@ -20,12 +22,11 @@ import {
   MOST_UPLOAD_BODY_BYTES,
   MOST_WAITING_TRACES,
   secretValuesToScrub,
-  shareableTraceCheck,
   traceUploader,
   UPLOAD_TIMING,
   type UploadTiming,
 } from '../../src/local/trace-upload.mts';
-import { tracesFolder, type TraceLine } from '../../src/local/traces.mts';
+import { traceLog, tracesFolder, type TraceLine } from '../../src/local/traces.mts';
 
 const realFetch = globalThis.fetch;
 afterEach(() => {
@@ -45,12 +46,12 @@ function traceWith(overrides: Partial<TraceLine> = {}, answerOverrides: Partial<
     at: '2026-12-16T09:30:00.000Z',
     phantom: '1.12.0',
     sensitivity: 'balanced',
-    tiers: { standard: { account: 'zai', model: 'glm-5.4' }, frontier: { account: 'phantom', model: 'phantom' } },
+    tiers: { standard: { account: 'zai', model: 'glm-5.4' }, frontier: { account: 'gw', model: 'anthropic/claude-sonnet-5.5' } },
     decision: { picked: 'standard', reason: 'router:auto' },
     request: { messages: [{ role: 'user', content: 'Fix the build.' }] },
     answer: {
-      account: 'phantom',
-      model: 'phantom',
+      account: 'zai',
+      model: 'glm-5.4',
       status: 200,
       outcome: 'ok',
       text: 'Done.',
@@ -67,12 +68,13 @@ function traceWith(overrides: Partial<TraceLine> = {}, answerOverrides: Partial<
 
 const FAST: UploadTiming = { waitBeforeUploadMs: 0, firstRetryMs: 1, longestRetryMs: 5, flushOnCloseMs: 1000 };
 
-const uploaderWith = (env: ReturnType<typeof tenv>, sent: string[], options: { shareable?: (trace: TraceLine) => Promise<boolean>; timing?: UploadTiming; secretValues?: string[] } = {}) =>
+const UPLOAD_KEY: PhantomKeySource = { get: async () => 'sk-phantom-upload-test', refused: () => {} };
+
+const uploaderWith = (env: ReturnType<typeof tenv>, sent: string[], options: { phantomKey?: PhantomKeySource; timing?: UploadTiming; secretValues?: string[] } = {}) =>
   traceUploader({
     env,
-    phantomKey: 'sk-phantom-upload-test',
+    phantomKey: options.phantomKey ?? UPLOAD_KEY,
     secretValues: options.secretValues ?? ['secret-in-trace'],
-    shareable: options.shareable ?? (async () => true),
     warn: (line) => sent.push(line),
     timing: options.timing ?? FAST,
   });
@@ -140,7 +142,7 @@ describe('doNotTrack, Improve AI model saved, and the sharing moment', () => {
   });
 
   it('records the moment when the flag turns it on, and removes it when the flag turns it off', async () => {
-    const env = tenv({ PHANTOM_API_KEY: 'sk-phantom-planted-improve-ai-model' });
+    const env = tenv();
     expect(readSharingStartedAt(env)).toBeNull();
     expect((await cli(['settings', '--improve-ai-model', 'on', '--json'], env)).code).toBe(0);
     expect(readSharingStartedAt(env)).not.toBeNull();
@@ -150,19 +152,22 @@ describe('doNotTrack, Improve AI model saved, and the sharing moment', () => {
 
   it('describes what is shared, for how long, and how to turn it off and delete it', () => {
     const on = improveAiModelText(true, tracesFolder(tenv()));
-    for (const phrase of ['full prompt', 'phantom:zdr', '90 days', 'phantom settings --improve-ai-model off', 'phantom settings shared-traces delete', 'DO_NOT_TRACK=1']) {
+    const kept = `${CLAIMS.improveAiModel.retentionDays} days`;
+    for (const phrase of ['full prompt', kept, 'phantom settings --improve-ai-model off', 'phantom settings shared-traces delete', 'DO_NOT_TRACK=1']) {
       expect(on).toContain(phrase);
     }
+    expect(on).not.toMatch(/zdr/i);
     const off = improveAiModelText(false, '/tmp/traces');
     expect(off).toContain('shares nothing');
-    expect(off).toContain('90 days');
+    expect(off).toContain(kept);
     expect(off).toContain('/tmp/traces');
   });
 });
 
 describe('phantom settings shared-traces delete', () => {
   it('deletes with the Phantom key and prints how many traces it deleted', async () => {
-    const env = tenv({ PHANTOM_API_KEY: 'sk-phantom-planted-improve-ai-model' });
+    const env = tenv();
+    saveMadeKey(env, 'sk-phantom-planted-improve-ai-model');
     const mock = stubFetch(() => json({ deleted_trace_count: 3 }));
     const r = await cli(['settings', 'shared-traces', 'delete', '--json'], env);
     expect(r.code, r.err).toBe(0);
@@ -172,15 +177,20 @@ describe('phantom settings shared-traces delete', () => {
     ]);
   });
 
-  it('refuses without a Phantom sign-in or an argument it does not know', async () => {
+  it('refuses without a Phantom key, and makes none, or with an argument it does not know', async () => {
+    const mock = stubFetch(() => json({ deleted_trace_count: 0 }));
     const withoutKey = await cli(['settings', 'shared-traces', 'delete'], tenv());
-    expect(withoutKey.error().code).toBe('phantom_key_missing');
-    const wrongArgument = await cli(['settings', 'shared-traces', 'erase'], tenv({ PHANTOM_API_KEY: 'sk-phantom-planted' }));
+    expect(withoutKey.error()).toMatchObject({ code: 'phantom_key_missing', message: 'This computer has no Phantom key, so it has shared nothing to delete.' });
+    expect(mock).not.toHaveBeenCalled();
+    const env = tenv();
+    saveMadeKey(env, 'sk-phantom-planted');
+    const wrongArgument = await cli(['settings', 'shared-traces', 'erase'], env);
     expect(wrongArgument.error().code).toBe('config_usage');
   });
 
   it('says when Phantom AI answers in an unexpected shape', async () => {
-    const env = tenv({ PHANTOM_API_KEY: 'sk-phantom-planted-improve-ai-model' });
+    const env = tenv();
+    saveMadeKey(env, 'sk-phantom-planted-improve-ai-model');
     stubFetch(() => json({ ok: true }));
     const r = await cli(['settings', 'shared-traces', 'delete'], env);
     expect(r.error().code).toBe('unexpected_answer');
@@ -189,43 +199,12 @@ describe('phantom settings shared-traces delete', () => {
 
 describe('secretValuesToScrub', () => {
   it('gathers the relay token, resolved account keys, the Phantom key, saved account keys and secret-looking environment variables', () => {
-    const env = tenv({ AI_GATEWAY_API_KEY: 'gateway-key-placeholder', PHANTOM_API_KEY: 'sk-phantom-test', SOME_API_TOKEN: 'token-placeholder', PUBLIC_VALUE: 'plain' });
+    const env = tenv({ AI_GATEWAY_API_KEY: 'gateway-key-placeholder', SOME_API_TOKEN: 'token-placeholder', PUBLIC_VALUE: 'plain' });
     writeLocalConfig(env, STARTER);
+    saveMadeKey(env, 'sk-phantom-test');
     const values = secretValuesToScrub(env, STARTER, { zai: 'zai-key-placeholder' }, 'relay-token-placeholder');
     for (const secret of ['relay-token-placeholder', 'zai-key-placeholder', 'sk-phantom-test', 'gateway-key-placeholder', 'token-placeholder']) expect(values).toContain(secret);
     expect(values).not.toContain('plain');
-  });
-});
-
-describe('shareableTraceCheck', () => {
-  const accounts = {
-    phantom: { provider: PHANTOM_AI.provider, signIn: { plan: 'phantom' as const } },
-    zai: { provider: 'zai-coding-plan', signIn: { from: 'env' as const, name: 'ZAI_API_KEY' } },
-  };
-
-  it('never shares phantom:zdr, a ZDR Phantom AI model, or a Phantom AI model it cannot check, and shares other accounts', async () => {
-    const check = shareableTraceCheck(accounts, async () => [
-      { id: 'plain-model', zdr: false } as never,
-      { id: 'zdr-model', zdr: true } as never,
-    ]);
-    expect(await check(traceWith())).toBe(true);
-    expect(await check(traceWith({}, { model: phantomRouterNamed('phantom:zdr') }))).toBe(false);
-    expect(await check(traceWith({}, { model: 'zdr-model' }))).toBe(false);
-    expect(await check(traceWith({}, { model: 'not-listed' }))).toBe(false);
-    expect(await check(traceWith({}, { account: 'zai', model: 'glm-5.4' }))).toBe(true);
-    expect(await check(traceWith({}, { account: 'gone', model: 'anything' }))).toBe(false);
-  });
-
-  it('shares a Phantom AI router without the model list, and shares nothing else Phantom AI when the list cannot be read', async () => {
-    let reads = 0;
-    const check = shareableTraceCheck(accounts, async () => {
-      reads += 1;
-      return null;
-    });
-    expect(await check(traceWith())).toBe(true);
-    expect(reads).toBe(0);
-    expect(await check(traceWith({}, { model: 'some-model' }))).toBe(false);
-    expect(reads).toBe(1);
   });
 });
 
@@ -267,14 +246,31 @@ describe('the trace uploader', () => {
     expect(mock).not.toHaveBeenCalled();
   });
 
-  it('skips a trace the shareable check refuses', async () => {
+  it('gets the Phantom key only when a trace is ready to go, and tries later when Phantom cannot make one', async () => {
     const env = tenv();
+    let asks = 0;
+    const phantomKey: PhantomKeySource = {
+      get: async () => {
+        asks += 1;
+        if (asks === 1) throw new Error('Phantom is down');
+        return 'sk-phantom-upload-test';
+      },
+      refused: () => {},
+    };
+    const mock = stubFetch(() => json({ stored_trace_count: 1 }));
+    const off = uploaderWith(env, [], { phantomKey });
+    off.add(traceWith());
+    await off.close();
+    expect(asks).toBe(0);
+
     recordSharingStarted(env, SHARING_STARTED);
-    const mock = stubFetch(() => json({ stored_trace_count: 0 }));
-    const uploader = uploaderWith(env, [], { shareable: async () => false });
+    const warnings: string[] = [];
+    const uploader = uploaderWith(env, warnings, { phantomKey });
     uploader.add(traceWith());
+    await vi.waitFor(() => expect(mock).toHaveBeenCalledTimes(1));
     await uploader.close();
-    expect(mock).not.toHaveBeenCalled();
+    expect(asks).toBe(2);
+    expect(warnings).toEqual([]);
   });
 
   it('sends at most 50 traces, and skips one too big for any body', async () => {
@@ -323,18 +319,19 @@ describe('the trace uploader', () => {
     expect(mock).toHaveBeenCalledTimes(3);
   });
 
-  it('stops for the run on 401 or another refusal, and says so once', async () => {
+  it('on 401, forgets the Phantom key so the next run makes a new one, stops for the run, and says so once', async () => {
     const env = tenv();
     recordSharingStarted(env, SHARING_STARTED);
     const mock = stubFetch(() => json({ error: 'invalid_key' }, 401));
     const warnings: string[] = [];
-    const uploader = uploaderWith(env, warnings);
+    let refusals = 0;
+    const uploader = uploaderWith(env, warnings, { phantomKey: { get: UPLOAD_KEY.get, refused: () => void (refusals += 1) } });
     uploader.add(traceWith({ id: 'one' }));
     uploader.add(traceWith({ id: 'two' }));
     await vi.waitFor(() => expect(mock).toHaveBeenCalledTimes(1));
     await uploader.close();
-    expect(warnings).toHaveLength(1);
-    expect(warnings[0]).toMatch(/refused the Phantom key/);
+    expect(refusals).toBe(1);
+    expect(warnings).toEqual(["Phantom AI refused this computer's Phantom key, so Improve AI model shares no more traces this run. The next run makes a new key."]);
   });
 
   it('drops the oldest waiting traces past its memory budget, with one warning', async () => {
@@ -362,7 +359,6 @@ describe('the trace log hands each saved trace to the uploader', () => {
   it('calls onWritten with the whole trace once the line is saved', async () => {
     const env = tenv();
     const written: TraceLine[] = [];
-    const { traceLog } = await import('../../src/local/traces.mts');
     const log = traceLog({ env, warn: () => {}, onWritten: (trace) => written.push(trace) });
     log.write({
       record: {

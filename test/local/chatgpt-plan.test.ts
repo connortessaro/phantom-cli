@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { PLAN_REFUSES } from '../../src/agents/proxy.mts';
 import {
+  PLAN_REFUSES,
   TOOL_NAMESPACE,
   chatToPlanRequest,
   chunksToCompletion,

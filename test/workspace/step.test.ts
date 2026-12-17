@@ -1,7 +1,6 @@
 import { describe, it, expect, afterEach } from 'vitest';
 import { writeFileSync } from 'node:fs';
-import { savePhantomSignIn } from '../../src/agents/phantom-key.mts';
-import { localConfigPath, writeLocalConfig } from '../../src/local/config.mts';
+import { localConfigPath } from '../../src/local/config.mts';
 import type { Report } from '../../src/local/report.mts';
 import { readWorkspace, reportLines } from '../../src/workspace/data.mts';
 import {
@@ -33,11 +32,6 @@ const reportTab = (...keys: Press[]): Press[] => ['tab', 'tab', 'tab', 'down', .
 const signedIn = (state: WorkspaceState): WorkspaceState => ({
   ...state,
   data: { ...state.data, providers: state.data.providers.map((p) => (p.kind === 'openai-chatgpt' ? { ...p, from: 'person@example.com', state: { ready: true, word: 'signed in' } } : p)) },
-});
-
-const phantomSignedIn = (state: WorkspaceState): WorkspaceState => ({
-  ...state,
-  data: { ...state.data, providers: state.data.providers.map((p) => (p.kind === 'phantom' ? { ...p, hasKey: true, from: 'browser sign-in', state: { ready: true, word: 'signed in' } } : p)) },
 });
 
 describe('the workspace reducer: 3-layer navigation & leaving', () => {
@@ -106,7 +100,7 @@ describe('the workspace reducer: 3-layer navigation & leaving', () => {
 
 describe('the workspace reducer: Agent', () => {
   it('Enter and 1-4 start installed startable agents, skipping uninstalled ones', () => {
-    const env = plansEnv({ PHANTOM_API_KEY: 'test-phantom' });
+    const env = plansEnv();
     expect(press(opened(env), ['enter']).effects).toEqual([{ type: 'start-agent', agent: 'pi' }]);
     expect(press(opened(env), ['down', 'enter']).effects).toEqual([]);
     expect(press(opened(env), ['down', 'down', 'enter']).effects).toEqual([{ type: 'start-agent', agent: 'claude' }]);
@@ -114,14 +108,12 @@ describe('the workspace reducer: Agent', () => {
     expect(press(opened(env), [{ text: '2' }]).effects).toEqual([]);
   });
 
-  it('focuses the installed agent and asks before opening a browser', () => {
+  it('focuses the installed agent, and Enter starts it with no sign-in and no Phantom key saved', () => {
     const state = startState(readWorkspace(plansEnv(), bin => bin === 'codex'), { columns: 80, rows: 24 });
     expect(state.focus).toEqual({ at: 'row', value: 'codex' });
-    const confirm = press(state, ['enter']);
-    expect(confirm.effects).toEqual([]);
-    expect(confirm.state.focus).toMatchObject({ at: 'sign-in-before-launch', agent: 'codex' });
-    expect(press(confirm.state, ['escape']).state.focus).toEqual(state.focus);
-    expect(press(confirm.state, ['enter']).effects).toEqual([{ type: 'start-agent', agent: 'codex' }]);
+    const started = press(state, ['enter']);
+    expect(started.effects).toEqual([{ type: 'start-agent', agent: 'codex' }]);
+    expect(started.state.focus).toEqual(state.focus);
   });
 
   it('unconfigured Agent lands on setup-cta: Enter jumps to Providers when no account is ready, or Settings when one is', () => {
@@ -272,35 +264,15 @@ describe('the workspace reducer: Providers', () => {
   it('OAuth sign-in starts in-TUI cancellable session and Esc emits cancel-oauth cleanly', () => {
     const env = plansEnv();
     const startChatgpt = press(opened(env), providers('enter', 'enter'));
-    expect(startChatgpt.effects).toEqual([{ type: 'start-oauth', kind: 'chatgpt', account: 'chatgpt', label: 'ChatGPT plan' }]);
-    expect(startChatgpt.state.oauth).toMatchObject({ kind: 'chatgpt', account: 'chatgpt' });
+    expect(startChatgpt.effects).toEqual([{ type: 'start-oauth', account: 'chatgpt', label: 'ChatGPT plan' }]);
+    expect(startChatgpt.state.oauth).toEqual({ account: 'chatgpt', label: 'ChatGPT plan' });
 
     const cancel = step(startChatgpt.state, { key: 'escape' });
     expect(cancel.effect).toEqual({ type: 'cancel-oauth' });
     expect(oauthCancelled(cancel.state).oauth).toBeNull();
 
-    const startPhantom = press(opened(env), providers('down', 'down', 'down', 'enter', 'enter'));
-    expect(startPhantom.effects).toEqual([{ type: 'start-oauth', kind: 'phantom', account: 'phantom', label: 'Phantom AI' }]);
-
     expect(press(signedIn(opened(env)), providers('enter', 'enter')).effects).toEqual([]);
     expect(press(signedIn(opened(env)), providers('enter', 'enter', 'right', 'enter')).effects).toEqual([{ type: 'run', argv: ['settings', 'chatgpt', 'logout'] }]);
-  });
-
-  it('browsing free Gateway models leaves both tiers untouched', () => {
-    const env = plansEnv();
-    const browse = press(phantomSignedIn(opened(env)), providers('down', 'down', 'down', { text: 'f' }));
-    expect(browse.effects).toEqual([{ type: 'load-models' }]);
-    expect(browse.state.focus).toMatchObject({ at: 'dropdown', scope: 'phantom:free' });
-  });
-
-  it('x signs out of Phantom AI', () => {
-    const env = plansEnv();
-    const asked = press(phantomSignedIn(opened(env)), providers('down', 'down', 'down', { text: 'x' }));
-    expect(asked.effects).toEqual([]);
-    expect(asked.state.focus).toMatchObject({ at: 'confirm-account', action: 'sign-out', yes: false });
-    expect(press(asked.state, ['enter']).effects).toEqual([]);
-    expect(press(asked.state, ['escape']).effects).toEqual([]);
-    expect(press(asked.state, ['right', 'enter']).effects).toEqual([{ type: 'run', argv: ['logout'] }]);
   });
 
   it('removing a focused row safely lands on a valid row', () => {
@@ -325,9 +297,8 @@ const MODELS = {
   problems: [],
 };
 
-const IMPROVE_AI_MODEL_KEY = 'sk-phantom-planted-improve-ai-model';
-const signedInForImproveAiModel = () => plansEnv({ AI_GATEWAY_API_KEY: 'planted-gateway-placeholder', PHANTOM_API_KEY: IMPROVE_AI_MODEL_KEY });
-const settingsOpen = (env = signedInForImproveAiModel()) => withModels(press(opened(env), settings()).state, MODELS);
+const bothConnected = () => plansEnv({ AI_GATEWAY_API_KEY: 'planted-gateway-placeholder' });
+const settingsOpen = (env = bothConnected()) => withModels(press(opened(env), settings()).state, MODELS);
 
 describe('the workspace reducer: Settings instant-save', () => {
   it('picking Standard or Frontier instant-saves that tier immediately', () => {
@@ -350,46 +321,17 @@ describe('the workspace reducer: Settings instant-save', () => {
     expect(ran(press(settingsOpen(), ['down', 'down', 'down', { text: ' ' }]).effects)).toEqual([{ type: 'run', argv: ['settings', '--log', 'off'] }]);
   });
 
-  it('Improve AI model off instant-saves; turning on requires Phantom sign-in and shows Cancel-default consent modal', () => {
-    const withoutSignIn = plansEnv({ AI_GATEWAY_API_KEY: 'planted-gateway-placeholder' });
-    const blocked = press(settingsOpen(withoutSignIn), ['down', 'down', 'down', 'down', { text: ' ' }]);
-    expect(ran(blocked.effects)).toEqual([]);
-    expect(blocked.state.transientStatus?.text).toContain('Sign in to Phantom AI');
-
+  it('Improve AI model off instant-saves; turning on needs no sign-in and shows the Cancel-default consent modal', () => {
     const ask = press(settingsOpen(), ['down', 'down', 'down', 'down', { text: ' ' }]);
     expect(ran(ask.effects)).toEqual([]);
     expect(ask.state.focus).toEqual({ at: 'confirm', ask: { improveAiModel: true }, yes: false });
     expect(ran(press(ask.state, ['enter']).effects)).toEqual([]);
     expect(ran(press(ask.state, ['right', 'enter']).effects)).toEqual([{ type: 'run', argv: ['settings', '--improve-ai-model', 'on'] }]);
 
-    const sharingOn = plansEnv({ AI_GATEWAY_API_KEY: 'planted-gateway-placeholder', PHANTOM_API_KEY: IMPROVE_AI_MODEL_KEY }, { ...PLANS, improveAiModel: true });
+    const sharingOn = plansEnv({ AI_GATEWAY_API_KEY: 'planted-gateway-placeholder' }, { ...PLANS, improveAiModel: true });
     expect(ran(press(settingsOpen(sharingOn), ['down', 'down', 'down', 'down', { text: ' ' }]).effects)).toEqual([
       { type: 'run', argv: ['settings', '--improve-ai-model', 'off'] },
     ]);
-  });
-
-  it.each([
-    { title: 'a fresh Phantom sign-in', before: plansEnv({ AI_GATEWAY_API_KEY: 'planted-gateway-placeholder' }), after: { AI_GATEWAY_API_KEY: 'planted-gateway-placeholder', PHANTOM_API_KEY: IMPROVE_AI_MODEL_KEY }, plans: PLANS, asks: true },
-    { title: 'a fresh sign-in when DO_NOT_TRACK is set', before: plansEnv({ AI_GATEWAY_API_KEY: 'planted-gateway-placeholder' }), after: { AI_GATEWAY_API_KEY: 'planted-gateway-placeholder', PHANTOM_API_KEY: IMPROVE_AI_MODEL_KEY, DO_NOT_TRACK: '1' }, plans: PLANS, asks: false },
-    { title: 'a fresh sign-in when Improve AI model is already on', before: plansEnv({ AI_GATEWAY_API_KEY: 'planted-gateway-placeholder' }), after: { AI_GATEWAY_API_KEY: 'planted-gateway-placeholder', PHANTOM_API_KEY: IMPROVE_AI_MODEL_KEY }, plans: { ...PLANS, improveAiModel: true }, asks: false },
-    { title: 'a sign-in that was already there', before: plansEnv({ PHANTOM_API_KEY: IMPROVE_AI_MODEL_KEY }), after: { PHANTOM_API_KEY: IMPROVE_AI_MODEL_KEY }, plans: PLANS, asks: false },
-  ])('after phantom login, shows the Improve AI model question with Turn on chosen only for $title: $asks', ({ before, after, plans, asks }) => {
-    const started = press(opened(before), providers()).state;
-    const done = commandDone(started, readWorkspace(plansEnv(after, plans), INSTALLED), { argv: ['login'], code: 0, output: '' });
-    if (asks) {
-      expect(done.tab).toBe('settings');
-      expect(done.focus).toEqual({ at: 'confirm', ask: { improveAiModel: true }, yes: true });
-      expect(ran(press(done, ['enter']).effects)).toEqual([{ type: 'run', argv: ['settings', '--improve-ai-model', 'on'] }]);
-      expect(ran(press(done, ['escape']).effects)).toEqual([]);
-    } else {
-      expect(done.focus.at).not.toBe('confirm');
-    }
-  });
-
-  it('a failed phantom login never asks', () => {
-    const started = press(opened(plansEnv({ AI_GATEWAY_API_KEY: 'planted-gateway-placeholder' })), providers()).state;
-    const done = commandDone(started, readWorkspace(plansEnv({ AI_GATEWAY_API_KEY: 'planted-gateway-placeholder', PHANTOM_API_KEY: IMPROVE_AI_MODEL_KEY }), INSTALLED), { argv: ['login'], code: 1, output: 'Sign-in cancelled.' });
-    expect(done.focus.at).not.toBe('confirm');
   });
 
   it('Enter on a tier whose own provider has no key opens that provider to paste the key, not the whole provider list', () => {
@@ -408,7 +350,6 @@ describe('the workspace reducer: Settings instant-save', () => {
     const done = (value: string) => commandDone(state, readWorkspace(env, INSTALLED), { argv: ['settings', '--frontier', value], code: 0, output: '' }).transientStatus;
     expect(done('zai:glm-9-custom')).toEqual({ text: '! Saved, Frontier model not in list', tone: 'warn' });
     expect(done('zai:glm-5.4')).toEqual({ text: '✓ Saved Frontier', tone: 'good' });
-    expect(done('phantom:free')).toEqual({ text: '✓ Saved Frontier', tone: 'good' });
   });
 
   it('before any tiers are saved, holds pendingTiers until both Standard & Frontier are picked, then writes pair', () => {
@@ -439,43 +380,18 @@ describe('the workspace reducer: Settings instant-save', () => {
   });
 });
 
-const PHANTOM_MODELS = {
-  status: 'ready' as const,
-  options: [
-    { value: 'phantom:phantom', label: 'phantom', hint: 'Phantom AI · picks a model for each task', phantomAi: { zdr: false, free: false } },
-    { value: 'phantom:phantom:free', label: 'phantom:free', hint: 'Phantom AI · free models only', phantomAi: { zdr: false, free: true } },
-    { value: 'phantom:phantom:private', label: 'phantom:zdr', hint: 'Phantom AI · ZDR models only', phantomAi: { zdr: true, free: false } },
-    { value: 'phantom:meta/muse-ember-1.1', label: 'meta/muse-ember-1.1', hint: 'Phantom AI · ZDR', phantomAi: { zdr: true, free: false } },
-    { value: 'phantom:quiverai/arrow-2.5', label: 'quiverai/arrow-2.5', hint: 'Phantom AI · free', phantomAi: { zdr: false, free: true } },
-    { value: 'zai:glm-5.4', label: 'glm-5.4', hint: 'Z.ai' },
-  ],
-  problems: [],
-};
-
-const phantomOpen = (models: typeof PHANTOM_MODELS | typeof MODELS = PHANTOM_MODELS) => {
-  const env = plansEnv({ AI_GATEWAY_API_KEY: 'planted-gateway-placeholder' });
-  savePhantomSignIn(env, 'sk-phantom-planted-sign-in', env.PHANTOM_BASE_URL);
-  return withModels(press(opened(env), settings()).state, models);
-};
 describe('provider navigation', () => {
-  const gateway = () => press(phantomOpen(), ['enter', 'left', 'up', 'right']).state;
-
-  it.each(Array.from({ length: 9 }, (_, count) => count))('cycling filters %i times saves only the matching concrete model', count => {
-    const cycle = Array<Press>(count).fill('right');
-    const expected = count > 0 && count % 3 !== 1 ? 'meta/muse-ember-1.1' : 'quiverai/arrow-2.5';
-    const filtered = press(gateway(), cycle).state;
-    const chosen = press(filtered, ['enter']);
-    expect(ran(chosen.effects)).toEqual([{ type: 'run', argv: ['settings', '--standard', 'phantom:' + expected] }]);
+  it('← opens the provider list, ↑↓ picks another provider, → goes back to its models, and Enter saves that model', () => {
+    const chosen = press(settingsOpen(), ['enter', 'left', 'up', 'right', 'enter']);
+    expect(ran(chosen.effects)).toEqual([{ type: 'run', argv: ['settings', '--standard', 'gateway:anthropic/claude-sonnet-5.5'] }]);
   });
 
-  it('leaving Gateway removes the filter controls', () => {
-    const other = press(gateway(), ['right', 'left', 'down', 'right']).state;
-    expect(hintText(other)).not.toContain('→ filter');
-  });
-
-  it.each(['glm-5.4','arrow-2.5','muse-ember'])('searching for %s selects the matching provider', query => {
-    const result = press(phantomOpen(), ['enter', { text: query }]);
-    expect(result.state.focus).toMatchObject({ option: expect.stringContaining(query) });
+  it.each([
+    ['glm-5.3', 'zai:glm-5.3'],
+    ['claude-sonnet', 'gateway:anthropic/claude-sonnet-5.5'],
+  ])('searching for %s selects the matching provider and model', (query, value) => {
+    const result = press(settingsOpen(), ['enter', { text: query }]);
+    expect(result.state.focus).toMatchObject({ at: 'dropdown', option: value });
   });
 });
 
@@ -511,7 +427,7 @@ describe('the workspace reducer: adding a provider and picking its model', () =>
     const { state } = press(opened(plansEnv()), providers({ text: '/' }, { text: 'gate' }, 'enter', { text: 'a' }));
     expect(state.focus.at).toBe('add-provider');
     const names = state.data.connectable.map((c) => c.name);
-    expect(names).toContain('phantom');
+    expect(names).not.toContain('phantom');
     expect(names).toContain('chatgpt');
     expect(names).toContain('anthropic');
     expect(names).toContain('deepseek');

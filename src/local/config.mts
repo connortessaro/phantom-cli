@@ -2,7 +2,7 @@ import path from 'node:path';
 import { existsSync, readFileSync } from 'node:fs';
 import { die } from '../core/errors.mts';
 import { stateDir, writePrivate, type Env } from '../core/state.mts';
-import { CHATGPT_PLAN, OLD_KINDS, PHANTOM_AI, isEnvName, isKeyHost, modelProblem, phantomRouterIdIn, phantomRouterName } from './accounts.mts';
+import { CHATGPT_PLAN, OLD_KINDS, isEnvName, isKeyHost, modelProblem } from './accounts.mts';
 import { shown } from './keys.mts';
 
 export type Tier = 'standard' | 'frontier';
@@ -16,7 +16,7 @@ export type KeySource = { from: 'saved' } | { from: 'env'; name: string } | { fr
 
 export type KeyAccount = { provider: string; signIn: KeySource | null; host: string | null };
 
-export type PlanAccount = { provider: string; signIn: { plan: 'chatgpt' | 'phantom' } };
+export type PlanAccount = { provider: string; signIn: { plan: 'chatgpt' } };
 
 export type Account = KeyAccount | PlanAccount;
 
@@ -146,11 +146,6 @@ export function parseLocalSettings(text: string, file = 'local.json'): LocalSett
     onlyKeys(entry, ['kind', 'key', 'keyEnv', 'host'], `accounts.${name}`);
     if (!isProviderId(entry.kind)) bad(`accounts.${name}.kind must be a provider id from models.dev, such as deepseek`);
     const provider = Object.hasOwn(OLD_KINDS, entry.kind) ? OLD_KINDS[entry.kind] : entry.kind;
-    if (provider === PHANTOM_AI.provider) {
-      onlyKeys(entry, ['kind'], `accounts.${name}`);
-      accounts[name] = { provider, signIn: { plan: 'phantom' } };
-      continue;
-    }
     if (provider === CHATGPT_PLAN.provider) {
       for (const field of ['key', 'keyEnv', 'host']) {
         if (entry[field] !== undefined) bad(`accounts.${name} takes no ${field}: a ChatGPT plan account uses the sign-in from phantom settings chatgpt login`);
@@ -180,18 +175,15 @@ export function parseLocalSettings(text: string, file = 'local.json'): LocalSett
     onlyKeys(entry, ['account', 'model'], where);
     if (typeof entry.account !== 'string' || !Object.hasOwn(accounts, entry.account)) bad(`${where}.account must name one of the accounts`);
     if (typeof entry.model !== 'string') bad(`${where}.model must be a model id`);
-    const provider = accounts[entry.account].provider;
-    const model = provider === PHANTOM_AI.provider ? (phantomRouterIdIn(entry.model) ?? entry.model) : entry.model;
-    const problem = modelProblem(provider, model);
+    const problem = modelProblem(entry.model);
     if (problem) bad(`${where}.model: ${problem}`);
-    return { account: entry.account, model };
+    return { account: entry.account, model: entry.model };
   };
   return { ...base, tiers: { standard: tier('standard'), frontier: tier('frontier') } };
 }
 
-export function describeTier(target: Target, accounts: LocalConfig['accounts']): string {
-  const model = accounts[target.account]?.provider === PHANTOM_AI.provider ? phantomRouterName(target.model) : target.model;
-  return `${model} on ${shown(target.account)}`;
+export function describeTier(target: Target): string {
+  return `${target.model} on ${shown(target.account)}`;
 }
 
 export function accountsInUse(config: LocalConfig): string[] {

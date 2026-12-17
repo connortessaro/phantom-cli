@@ -2,6 +2,8 @@ import { describe, it, expect, afterEach } from 'vitest';
 import { spawnSync } from 'node:child_process';
 import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { writeLocalConfig } from '../../src/local/config.mts';
+import { STARTER } from '../helpers/fixtures.ts';
 import { cleanDirs, tmp } from '../helpers/env.ts';
 
 const PHANTOM_CLI = path.join(import.meta.dirname, '../../src/phantom.mts');
@@ -17,7 +19,7 @@ head -c ${AGENT_BYTES_PER_STREAM} /dev/zero | tr '\\000' '\\001' >&2
 exit ${AGENT_EXIT_CODE}
 `;
 
-const SLOW_READER_PIPELINE = `{ bun "$PHANTOM_CLI" claude --server; echo $? > "$PHANTOM_EXIT_CODE_FILE"; } 2>&1 | (
+const SLOW_READER_PIPELINE = `{ bun "$PHANTOM_CLI" claude; echo $? > "$PHANTOM_EXIT_CODE_FILE"; } 2>&1 | (
   while [ ! -e "$AGENT_STARTED_FILE" ] && [ ! -e "$PHANTOM_EXIT_CODE_FILE" ]; do sleep 0.05; done
   sleep 0.5
   cat > "$RECEIVED_FILE"
@@ -36,15 +38,17 @@ describe('phantom <agent> with its output piped to a slow reader', () => {
     chmodSync(path.join(fakeAgentFolder, 'claude'), 0o755);
     const receivedFile = path.join(home, 'received');
     const phantomExitCodeFile = path.join(home, 'phantom-exit-code');
+    const stateFolder = path.join(home, 'state');
+    writeLocalConfig({ PHANTOM_STATE_DIR: stateFolder, PHANTOM_KEYCHAIN: '0' }, STARTER);
 
     const pipeline = spawnSync('/bin/sh', ['-c', SLOW_READER_PIPELINE], {
       env: {
         PATH: `${fakeAgentFolder}:${process.env.PATH}`,
         HOME: home,
-        PHANTOM_STATE_DIR: path.join(home, 'state'),
+        PHANTOM_STATE_DIR: stateFolder,
         PHANTOM_KEYCHAIN: '0',
         PHANTOM_CATALOG_URL: 'off',
-        PHANTOM_API_KEY: 'sk-phantom-pipetestpipetestpipetest',
+        AI_GATEWAY_API_KEY: 'planted-gateway-key-placeholder',
         PHANTOM_BASE_URL: 'https://127.0.0.1:9',
         PHANTOM_CLI,
         AGENT_STARTED_FILE: path.join(home, 'agent-started'),

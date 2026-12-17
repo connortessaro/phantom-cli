@@ -1,6 +1,5 @@
 import { describe, it, expect, afterEach } from 'vitest';
 import { render } from 'ink-testing-library';
-import { savePhantomSignIn } from '../../src/agents/phantom-key.mts';
 import type { RunCommand } from '../../src/core/helpers.mts';
 import { writeLocalConfig } from '../../src/local/config.mts';
 import type { Effect, KeyPress, NamedKey } from '../../src/workspace/step.mts';
@@ -8,7 +7,6 @@ import { readSetup, setupCommandDone, setupHints, setupOutcome, setupStep, setup
 import { Setup } from '../../src/workspace/setup.tsx';
 import type { WorkspaceEnd } from '../../src/workspace/workspace.tsx';
 import { cleanDirs, tenv, type Env } from '../helpers/env.ts';
-import { BASE } from '../helpers/fetch.ts';
 import { INSTALLED, PLANS } from './helpers.ts';
 
 afterEach(cleanDirs);
@@ -38,7 +36,7 @@ function press(state: SetupState, keys: Press[]): { state: SetupState; effects: 
   return { state, effects };
 }
 
-const onTiers = (env = firstRun()) => setupWithModels(press(opened(env), ['tab', 'down', 'enter']).state, MODELS);
+const onTiers = (env = firstRun(), models = MODELS) => setupWithModels(press(opened(env), ['tab']).state, models);
 
 describe('the setup wizard: Accounts', () => {
   it('lists what is found with where its key comes from, and offers ChatGPT and the key accounts to add', () => {
@@ -84,39 +82,24 @@ describe('the setup wizard: Accounts', () => {
   });
 });
 
-describe('the setup wizard: Phantom AI', () => {
-  it('Tab goes to Phantom AI, whose Sign in hands the terminal to phantom login, and Skip goes on to Tiers', () => {
-    const phantom = press(opened(firstRun()), ['tab']).state;
-    expect([phantom.step, phantom.focus]).toEqual(['phantom', { at: 'phantom', choice: 'sign-in' }]);
-    expect(press(phantom, ['enter']).effects).toEqual([{ type: 'hand-back', argv: ['login'] }]);
-    expect(press(phantom, ['down', 'enter']).state.step).toBe('tiers');
-    expect(press(phantom, ['shift-tab']).state.step).toBe('accounts');
-  });
-
-  it('is passed over when already signed in, both ways', () => {
-    const env = firstRun();
-    savePhantomSignIn(env, 'sk-phantom-planted-placeholder', BASE);
-    const tiers = press(opened(env), ['tab']).state;
-    expect(tiers.step).toBe('tiers');
+describe('the setup wizard: Tiers', () => {
+  it('Tab goes from Accounts straight to Tiers, and Shift+Tab goes back', () => {
+    const tiers = press(opened(firstRun()), ['tab']).state;
+    expect([tiers.step, tiers.focus]).toEqual(['tiers', { at: 'tier', tier: 'standard' }]);
     expect(press(tiers, ['shift-tab']).state.step).toBe('accounts');
   });
 
-  it('after phantom login, goes on to Tiers when signed in and stays with a note when not', () => {
-    const env = firstRun();
-    const waiting = press(opened(env), ['tab', 'enter']).state;
-    const stayed = setupCommandDone(waiting, readSetup(env, INSTALLED), { argv: ['login'], code: 1, output: '' });
-    expect(stayed.step).toBe('phantom');
-    expect(setupOutcome(stayed)?.text).toBe('Sign-in did not finish. Choose Sign in to try again, or Skip.');
-    savePhantomSignIn(env, 'sk-phantom-planted-placeholder', BASE);
-    expect(setupCommandDone(waiting, readSetup(env, INSTALLED), { argv: ['login'], code: 0, output: '' }).step).toBe('tiers');
-  });
-});
-
-describe('the setup wizard: Tiers', () => {
   it('asks for the models when a list first opens, and highlights the first one', () => {
-    const first = press(press(opened(firstRun()), ['tab', 'down', 'enter']).state, ['enter']);
+    const first = press(press(opened(firstRun()), ['tab']).state, ['enter']);
     expect(first.effects).toEqual([{ type: 'load-models' }]);
-    expect(setupWithModels(first.state, MODELS).focus).toEqual({ at: 'dropdown', tier: 'standard', option: 'anthropic:claude-haiku-5-5', filter: '', scope: 'phantom' });
+    expect(setupWithModels(first.state, MODELS).focus).toEqual({ at: 'dropdown', tier: 'standard', option: 'anthropic:claude-haiku-5-5', filter: '' });
+  });
+
+  it('← browses the providers, so Tab saves a model from each of two accounts', () => {
+    const env = firstRun({ ZAI_API_KEY: 'planted-zai-placeholder' });
+    const models = { ...MODELS, options: [MODELS.options[0], { value: 'zai:glm-5.4', label: 'glm-5.4', hint: 'Z.AI Coding Plan' }] };
+    const keys: Press[] = ['enter', 'enter', 'down', 'enter', 'left', 'down', 'right', 'enter', 'tab'];
+    expect(press(onTiers(env, models), keys).effects).toEqual([{ type: 'run', argv: ['settings', '--standard', 'anthropic:claude-haiku-5-5', '--frontier', 'zai:glm-5.4'] }]);
   });
 
   it('Tab with a tier not chosen saves nothing and says which, then saves both tiers once chosen', () => {
@@ -194,28 +177,23 @@ describe('the setup wizard app', () => {
     const w = openApp(firstRun());
     await w.type('down', { text: key });
     const frame = w.app.lastFrame() ?? '';
-    expect(frame).toMatch(/Set up phantom +1 Accounts +2 Phantom AI +3 Tiers/);
+    expect(frame).toMatch(/Set up phantom +1 Accounts +2 Tiers/);
     expect(frame).toContain('Which accounts should your agents use?');
     expect(frame).toMatch(/FOUND ON THIS COMPUTER ─+\n +Anthropic +✓ key from ANTHROPIC_API_KEY/);
     expect(frame).toMatch(/ADD ANOTHER ─+\n +ChatGPT plan +sign in with ChatGPT in your browser\n +▸ Z\.AI Coding Plan +Z\.AI Coding Plan key +•+▎/);
-    expect(frame).toMatch(/Keys go to (the macOS Keychain|a file only you can read) when you press ↵\. Models are chosen in step 3\./);
+    expect(frame).toMatch(/Keys go to (the macOS Keychain|a file only you can read) when you press ↵\. Models are chosen in step 2\./);
     expect(frame).toContain('↵ save key   esc cancel   ↑↓ move   tab next step');
     await w.type('enter');
     expect(w.ran).toEqual([{ argv: ['settings', 'key', 'set', 'zai', '--stdin'], input: key }]);
     expect(w.app.frames.join('')).not.toContain(key);
   });
 
-  it('draws Phantom AI with its three lines and two choices, and Tiers with their hints', async () => {
+  it('draws Tiers with their hints after Tab', async () => {
     const w = openApp(firstRun());
     await w.type('tab');
-    const phantom = w.app.lastFrame() ?? '';
-    expect(phantom).toMatch(/✓ Accounts +2 Phantom AI +3 Tiers/);
-    expect(phantom).toContain('Phantom AI picks the tier for each step your agent takes.');
-    expect(phantom).toContain('Without it, every step goes to Frontier, your most expensive model.');
-    expect(phantom).toContain('Signing in is free, needs no card, and adds free models.');
-    expect(phantom).toMatch(/▸ Sign in +opens phantom\.codes in your browser\n +Skip +every step goes to Frontier/);
-    await w.type('down', 'enter');
     const tiers = w.app.lastFrame() ?? '';
+    expect(tiers).toMatch(/✓ Accounts +2 Tiers/);
+    expect(tiers).not.toContain('Phantom AI');
     expect(tiers).toContain('Standard  most steps. Pick something cheap and fast.');
     expect(tiers).toContain('Frontier  hard steps and retries. Pick your strongest model.');
     expect(tiers).toContain('↑↓ move   ↵ choose   shift+tab back   tab save routing');
@@ -228,40 +206,5 @@ describe('the setup wizard app', () => {
     expect((w.app.lastFrame() ?? '').replace(/\s+/g, ' ')).toContain('Make the window at least 60 columns by 16 rows to set up phantom (esc leaves).');
     await w.type('escape');
     expect(w.ends).toEqual([{ type: 'exit', code: 0 }]);
-  });
-});
-
-describe('the setup wizard: the Phantom AI scopes of the Tiers list', () => {
-  const PHANTOM_MODELS = {
-    status: 'ready' as const,
-    options: [
-      { value: 'phantom:phantom', label: 'phantom', hint: 'Phantom AI · picks a model for each task', phantomAi: { zdr: false, free: false } },
-      { value: 'phantom:phantom:free', label: 'phantom:free', hint: 'Phantom AI · free models only', phantomAi: { zdr: false, free: true } },
-      { value: 'phantom:phantom:private', label: 'phantom:zdr', hint: 'Phantom AI · ZDR models only', phantomAi: { zdr: true, free: false } },
-      { value: 'phantom:meta/muse-ember-1.1', label: 'meta/muse-ember-1.1', hint: 'Phantom AI · ZDR', phantomAi: { zdr: true, free: false } },
-      { value: 'anthropic:claude-haiku-5-5', label: 'claude-haiku-5-5', hint: 'Anthropic' },
-    ],
-    problems: [],
-  };
-
-  const signedIn = () => {
-    const env = firstRun();
-    savePhantomSignIn(env, 'sk-phantom-planted-sign-in', env.PHANTOM_BASE_URL);
-    return env;
-  };
-  const phantomTiers = (models: typeof PHANTOM_MODELS = PHANTOM_MODELS) => setupWithModels(press(opened(signedIn()), ['tab', 'enter']).state, models);
-
-  it.each(['phantom', 'phantom:free', 'phantom:zdr', 'phantom:phantom:private'])('cannot select the router alias %s via manual entry', alias => {
-    const unread = phantomTiers({ ...PHANTOM_MODELS, options: [] });
-    expect(press(unread, [{ text: alias }, 'enter']).state.picks.standard).toBeNull();
-  });
-
-  it('an empty Free filter cannot commit a model', () => {
-    expect(press(phantomTiers(), ['right', 'enter']).state.picks.standard).toBeNull();
-  });
-
-  it('Tab saves the concrete models chosen from each provider', () => {
-    const keys: Press[] = ['right', 'right', 'enter', 'down', 'enter', 'left', 'down', 'right', 'enter', 'tab'];
-    expect(press(phantomTiers(), keys).effects).toEqual([{ type: 'run', argv: ['settings', '--standard', 'phantom:meta/muse-ember-1.1', '--frontier', 'anthropic:claude-haiku-5-5'] }]);
   });
 });

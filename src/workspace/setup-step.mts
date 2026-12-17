@@ -1,13 +1,12 @@
 import type { Env } from '../core/state.mts';
 import { loadCatalog } from '../catalog/catalog.mts';
-import { CHATGPT_PLAN, PHANTOM_AI, howToConnect, providerLabel, providerNamed } from '../local/accounts.mts';
+import { CHATGPT_PLAN, howToConnect, providerLabel, providerNamed } from '../local/accounts.mts';
 import { TIERS, TIER_NAME, type Tier } from '../local/config.mts';
 import { OFFERED_KEY_ACCOUNTS, providerName, type Provider } from '../cli/accounts.mts';
 import { isRoutedAgent } from '../agents/found.mts';
 import { onPath, type Agent } from '../agents/command.mts';
 import { readWorkspace, type ModelOptions, type Option, type WorkspaceData } from './data.mts';
 import { movePicker, pickerHints, pickerView, type PickerFocus } from './picker.mts';
-import { FIRST_SCOPE } from './scope.mts';
 import { commandLine, resultText, tooSmall, type CommandResult, type Effect, type KeyPress, type NamedKey, type Size } from './step.mts';
 
 export type FoundAccount = { name: string; label: string; detail: string };
@@ -18,20 +17,17 @@ export type SetupData = {
   workspace: WorkspaceData;
   found: FoundAccount[];
   offered: OfferedAccount[];
-  phantomSignedIn: boolean;
   agents: StartableAgent[];
 };
 
-export const SETUP_STEPS = ['accounts', 'phantom', 'tiers', 'done'] as const;
+export const SETUP_STEPS = ['accounts', 'tiers', 'done'] as const;
 export type SetupStepName = (typeof SETUP_STEPS)[number];
 
-export type PhantomChoice = 'sign-in' | 'skip';
 export const LATER = 'later';
 
 export type SetupFocus =
   | { at: 'offered'; name: string; typed: string }
   | { at: 'nothing' }
-  | { at: 'phantom'; choice: PhantomChoice }
   | { at: 'tier'; tier: Tier }
   | (PickerFocus & { at: 'dropdown'; tier: Tier })
   | { at: 'agent'; value: string }
@@ -59,7 +55,7 @@ export const TIER_HINT: Record<Tier, string> = {
 };
 
 function foundDetail(p: Provider, keychain: boolean): string {
-  if (p.kind === CHATGPT_PLAN.provider || p.kind === PHANTOM_AI.provider) return '✓ signed in';
+  if (p.kind === CHATGPT_PLAN.provider) return '✓ signed in';
   switch (p.source?.from) {
     case 'env':
       return `✓ key from ${p.source.name}`;
@@ -86,9 +82,8 @@ export function setupData(env: Env, workspace: WorkspaceData): SetupData {
   });
   return {
     workspace,
-    found: ready.filter((p) => p.kind !== PHANTOM_AI.provider).map((p) => ({ name: p.name, label: providerName(p, providers), detail: foundDetail(p, workspace.keychain) })),
+    found: ready.map((p) => ({ name: p.name, label: providerName(p, providers), detail: foundDetail(p, workspace.keychain) })),
     offered: [...(chatgpt && !chatgpt.state.ready ? [{ name: chatgpt.name, label: CHATGPT_PLAN.label, signIn: true }] : []), ...offeredKeys],
-    phantomSignedIn: providers.some((p) => p.kind === PHANTOM_AI.provider && p.state.ready),
     agents: workspace.agents.flatMap((a) => (a.installed && a.starts && isRoutedAgent(a.agent) ? [{ agent: a.agent, name: a.name }] : [])),
   };
 }
@@ -128,8 +123,6 @@ function goTo(state: SetupState, step: SetupStepName): SetupMove {
   switch (step) {
     case 'accounts':
       return at(next, accountsFocus(state.data));
-    case 'phantom':
-      return state.data.phantomSignedIn ? goTo(state, 'tiers') : at(next, { at: 'phantom', choice: 'sign-in' });
     case 'tiers':
       return at(next, { at: 'tier', tier: 'standard' });
     case 'done':
@@ -137,7 +130,7 @@ function goTo(state: SetupState, step: SetupStepName): SetupMove {
   }
 }
 
-const back = (state: SetupState): SetupMove => (state.step === 'tiers' && !state.data.phantomSignedIn ? goTo(state, 'phantom') : goTo(state, 'accounts'));
+const back = (state: SetupState): SetupMove => goTo(state, 'accounts');
 
 export const unsavedPicks = (state: SetupState) => state.step === 'tiers' && TIERS.some((tier) => state.picks[tier] !== startPicks(state.data)[tier]);
 
@@ -150,7 +143,7 @@ function onOffered(state: SetupState, focus: Extract<SetupFocus, { at: 'offered'
   const rows = state.data.offered;
   const index = rows.findIndex((o) => o.name === focus.name);
   const row = rows[index];
-  if (isKey(press, 'tab')) return goTo(state, 'phantom');
+  if (isKey(press, 'tab')) return goTo(state, 'tiers');
   if (isKey(press, 'escape')) return focus.typed ? at(state, { ...focus, typed: '' }) : leave(state);
   if (isKey(press, 'up')) return at(state, { at: 'offered', name: rows[Math.max(0, index - 1)].name, typed: '' });
   if (isKey(press, 'down')) return at(state, { at: 'offered', name: rows[Math.min(rows.length - 1, index + 1)].name, typed: '' });
@@ -163,16 +156,6 @@ function onOffered(state: SetupState, focus: Extract<SetupFocus, { at: 'offered'
   }
   if ('text' in press && !row.signIn) return at(state, { ...focus, typed: focus.typed + typed(press) });
   return stay(state);
-}
-
-function onPhantom(state: SetupState, focus: Extract<SetupFocus, { at: 'phantom' }>, press: KeyPress): SetupMove {
-  if (isKey(press, 'shift-tab')) return back(state);
-  if (isKey(press, 'tab')) return goTo(state, 'tiers');
-  if (isKey(press, 'escape')) return leave(state);
-  if (isKey(press, 'up', 'down')) return at(state, { at: 'phantom', choice: focus.choice === 'sign-in' ? 'skip' : 'sign-in' });
-  if (!isKey(press, 'enter')) return stay(state);
-  if (focus.choice === 'skip') return goTo(state, 'tiers');
-  return run(state, { type: 'hand-back', argv: ['login'] });
 }
 
 export const modelPool = (state: SetupState): Option[] => (state.models.status === 'ready' ? state.models.options : []);
@@ -190,7 +173,7 @@ function onTier(state: SetupState, focus: Extract<SetupFocus, { at: 'tier' }>, p
   if (isKey(press, 'escape')) return leave(state);
   if (isKey(press, 'up', 'down')) return at(state, { at: 'tier', tier: focus.tier === 'standard' ? 'frontier' : 'standard' });
   if (!isKey(press, 'enter')) return stay(state);
-  const opened = { ...state, focus: { at: 'dropdown', tier: focus.tier, option: state.picks[focus.tier], filter: '', scope: FIRST_SCOPE } as SetupFocus };
+  const opened = { ...state, focus: { at: 'dropdown', tier: focus.tier, option: state.picks[focus.tier], filter: '' } as SetupFocus };
   if (state.models.status === 'idle') return { state: { ...opened, models: { status: 'loading' } }, effect: { type: 'load-models' } };
   return stay(withFirstOption(opened));
 }
@@ -240,10 +223,8 @@ export function setupStep(state: SetupState, press: KeyPress): SetupMove {
     case 'offered':
       return onOffered(fresh, focus, press);
     case 'nothing':
-      if (isKey(press, 'tab')) return goTo(fresh, 'phantom');
+      if (isKey(press, 'tab')) return goTo(fresh, 'tiers');
       return isKey(press, 'escape') ? leave(fresh) : stay(fresh);
-    case 'phantom':
-      return onPhantom(fresh, focus, press);
     case 'tier':
       return onTier(fresh, focus, press);
     case 'dropdown':
@@ -260,10 +241,6 @@ const savedRouting = (result: CommandResult) => result.code === 0 && result.argv
 export function setupCommandDone(state: SetupState, data: SetupData, result: CommandResult): SetupState {
   const next: SetupState = { ...state, data, running: null, result, models: { status: 'idle' } };
   if (savedRouting(result)) return goTo({ ...next, result: null }, 'done').state;
-  if (result.argv[0] === 'login') {
-    if (data.phantomSignedIn) return goTo({ ...next, result: null }, 'tiers').state;
-    return { ...next, result: null, note: 'Sign-in did not finish. Choose Sign in to try again, or Skip.' };
-  }
   if (state.step === 'accounts' && state.focus.at === 'offered') return { ...next, focus: accountsFocus(data, nextOffered(state.data, data, state.focus.name)) };
   return next;
 }
@@ -305,12 +282,10 @@ export function setupHints(state: SetupState): string {
     }
     case 'nothing':
       return 'tab next step  esc leave';
-    case 'phantom':
-      return '↑↓ move  ↵ choose  shift+tab back  esc leave';
     case 'tier':
       return '↑↓ move  ↵ choose  shift+tab back  tab save routing';
     case 'dropdown':
-      return pickerHints(focus, Boolean(pickerView(modelPool(state), state.data.workspace.providers, focus).active?.gateway), 'choose');
+      return pickerHints(focus, 'choose');
     case 'agent':
       return '↑↓ move  ↵ start  esc done';
     case 'leave':

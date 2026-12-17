@@ -1,12 +1,11 @@
 import type { Agent } from '../agents/command.mts';
 import { isRoutedAgent, type LookedUpAgent } from '../agents/found.mts';
 import type { LastAgentRun } from '../agents/last-run.mts';
-import type { PhantomKey } from '../agents/phantom-key.mts';
 import { cut, type AccountView, type Settings } from './accounts.mts';
 import { cutMiddle, fitLine, type Paint } from '../core/style.mts';
 import { VERSION } from '../core/version.mts';
 import type { Catalog } from '../catalog/catalog.mts';
-import { CHATGPT_PLAN, PHANTOM_AI, accountLabel } from '../local/accounts.mts';
+import { CHATGPT_PLAN, accountLabel } from '../local/accounts.mts';
 import { TIERS, TIER_NAME, type Tier } from '../local/config.mts';
 import { shown } from '../local/keys.mts';
 import { parseSince, summarize } from '../local/report.mts';
@@ -14,9 +13,7 @@ import type { RequestRecord } from '../local/request-log.mts';
 
 export type HomeAction = { kind: 'start'; agent: Agent } | { kind: 'settings' } | { kind: 'set-up' } | { kind: 'report' } | { kind: 'help' } | { kind: 'fix'; argv: string[] };
 
-type ProblemKind = 'no-key' | 'refused-key' | 'chatgpt-sign-in' | 'phantom-sign-in' | 'no-phantom-key';
-
-export type PhantomKeyFrom = PhantomKey['from'];
+type ProblemKind = 'no-key' | 'refused-key' | 'chatgpt-sign-in';
 
 export type RoutingProblem = { kind: ProblemKind; account: string; label: string; tiers: Tier[]; what: string };
 
@@ -32,7 +29,6 @@ export type HomeKey = { key: string; words: string; action: HomeAction | null; s
 
 export type HomeScreen = {
   version: string;
-  phantomKeyFrom: PhantomKeyFrom | null;
   routing: { status: RoutingStatus; tiers: TierRow[]; lastDay: LastDayNumbers | null };
   rows: HomeRow[];
   agents: { rows: HomeRow[]; selectable: boolean; aside: string; alsoFound: string[] };
@@ -46,7 +42,6 @@ export type HomeInputs = {
   agents: { start: LookedUpAgent[]; found: LookedUpAgent[] };
   lastRun: LastAgentRun | null;
   records: RequestRecord[];
-  phantomKeyFrom: PhantomKeyFrom | null;
   now: Date;
 };
 
@@ -64,11 +59,7 @@ const FIXES: Record<ProblemKind, Fix> = {
   'no-key': { argv: (account) => ['settings', 'key', 'set', account], words: (label) => `add ${label} key`, consequence: () => "Agents can't start until it has a key.", press: 'to paste one' },
   'refused-key': { argv: (account) => ['settings', 'key', 'set', account], words: (label) => `new ${label} key`, consequence: (tiers) => `${tiers} steps fail until it has a new key.`, press: 'to paste one' },
   'chatgpt-sign-in': { argv: () => ['settings', 'chatgpt', 'login'], words: () => 'sign in to ChatGPT', consequence: (tiers) => `${tiers} steps fail until you sign in.`, press: 'to sign in' },
-  'phantom-sign-in': { argv: () => ['login'], words: () => 'sign in to Phantom AI', consequence: (tiers) => `${tiers} steps fail until you sign in.`, press: 'to sign in' },
-  'no-phantom-key': { argv: () => ['login'], words: () => 'sign in to Phantom AI', consequence: () => 'Every step goes to Frontier until you sign in.', press: 'to sign in' },
 };
-
-const NO_PHANTOM_KEY: RoutingProblem = { kind: 'no-phantom-key', account: '', label: 'Phantom AI', tiers: [], what: 'not signed in' };
 
 const twoDigits = (n: number) => String(n).padStart(2, '0');
 
@@ -82,7 +73,6 @@ function refusedAt(account: string, records: RequestRecord[], routingSavedAt: Da
 }
 
 function problemOf(view: AccountView, records: RequestRecord[], routingSavedAt: Date | null): Pick<RoutingProblem, 'kind' | 'what'> | null {
-  if (view.kind === PHANTOM_AI.provider) return view.state.ready ? null : { kind: 'phantom-sign-in', what: view.state.word };
   if (view.kind === CHATGPT_PLAN.provider) return view.state.ready ? null : { kind: 'chatgpt-sign-in', what: view.state.word };
   if (!view.state.ready) return { kind: 'no-key', what: view.state.word };
   const refused = refusedAt(view.name, records, routingSavedAt);
@@ -102,7 +92,7 @@ export function timeAgo(then: Date, now: Date): string {
   return `${Math.floor(minutes / (24 * 60))}d ago`;
 }
 
-function routingOf({ settings, catalog, records, routingSavedAt, phantomKeyFrom, now }: HomeInputs): HomeScreen['routing'] {
+function routingOf({ settings, catalog, records, routingSavedAt, now }: HomeInputs): HomeScreen['routing'] {
   if (settings.problem) return { status: { kind: 'unreadable', problem: settings.problem }, tiers: [], lastDay: null };
   const config = settings.config;
   if (!config) return { status: { kind: 'not-set-up' }, tiers: [], lastDay: null };
@@ -113,7 +103,6 @@ function routingOf({ settings, catalog, records, routingSavedAt, phantomKeyFrom,
     const problem = tiers.length ? problemOf(view, recent, routingSavedAt) : null;
     return problem ? [{ ...problem, account: view.name, label: accountLabel(catalog, config.accounts, view.name), tiers }] : [];
   });
-  if (!phantomKeyFrom) accountProblems.push(NO_PHANTOM_KEY);
   const problems = accountProblems.sort((a, b) => Number(b.kind === 'no-key') - Number(a.kind === 'no-key'));
   const tiers = TIERS.map((tier): TierRow => {
     return {
@@ -171,7 +160,7 @@ function keysOf(status: RoutingStatus, agentRows: HomeRow[]): HomeKey[] {
 }
 
 export function homeScreen(inputs: HomeInputs): HomeScreen {
-  const { agents, lastRun, phantomKeyFrom, now } = inputs;
+  const { agents, lastRun, now } = inputs;
   const routing = routingOf(inputs);
   const routed = agents.start.flatMap((agent) => (isRoutedAgent(agent.id) ? [{ agent: agent.id, name: agent.name }] : []));
   const lastUsed = lastRun ? routed.find((agent) => agent.agent === lastRun.agent) : undefined;
@@ -186,7 +175,6 @@ export function homeScreen(inputs: HomeInputs): HomeScreen {
   const rows = routing.status.kind === 'not-set-up' ? [SET_UP] : routing.status.kind === 'unreadable' ? [OPEN_SETTINGS] : cantStart ? [] : agentRows;
   return {
     version: VERSION,
-    phantomKeyFrom,
     routing,
     rows,
     agents: { rows: agentRows, selectable: !cantStart, aside: cantStart ?? '', alsoFound: agents.found.map((agent) => agent.name) },
@@ -194,23 +182,7 @@ export function homeScreen(inputs: HomeInputs): HomeScreen {
   };
 }
 
-function phantomKeyWords(from: PhantomKeyFrom | null): string {
-  switch (from) {
-    case 'phantom login':
-      return 'Phantom AI signed in';
-    case 'PHANTOM_API_KEY':
-    case 'PHANTOM_KEY_NAME':
-      return `Phantom AI key from ${from}`;
-    case null:
-      return 'Phantom AI not signed in';
-    default: {
-      const unhandled: never = from;
-      return unhandled;
-    }
-  }
-}
-
-export const homeHeaderStatus = (home: HomeScreen) => `v${home.version} · ${phantomKeyWords(home.phantomKeyFrom)}`;
+export const homeHeaderStatus = (home: HomeScreen) => `v${home.version}`;
 
 export const homeEndColumn = (columns: number) => Math.max(40, Math.min(columns, 98));
 

@@ -9,11 +9,9 @@ export const GATEWAY = 'vercel';
 
 export const GATEWAY_HOST = 'https://ai-gateway.vercel.sh';
 
-export const PHANTOM_AI = { provider: 'phantom', label: 'Phantom AI' };
-
 export const OLD_KINDS: Record<string, string> = { gateway: GATEWAY, 'zai-coding-plan': 'zai-coding-plan', 'chatgpt-plan': CHATGPT_PLAN.provider };
 
-export const BUILT_IN_NAMES: Record<string, string> = { gateway: GATEWAY, zai: 'zai-coding-plan', 'zai-api': 'zai', chatgpt: CHATGPT_PLAN.provider, phantom: PHANTOM_AI.provider };
+export const BUILT_IN_NAMES: Record<string, string> = { gateway: GATEWAY, zai: 'zai-coding-plan', 'zai-api': 'zai', chatgpt: CHATGPT_PLAN.provider };
 
 export const NOTICES: Record<string, string> = {
   /** Z.ai's GLM Coding Plan: https://docs.z.ai/devpack/tool/others */
@@ -26,7 +24,7 @@ export const isEnvName = (name: string) => /^[A-Z_][A-Z0-9_]{0,63}$/.test(name);
 
 type NotYet = 'plan-later' | 'no-chat-completions' | 'placeholder' | 'not-in-catalog';
 
-export type HowToConnect = { by: 'key'; defaultEnv: string | null } | { by: 'chatgpt-sign-in' } | { by: 'phantom-sign-in' } | { by: 'nothing-yet'; why: NotYet };
+export type HowToConnect = { by: 'key'; defaultEnv: string | null } | { by: 'chatgpt-sign-in' } | { by: 'nothing-yet'; why: NotYet };
 
 export type ConnectProblem = {
   code: 'local_provider_unknown' | 'local_provider_plan' | 'local_provider_api' | 'local_provider_address' | 'local_model_api';
@@ -39,14 +37,12 @@ function chatBaseUrls(catalog: Catalog, provider: string): string[] {
 }
 
 export function providerNamed(catalog: Catalog, name: string): string | null {
-  if (/^phantom-[1-9]\d*$/.test(name)) return PHANTOM_AI.provider;
   if (Object.hasOwn(BUILT_IN_NAMES, name)) return BUILT_IN_NAMES[name];
   return Object.hasOwn(catalog, name) ? name : null;
 }
 
 export function howToConnect(catalog: Catalog, provider: string): HowToConnect {
   if (provider === CHATGPT_PLAN.provider) return { by: 'chatgpt-sign-in' };
-  if (provider === PHANTOM_AI.provider) return { by: 'phantom-sign-in' };
   if (PLAN_LATER.includes(provider)) return { by: 'nothing-yet', why: 'plan-later' };
   if (!Object.hasOwn(catalog, provider)) return { by: 'nothing-yet', why: 'not-in-catalog' };
   const baseUrls = chatBaseUrls(catalog, provider);
@@ -58,7 +54,6 @@ export function howToConnect(catalog: Catalog, provider: string): HowToConnect {
 
 export function providerLabel(catalog: Catalog, provider: string): string {
   if (provider === CHATGPT_PLAN.provider) return CHATGPT_PLAN.label;
-  if (provider === PHANTOM_AI.provider) return PHANTOM_AI.label;
   return Object.hasOwn(catalog, provider) ? catalog[provider].name : shown(provider);
 }
 
@@ -128,8 +123,6 @@ export function chatCompletionsUrl(catalog: Catalog, provider: string, model: st
       break;
     case 'chatgpt-sign-in':
       return { code: 'local_provider_plan', why: `${label} takes the ChatGPT sign-in, not Chat Completions with a key` };
-    case 'phantom-sign-in':
-      return { code: 'local_provider_plan', why: `${label} takes the sign-in from phantom login, not Chat Completions with a key` };
     case 'nothing-yet':
       return notYetProblem(catalog, provider, how.why);
     default: {
@@ -147,41 +140,6 @@ export function chatCompletionsUrl(catalog: Catalog, provider: string, model: st
   return { url: `${baseUrl}/chat/completions` };
 }
 
-const PHANTOM_MODEL = /^(?:(?:phantom|phantom-1)(?::(?:free|private))?|[a-z0-9-]+\/\S+)$/i;
-
-const PHANTOM_ROUTERS = [
-  { name: 'phantom', id: 'phantom' },
-  { name: 'phantom:free', id: 'phantom:free' },
-  { name: 'phantom:zdr', id: 'phantom:private' },
-] as const;
-
-const LEGACY_PHANTOM_ROUTER_IDS: Readonly<Record<string, string>> = {
-  'phantom-1': 'phantom',
-  'phantom-1:free': 'phantom:free',
-  'phantom-1:private': 'phantom:private',
-};
-
-export const phantomRouterId = (nameOrId: string): string | undefined =>
-  PHANTOM_ROUTERS.find((router) => router.id === nameOrId)?.id ?? LEGACY_PHANTOM_ROUTER_IDS[nameOrId.toLowerCase()];
-
-export const phantomRouterNamed = (nameOrId: string): string | undefined =>
-  PHANTOM_ROUTERS.find((router) => router.name === nameOrId)?.id ?? phantomRouterId(nameOrId);
-
-export const phantomRouterIdIn = (saved: string): string | undefined => {
-  const bare = saved.startsWith('phantom:') ? saved.slice('phantom:'.length) : saved;
-  return phantomRouterNamed(saved) ?? phantomRouterId(bare);
-};
-
-export const phantomRouterName = (modelId: string): string => {
-  const id = phantomRouterNamed(modelId);
-  return PHANTOM_ROUTERS.find((router) => router.id === id)?.name ?? modelId;
-};
-
-export const phantomRouterIds: readonly string[] = PHANTOM_ROUTERS.map((router) => router.id);
-
-export const phantomModelAfterAccount = (typed: string): string =>
-  PHANTOM_ROUTERS.find((router) => router.name === (typed ? `phantom:${typed}` : 'phantom'))?.id ?? phantomRouterId(typed) ?? typed;
-
 export function splitTarget(value: string): { name: string; model: string } | null {
   const colon = value.indexOf(':');
   if (colon === -1) return { name: value, model: '' };
@@ -189,8 +147,7 @@ export function splitTarget(value: string): { name: string; model: string } | nu
   return { name: value.slice(0, colon), model: value.slice(colon + 1) };
 }
 
-export function modelProblem(provider: string, model: string): string | null {
+export function modelProblem(model: string): string | null {
   if (shown(model) !== model) return 'that looks like a key, not a model id';
-  if (provider === PHANTOM_AI.provider && !PHANTOM_MODEL.test(model)) return 'use phantom, phantom:free, phantom:zdr or a vendor/model id for Phantom AI';
   return null;
 }

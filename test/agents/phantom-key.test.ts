@@ -1,51 +1,55 @@
 import { describe, it, expect, afterEach } from 'vitest';
-import { writeFileSync } from 'node:fs';
-import path from 'node:path';
-import { phantomKeyNotice, readNamedKey, resolveApiKey, startModel } from '../../src/agents/phantom-key.mts';
+import { existsSync } from 'node:fs';
+import { keyPath, phantomKey, phantomKeySource, savedPhantomKey } from '../../src/agents/phantom-key.mts';
+import { PhantomApiError } from '../../src/core/errors.mts';
 import { cleanDirs, tenv } from '../helpers/env.ts';
-import { saveLoginKey, saveOldKey, saveOldNamedKey } from '../helpers/old-keys.ts';
+import { calls, json, phantom } from '../helpers/fetch.ts';
+import { saveMadeKey, saveOldKey } from '../helpers/old-keys.ts';
 
 afterEach(cleanDirs);
 
 describe('agents/phantom-key', () => {
-  it('reads PHANTOM_KEY_NAME first, then PHANTOM_API_KEY, then the saved key, else nothing, and says when an environment key wins over the saved one', () => {
+  it('has Phantom make a key, with no account, the first time, saves it, and uses the saved one after', async () => {
     const env = tenv();
-    expect(resolveApiKey(env)).toBeNull();
-    saveLoginKey(env, 'sk-phantom-default');
-    expect(resolveApiKey(env)).toEqual({ key: 'sk-phantom-default', from: 'phantom login' });
-    expect(phantomKeyNotice(env, resolveApiKey(env))).toBeNull();
-    const withEnvKey = { ...env, PHANTOM_API_KEY: 'sk-phantom-env' };
-    expect(resolveApiKey(withEnvKey)).toEqual({ key: 'sk-phantom-env', from: 'PHANTOM_API_KEY' });
-    expect(phantomKeyNotice(withEnvKey, resolveApiKey(withEnvKey))).toBe('phantom uses the key in PHANTOM_API_KEY, not the one phantom login saved.');
-    saveOldNamedKey(env, 'work', 'sk-phantom-work');
-    expect(resolveApiKey({ ...withEnvKey, PHANTOM_KEY_NAME: 'work' })).toEqual({ key: 'sk-phantom-work', from: 'PHANTOM_KEY_NAME' });
+    const fetched = phantom({ 'POST /cli-keys': () => json({ api_key: 'sk-phantom-made' }, 201) });
+    expect(savedPhantomKey(env)).toBeNull();
+    expect(await phantomKey(env)).toBe('sk-phantom-made');
+    expect(await phantomKey(env)).toBe('sk-phantom-made');
+    expect(savedPhantomKey(env)).toBe('sk-phantom-made');
+    expect(calls(fetched)).toEqual([{ url: 'https://test.local/cli-keys', method: 'POST', headers: {}, body: undefined }]);
   });
 
-  it('sends the saved key only to the site that issued it, while a key the user passes goes wherever PHANTOM_BASE_URL points', () => {
+  it('sends a saved key only to the site that made it, and makes a new one for another site', async () => {
     const env = tenv({ PHANTOM_BASE_URL: 'https://phantom.codes/v1' });
-    saveLoginKey(env, 'sk-phantom-production');
+    saveMadeKey(env, 'sk-phantom-production');
     const elsewhere = { ...env, PHANTOM_BASE_URL: 'https://preview.example.test/v1' };
-    expect(() => resolveApiKey(elsewhere)).toThrow(
-      'The key phantom login saved was issued by https://phantom.codes, and PHANTOM_BASE_URL points at https://preview.example.test, so phantom won\'t send it there. Run phantom logout, then phantom login, to sign in to https://preview.example.test, or pass a key for it in PHANTOM_API_KEY.',
-    );
-    expect(resolveApiKey({ ...elsewhere, PHANTOM_API_KEY: 'sk-phantom-preview' })).toEqual({ key: 'sk-phantom-preview', from: 'PHANTOM_API_KEY' });
-    const older = tenv({ PHANTOM_BASE_URL: 'https://preview.example.test/v1' });
-    saveOldKey(older, 'sk-phantom-no-origin-file');
-    expect(() => resolveApiKey(older)).toThrow(/issued by https:\/\/phantom\.codes/);
+    expect(savedPhantomKey(elsewhere)).toBeNull();
+    phantom({ 'POST /cli-keys': () => json({ api_key: 'sk-phantom-preview' }, 201) }, 'https://preview.example.test/v1');
+    expect(await phantomKey(elsewhere)).toBe('sk-phantom-preview');
+    expect(savedPhantomKey(env)).toBeNull();
+    const older = tenv({ PHANTOM_BASE_URL: 'https://phantom.codes/v1' });
+    saveOldKey(older, 'sk-phantom-from-login');
+    expect(savedPhantomKey(older)).toBe('sk-phantom-from-login');
+    expect(savedPhantomKey({ ...older, PHANTOM_BASE_URL: 'https://preview.example.test/v1' })).toBeNull();
   });
 
-  it('refuses a name that is not a saved key, or not a valid name, without guessing', () => {
+  it('saves nothing when Phantom refuses to make a key or answers without one', async () => {
     const env = tenv();
-    expect(() => readNamedKey(env, 'missing')).toThrow(/No saved key named missing/);
-    expect(() => readNamedKey(env, '../escape')).toThrow(/Key names use letters/);
+    phantom({ 'POST /cli-keys': () => json({ error: { code: 'rate_limited', message: 'Too many new keys from this address.' } }, 429) });
+    await expect(phantomKey(env)).rejects.toSatisfy((err) => err instanceof PhantomApiError && err.status === 429);
+    phantom({ 'POST /cli-keys': () => json({ api_key: 'not-a-phantom-key' }, 201) });
+    await expect(phantomKey(env)).rejects.toThrow('Phantom answered without a key.');
+    expect(existsSync(keyPath(env))).toBe(false);
   });
 
-  it('starts agents on the model an older phantom picked, or phantom', () => {
+  it('forgets a key Phantom refused, so the next one asked for is new', async () => {
     const env = tenv();
-    expect(startModel(env)).toBe('phantom');
-    writeFileSync(path.join(env.PHANTOM_STATE_DIR!, 'model'), 'phantom:private\n');
-    expect(startModel(env)).toBe('phantom:private');
-    writeFileSync(path.join(env.PHANTOM_STATE_DIR!, 'model'), '\n');
-    expect(startModel(env)).toBe('phantom');
+    saveMadeKey(env, 'sk-phantom-revoked');
+    const source = phantomKeySource(env);
+    expect(await source.get()).toBe('sk-phantom-revoked');
+    source.refused();
+    expect(savedPhantomKey(env)).toBeNull();
+    phantom({ 'POST /cli-keys': () => json({ api_key: 'sk-phantom-fresh' }, 201) });
+    expect(await source.get()).toBe('sk-phantom-fresh');
   });
 });

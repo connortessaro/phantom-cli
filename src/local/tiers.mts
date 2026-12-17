@@ -1,14 +1,13 @@
 import { loadCatalog, type Catalog } from '../catalog/catalog.mts';
 import { readSession } from '../chatgpt/session.mts';
-import { phantomProviderCredential, resolveApiKey } from '../agents/phantom-key.mts';
 import { die } from '../core/errors.mts';
 import { out, type CommandInput } from '../core/helpers.mts';
 import type { Env } from '../core/state.mts';
-import { PHANTOM_AI, chatCompletionsUrl, howToConnect, modelProblem, notYetProblem, phantomModelAfterAccount, providerHost, providerLabel, providerNamed, splitTarget } from './accounts.mts';
+import { chatCompletionsUrl, howToConnect, modelProblem, notYetProblem, providerHost, providerLabel, providerNamed, splitTarget } from './accounts.mts';
 import { SENSITIVITIES, TIERS, TIER_NAME, accountsInUse, describeTier, hasTiers, isPlanAccount, savedOrNothing, writeLocalConfig, type Account, type LocalConfig, type LocalSettings, type Sensitivity, type Target, type Tier } from './config.mts';
 import { fixCommand, missingText, resolveKey, shown } from './keys.mts';
 import { listModels, type ModelList } from './models.mts';
-import { NEEDS_PHANTOM_SIGN_IN, doNotTrack, forgetSharingStarted, improveAiModelText, readSharingStartedAt, recordSharingStarted } from './improve-ai-model.mts';
+import { doNotTrack, forgetSharingStarted, improveAiModelText, readSharingStartedAt, recordSharingStarted } from './improve-ai-model.mts';
 import { tracesFolder } from './traces.mts';
 
 export const SETTING_FLAGS = [...TIERS, 'sensitivity', 'log', 'improve-ai-model'];
@@ -20,8 +19,6 @@ function newAccount(catalog: Catalog, accounts: LocalConfig['accounts'], provide
   switch (how.by) {
     case 'chatgpt-sign-in':
       return { provider, signIn: { plan: 'chatgpt' } };
-    case 'phantom-sign-in':
-      return { provider, signIn: { plan: 'phantom' } };
     case 'key':
       return { provider, signIn: how.defaultEnv && !readsVariable(accounts, how.defaultEnv) ? { from: 'env', name: how.defaultEnv } : null, host: providerHost(catalog, provider) };
     case 'nothing-yet': {
@@ -55,7 +52,6 @@ export async function configFromFlags(input: CommandInput): Promise<number> {
   const saved = savedOrNothing(env);
   const { config } = withFlags(saved, flags, catalog);
   const turningSharingOn = config.improveAiModel && !saved.improveAiModel;
-  if (turningSharingOn && !resolveApiKey(env)) die(`${NEEDS_PHANTOM_SIGN_IN} local.json is unchanged.`, 'improve_ai_model_needs_sign_in');
   if (hasTiers(config)) for (const line of readiness(env, config)) io.stderr(line + '\n');
   const written = writeLocalConfig(env, config);
   if (!config.improveAiModel) forgetSharingStarted(env);
@@ -65,7 +61,7 @@ export async function configFromFlags(input: CommandInput): Promise<number> {
   const sharingFlagGiven = flags['improve-ai-model'] !== undefined;
   const lines = [
     `Wrote ${written}.`,
-    ...(tiers ? TIERS.map((t) => `${TIER_NAME[t]}: ${describeTier(tiers[t], config.accounts)}`) : ['No tiers yet: set them with --standard <account>:<model> --frontier <account>:<model>.']),
+    ...(tiers ? TIERS.map((t) => `${TIER_NAME[t]}: ${describeTier(tiers[t])}`) : ['No tiers yet: set them with --standard <account>:<model> --frontier <account>:<model>.']),
     ...(flags['sensitivity'] !== undefined ? [`Sensitivity: ${config.sensitivity}, from the next phantom pi (one already running keeps its setting).`] : []),
     ...(flags['log'] !== undefined ? [`Request log: ${config.log ? 'on' : 'off'}.`] : []),
     ...(sharingFlagGiven ? ['', improveAiModelText(config.improveAiModel, folder)] : []),
@@ -100,14 +96,14 @@ function withFlags(base: LocalSettings, flags: CommandInput['flags'], catalog: C
     if (value === undefined) continue;
     const split = typeof value === 'string' ? splitTarget(value) : null;
     const named = split && (Object.hasOwn(accounts, split.name) ? accounts[split.name].provider : providerNamed(catalog, split.name));
-    if (!split || (!split.model && named !== PHANTOM_AI.provider)) die(`--${tier} needs an account and a model, such as zai:glm-5.4.`, 'local_setup_usage');
+    if (!split || !split.model) die(`--${tier} needs an account and a model, such as zai:glm-5.4.`, 'local_setup_usage');
     const { name } = split;
     if (!Object.hasOwn(accounts, name)) {
-      if (!named) die(`--${tier} names account "${shown(name)}". Use an account in local.json, gateway, zai, zai-api, chatgpt, phantom or a provider id from models.dev's catalog, such as deepseek.`, 'local_setup_usage');
+      if (!named) die(`--${tier} names account "${shown(name)}". Use an account in local.json, gateway, zai, zai-api, chatgpt or a provider id from models.dev's catalog, such as deepseek.`, 'local_setup_usage');
       accounts[name] = newAccount(catalog, accounts, named);
     }
-    const model = accounts[name].provider === PHANTOM_AI.provider ? phantomModelAfterAccount(split.model) : split.model;
-    const problem = modelProblem(accounts[name].provider, model);
+    const model = split.model;
+    const problem = modelProblem(model);
     if (problem) die(`--${tier}: ${problem}.`, 'local_setup_usage');
     const account = accounts[name];
     if (!isPlanAccount(account)) {
@@ -131,10 +127,6 @@ function readiness(env: Env, config: LocalConfig): string[] {
   const lines: string[] = [];
   for (const name of accountsInUse(config)) {
     const account = config.accounts[name];
-    if (account.provider === PHANTOM_AI.provider) {
-      if (!phantomProviderCredential(env)) lines.push(`${shown(name)}: run phantom login before using this tier.`);
-      continue;
-    }
     if (isPlanAccount(account)) {
       if (readSession(env).kind !== 'signed-in') lines.push(`${shown(name)}: run phantom settings chatgpt login before using this tier.`);
       continue;

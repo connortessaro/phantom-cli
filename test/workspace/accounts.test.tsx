@@ -48,7 +48,7 @@ describe('accounts found in the shell', () => {
   });
 
   it('lists nothing extra when no offered variable is set, or when an account in local.json already reads it', () => {
-    expect(readSettings(tenv()).providers.map((p) => p.name)).toEqual(['chatgpt', 'zai', 'gateway', 'phantom']);
+    expect(readSettings(tenv()).providers.map((p) => p.name)).toEqual(['chatgpt', 'zai', 'gateway']);
     const reading = plansEnv({ ANTHROPIC_API_KEY: 'planted' }, { ...PLANS, accounts: { ...PLANS.accounts, work: { provider: 'anthropic', signIn: { from: 'env', name: 'ANTHROPIC_API_KEY' }, host: null } } });
     expect(readSettings(reading).providers.some((p) => p.name === 'anthropic')).toBe(false);
   });
@@ -58,7 +58,7 @@ describe('the Providers split pane and stacked fallback', () => {
   it('says a key from a variable comes from that variable and how to stop using it, with no Remove', async () => {
     const env = tenv({ NO_COLOR: '1', ANTHROPIC_API_KEY: 'planted-anthropic-placeholder' });
     expect(accountDetail(account(env, 'anthropic'), true)).toEqual(['Key from ANTHROPIC_API_KEY, sent only to api.anthropic.com.', 'Unset ANTHROPIC_API_KEY in your shell to stop using it.']);
-    const frame = await drawn(env, ['tab', 'down', 'down', 'down', 'down']);
+    const frame = await drawn(env, ['tab', 'down', 'down', 'down']);
     expect(frame).toContain('[ Save key (c) ]');
     expect(frame).toContain('[ Keychain (k) ]');
     expect(frame).not.toContain('Remove (x)');

@@ -41,7 +41,7 @@ function AgentLauncher({ data, focused, width, setup }: { data: WorkspaceData; f
       {ordered.map((agent, index) => {
         const selected = agent.agent === focused;
         const lastUsed = data.lastRun?.agent === agent.agent ? `last used ${data.lastRun.ago}` : '';
-        const action = !agent.installed ? 'Not installed' : setup ? 'Set up' : !data.phantomKeyFound ? 'Sign in' : 'Start';
+        const action = !agent.installed ? 'Not installed' : setup ? 'Set up' : 'Start';
         return (
           <Box key={agent.agent} backgroundColor={selected ? 'selected' : undefined} justifyContent="space-between" width={width}>
             <Text>
@@ -120,7 +120,7 @@ function SetupPrompt({ data, focused, hasProvider }: { data: WorkspaceData; focu
   return (
     <Box flexDirection="column">
       <Text color={data.problem ? 'warn' : 'muted'} wrap="truncate">
-        {data.problem ?? (hasProvider ? 'Pick a model for each tier, then sign in to Phantom to start agents.' : 'Connect an account, pick models, then sign in to Phantom.')}
+        {data.problem ?? (hasProvider ? 'Pick a model for each tier to start agents.' : 'Connect an account, then pick a model for each tier.')}
       </Text>
       <Text color="accent" bold>{focused === 'setup-cta' ? '▸ ' : '  '}{hasProvider && !data.problem ? 'Open Settings' : 'Open Providers'}  ↵</Text>
     </Box>

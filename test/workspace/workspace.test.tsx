@@ -3,16 +3,14 @@ import { render } from 'ink-testing-library';
 import { run } from '../../src/cli/run.mts';
 import type { RunCommand } from '../../src/core/helpers.mts';
 import { writeSecret } from '../../src/core/secrets.mts';
-import { SENSITIVITIES, isPlanAccount, readLocalConfig } from '../../src/local/config.mts';
+import { SENSITIVITIES, isPlanAccount, readLocalConfig, writeLocalConfig } from '../../src/local/config.mts';
 import { resolveKey, savedKeyPath } from '../../src/local/keys.mts';
 import { requestLogPaths } from '../../src/local/request-log.mts';
-import { savePhantomSignIn } from '../../src/agents/phantom-key.mts';
 import { mkdirSync } from 'node:fs';
 import { wordmark } from '../../src/core/brand.mts';
 import { SENSITIVITY_HELP } from '../../src/workspace/routing.tsx';
 import { Workspace, type WorkspaceEnd } from '../../src/workspace/workspace.tsx';
 import { cleanDirs, tenv, type Env } from '../helpers/env.ts';
-import { BASE, json, stubFetch } from '../helpers/fetch.ts';
 import { ZAI_PLAN, modelsDevCatalog, saveCatalog } from '../helpers/catalog.ts';
 import { INSTALLED, PLANS, SAVED_KEYS, plansEnv } from './helpers.ts';
 
@@ -86,7 +84,7 @@ describe('the unified TUI app: Agent, Help, and Navigation', () => {
     const w = openApp(tenv({ NO_COLOR: '1' }));
     await w.type();
     const home = w.app.lastFrame() ?? '';
-    expect(home).toContain('Connect an account, pick models, then sign in to Phantom.');
+    expect(home).toContain('Connect an account, then pick a model for each tier.');
     expect(home).toContain('Open Providers');
     await w.type('enter');
     expect(w.ends).toEqual([]);
@@ -94,7 +92,7 @@ describe('the unified TUI app: Agent, Help, and Navigation', () => {
   });
 
   it('Enter or 1-4 on an installed agent closes the workspace to start it', async () => {
-    const w = openApp(plansEnv({ PHANTOM_API_KEY: 'test-phantom' }));
+    const w = openApp(plansEnv());
     await w.type('down', 'down', 'enter');
     expect(w.ends).toEqual([{ type: 'agent', agent: 'claude' }]);
   });
@@ -262,44 +260,7 @@ describe('the unified TUI app: what Routing explains and what it warns about', (
   });
 });
 
-describe('the unified TUI app: Phantom AI scopes & add provider flow', () => {
-  const phantomEnv = () => {
-    const env = plansEnv();
-    savePhantomSignIn(env, 'sk-phantom-planted-sign-in', env.PHANTOM_BASE_URL);
-    saveCatalog(env, modelsDevCatalog(ZAI_PLAN));
-    stubFetch((url) => {
-      if (url === `${BASE}/models`) {
-        return json({
-          data: [
-            { id: 'phantom', kind: 'chat', capabilities: [] },
-            { id: 'phantom:free', kind: 'chat', free: true, capabilities: [] },
-            { id: 'phantom:private', kind: 'chat', zdr: true, capabilities: [] },
-            { id: 'meta/muse-ember-1.1', kind: 'chat', zdr: true, capabilities: [] },
-            { id: 'quiverai/arrow-2.5', kind: 'chat', free: true, capabilities: [] },
-          ],
-        });
-      }
-      throw new Error(`unexpected fetch ${url}`);
-    });
-    return env;
-  };
-
-  it.each(['quiverai/arrow-2.5', 'meta/muse-ember-1.1'])('Gateway filters restrict Enter to the displayed model %s', async model => {
-    const w = openApp(phantomEnv());
-    await w.type('tab', 'tab', 'enter');
-    await settle();
-    expect(w.app.lastFrame()).not.toContain('Free    ZDR');
-    await w.type('left', 'up', 'right', 'right');
-    if (model.startsWith('meta')) await w.type('right');
-    const frame = w.app.lastFrame() ?? '';
-    expect(frame).toContain('Phantom AI');
-    expect(frame).toContain(model);
-    expect(frame).not.toContain('phantom:free');
-    expect(frame).not.toContain('phantom:zdr');
-    await w.type('enter');
-    expect(w.ran).toEqual([{ argv: ['settings', '--standard', 'phantom:' + model] }]);
-  });
-
+describe('the unified TUI app: add provider flow', () => {
   it('no tab renders an env or saved key', async () => {
     const fromVariable = 'planted-zai-variable-placeholder-123456';
     const saved = 'planted-gateway-saved-placeholder-123456';
@@ -332,7 +293,6 @@ describe('the unified TUI app: Phantom AI scopes & add provider flow', () => {
           accounts: { ...PLANS.accounts, deepseek: { provider: 'deepseek', signIn: { from: 'env', name: 'DEEPSEEK_API_KEY' } as const } },
         };
         env.DEEPSEEK_API_KEY = key;
-        const { writeLocalConfig } = await import('../../src/local/config.mts');
         writeLocalConfig(env, nextConfig);
       }
       return 0;

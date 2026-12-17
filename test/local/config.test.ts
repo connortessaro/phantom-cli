@@ -109,12 +109,11 @@ describe('local/config', () => {
     expect(saved.improveAiModel).toBe(false);
   });
 
-  it('takes phantom, phantom:free and phantom:zdr as a Phantom AI tier model, and keeps the router ids', () => {
-    const phantom = { ...valid, accounts: { ...valid.accounts, phantom: { kind: 'phantom' } } };
-    const named = { ...phantom, tiers: { standard: { account: 'phantom', model: 'phantom:zdr' }, frontier: { account: 'phantom', model: 'phantom' } } };
-    expect(parseLocalConfig(JSON.stringify(named)).tiers).toEqual({ standard: { account: 'phantom', model: 'phantom:private' }, frontier: { account: 'phantom', model: 'phantom' } });
-    const wrong = { ...phantom, tiers: { ...named.tiers, standard: { account: 'phantom', model: 'phantom:nope' } } };
-    expect(refusal(wrong)!.message).toMatch(/tiers\.standard\.model: use phantom, phantom:free, phantom:zdr or a vendor\/model id/);
+  it('still reads a local.json that routed through Phantom AI: its kind "phantom" account is a key account with no key, and its tiers stay as saved', () => {
+    const tiers = { standard: { account: 'phantom', model: 'phantom:zdr' }, frontier: { account: 'phantom', model: 'phantom' } };
+    const config = parseLocalConfig(JSON.stringify({ ...valid, accounts: { ...valid.accounts, phantom: { kind: 'phantom' } }, tiers }));
+    expect(config.accounts.phantom).toEqual({ provider: 'phantom', signIn: null, host: null });
+    expect(config.tiers).toEqual(tiers);
   });
 
   it('Improve AI model is off unless "improveAiModel" is true', () => {

@@ -62,9 +62,8 @@ export const cut = (text: string, width: number) => (text.length <= width ? text
 const TAB_GAP = 1;
 const TAB_PADDING = 1;
 
-export function TabBar({ tab, width, keyFound }: { tab: Tab; keyFound: boolean; width: number }) {
+export function TabBar({ tab, width }: { tab: Tab; width: number }) {
   const version = `v${VERSION}`;
-  const status = keyFound ? '✓ Phantom key found' : 'Sign in before launch';
   const tabsWidth = TABS.reduce((sum, t) => sum + TAB_NAMES[t].length + 2 * TAB_PADDING, 0) + TAB_GAP * (TABS.length - 1);
   const available = width - tabsWidth - 6;
   return (
@@ -82,9 +81,6 @@ export function TabBar({ tab, width, keyFound }: { tab: Tab; keyFound: boolean; 
           </Text>
         ))}
         <Box flexGrow={1} justifyContent="flex-end" paddingRight={2}>
-          {tab === 'agent' && available >= status.length + version.length + 3 ? (
-            <Text bold={keyFound} color={keyFound ? 'accent' : 'muted'}>{status + '   '}</Text>
-          ) : null}
           {available >= version.length ? <Text color="accentDim">{version}</Text> : null}
         </Box>
       </Box>
@@ -268,7 +264,7 @@ export function Dropdown({
             <Text bold={isChosen} inverse={isChosen && !colorsOn} wrap="truncate">
               {o.label.padEnd(labelWidth)}
               <Text color={isChosen ? undefined : 'muted'}>{o.hint ?? ''}</Text>
-              {price !== undefined && !o.phantomAi ? <Text color="muted">{` · ~$${price}/1M input`}</Text> : null}
+              {price !== undefined ? <Text color="muted">{` · ~$${price}/1M input`}</Text> : null}
             </Text>
           </Box>
         );

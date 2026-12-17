@@ -1,13 +1,11 @@
 import { readSession } from '../chatgpt/session.mts';
-import { phantomProviderCredential, resolveApiKey } from '../agents/phantom-key.mts';
+import { savedPhantomKey, type PhantomKeySource } from '../agents/phantom-key.mts';
 import { apiBase } from '../core/request.mts';
 import type { Env } from '../core/state.mts';
 import { VERSION } from '../core/version.mts';
-import { PHANTOM_AI, phantomRouterNamed } from './accounts.mts';
 import { isPlanAccount, type LocalConfig } from './config.mts';
 import { IMPROVE_AI_MODEL_TRACES_PATH, readSharingStartedAt } from './improve-ai-model.mts';
 import { resolveKey } from './keys.mts';
-import type { ModelEntry } from './models.mts';
 import { redactSecrets } from './redact.mts';
 import type { TraceLine } from './traces.mts';
 
@@ -25,9 +23,8 @@ export type TraceUploader = { add: (trace: TraceLine) => void; close: () => Prom
 
 export type TraceUploaderOptions = {
   env: Env;
-  phantomKey: string;
+  phantomKey: PhantomKeySource;
   secretValues: readonly string[];
-  shareable: (trace: TraceLine) => Promise<boolean>;
   warn: (line: string) => void;
   timing?: UploadTiming;
 };
@@ -35,8 +32,6 @@ export type TraceUploaderOptions = {
 type UploadAnswer = { kind: 'stored' } | { kind: 'refused-batch' } | { kind: 'try-later' } | { kind: 'refused-key' } | { kind: 'stop'; status: number } | { kind: 'closed' };
 
 type PreparedTrace = { writtenAt: number; json: string; bytes: number };
-
-const PRIVATE_ROUTER_ID = phantomRouterNamed('phantom:zdr');
 
 function answerOf(status: number): UploadAnswer {
   if (status >= 200 && status < 300) return { kind: 'stored' };
@@ -95,7 +90,6 @@ export function traceUploader(opts: TraceUploaderOptions): TraceUploader {
     const traces = arrived;
     arrived = [];
     for (const trace of traces) {
-      if (!(await opts.shareable(trace))) continue;
       const json = JSON.stringify(redactSecrets(trace, opts.secretValues));
       const bytes = Buffer.byteLength(json);
       if (emptyBodyBytes + bytes > MOST_UPLOAD_BODY_BYTES) continue;
@@ -125,9 +119,10 @@ export function traceUploader(opts: TraceUploaderOptions): TraceUploader {
 
   async function send(batch: PreparedTrace[]): Promise<UploadAnswer> {
     try {
+      const phantomKey = await opts.phantomKey.get();
       const answer = await fetch(url, {
         method: 'POST',
-        headers: { authorization: `Bearer ${opts.phantomKey}`, 'content-type': 'application/json', 'user-agent': `phantom-local/${VERSION}` },
+        headers: { authorization: `Bearer ${phantomKey}`, 'content-type': 'application/json', 'user-agent': `phantom-local/${VERSION}` },
         body: `${bodyStart}${batch.map((trace) => trace.json).join(',')}]}`,
         redirect: 'error',
         signal: AbortSignal.any([closing.signal, AbortSignal.timeout(UPLOAD_TIMEOUT_MS)]),
@@ -169,7 +164,8 @@ export function traceUploader(opts: TraceUploaderOptions): TraceUploader {
           retryMs = Math.min(retryMs * 2, timing.longestRetryMs);
           return;
         case 'refused-key':
-          warnOnce('Phantom AI refused the Phantom key, so Improve AI model shares no more traces this run. Run phantom logout, then phantom login.');
+          opts.phantomKey.refused();
+          warnOnce("Phantom AI refused this computer's Phantom key, so Improve AI model shares no more traces this run. The next run makes a new key.");
           return stop();
         case 'stop':
           warnOnce(`Phantom AI answered a trace upload with HTTP ${answer.status}, so Improve AI model shares no more traces this run.`);
@@ -207,23 +203,6 @@ export function traceUploader(opts: TraceUploaderOptions): TraceUploader {
   };
 }
 
-export function shareableTraceCheck(accounts: LocalConfig['accounts'], listPhantomModels: () => Promise<ModelEntry[] | null>): (trace: TraceLine) => Promise<boolean> {
-  let phantomModels: Promise<ModelEntry[] | null> | null = null;
-  return async (trace) => {
-    const account = Object.hasOwn(accounts, trace.answer.account) ? accounts[trace.answer.account] : undefined;
-    if (!account) return false;
-    if (account.provider !== PHANTOM_AI.provider) return true;
-    const routerId = phantomRouterNamed(trace.answer.model);
-    if (routerId === PRIVATE_ROUTER_ID) return false;
-    if (routerId !== undefined) return true;
-    phantomModels ??= listPhantomModels();
-    const models = await phantomModels;
-    if (models === null) phantomModels = null;
-    const listed = models?.find((model) => model.id === trace.answer.model);
-    return listed !== undefined && listed.zdr !== true;
-  };
-}
-
 const SECRET_VARIABLE = /(?:KEY|TOKEN|SECRET|PASSWORD)$/i;
 
 export function secretValuesToScrub(env: Env, config: LocalConfig, resolvedAccountKeys: Record<string, string>, relayToken: string): string[] {
@@ -234,8 +213,7 @@ export function secretValuesToScrub(env: Env, config: LocalConfig, resolvedAccou
     } catch {
     }
   };
-  tryAdding(() => [resolveApiKey(env)?.key]);
-  tryAdding(() => [phantomProviderCredential(env)]);
+  tryAdding(() => [savedPhantomKey(env)]);
   for (const [name, account] of Object.entries(config.accounts)) {
     if (isPlanAccount(account) || Object.hasOwn(resolvedAccountKeys, name)) continue;
     tryAdding(() => {
