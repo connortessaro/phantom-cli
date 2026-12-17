@@ -37,6 +37,8 @@ There is no npm release. When the catalog changes, run
 
 `bun build --compile` turns `binary/entry.mts` into one file (`pnpm build:binary`, then `pnpm smoke:binary`). Phantom's router must never ship in it: phantom asks Phantom's server for each tier (`askPhantomForTier` in `src/local/decide.mts`), and `smoke-binary.mjs` fails when the file holds the router. Keep Bun's `.env` and `bunfig.toml` loading off in `scripts/build-binary.mjs`.
 
+`install.sh` is the installer behind `curl -fsSL https://phantom.codes/install | sh`. The release workflow attaches it to each release, and phantom.codes redirects to the copy on the latest release, so a change reaches people with the next release. `test/install.test.ts` runs it against a fake releases server.
+
 ## Security rules
 
 These are the places a bug counts as a vulnerability:
