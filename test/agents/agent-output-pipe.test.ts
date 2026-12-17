@@ -18,7 +18,7 @@ exit ${AGENT_EXIT_CODE}
 `;
 
 const SLOW_READER_PIPELINE = `{ bun "$PHANTOM_CLI" claude --server; echo $? > "$PHANTOM_EXIT_CODE_FILE"; } 2>&1 | (
-  while [ ! -e "$AGENT_STARTED_FILE" ]; do sleep 0.05; done
+  while [ ! -e "$AGENT_STARTED_FILE" ] && [ ! -e "$PHANTOM_EXIT_CODE_FILE" ]; do sleep 0.05; done
   sleep 0.5
   cat > "$RECEIVED_FILE"
 )`;
@@ -55,9 +55,9 @@ describe('phantom <agent> with its output piped to a slow reader', () => {
     });
 
     expect(pipeline.status, pipeline.stderr.toString()).toBe(0);
+    expect(readFileSync(phantomExitCodeFile, 'utf8').trim()).toBe(String(AGENT_EXIT_CODE));
     const received = readFileSync(receivedFile);
     expect(countOf(received, STDOUT_MARKER_BYTE)).toBe(AGENT_BYTES_PER_STREAM);
     expect(countOf(received, STDERR_MARKER_BYTE)).toBe(AGENT_BYTES_PER_STREAM);
-    expect(readFileSync(phantomExitCodeFile, 'utf8').trim()).toBe(String(AGENT_EXIT_CODE));
   }, 40_000);
 });
