@@ -12,7 +12,7 @@ importers:
         specifier: ^2.5.0
         version: 2.5.0
       '@phantomcodes/mcp':
-        specifier: github:connortessaro/phantom-mcp#08a411e
+        specifier: github:connortessaro/phantom-mcp#08a411e422cc5416a6e96ef27ba17a73876e7dbd
         version: https://codeload.github.com/connortessaro/phantom-mcp/tar.gz/08a411e422cc5416a6e96ef27ba17a73876e7dbd
       ink:
         specifier: ^8.0.0
