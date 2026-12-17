@@ -124,10 +124,11 @@ export const COMMANDS: readonly CommandDefinition[] = [
   },
   {
     name: 'settings', otherNames: ['config'], handler: settingsCommand,
-    help: `  settings                          the settings workspace, at a terminal: Home,
-                                    Accounts (sign in to Phantom AI, or a key),
-                                    Routing (each tier's model, sensitivity,
-                                    and Improve AI model), Agents and Usage. Each
+    help: `  settings                          the workspace, at a terminal, open on
+                                    Settings (each tier's model, sensitivity,
+                                    the request log and Improve AI model); its
+                                    other tabs are Agent, Providers (sign in to
+                                    Phantom AI, or a key) and Report. Each
                                     choice runs one of the commands below
 
   For scripts and agents:

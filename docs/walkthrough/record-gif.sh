@@ -64,13 +64,12 @@ sleep 0.4
 tui-test submit "clear" --session "$SESSION"
 sleep 0.4
 tui-test record start "$ROOT/docs/walkthrough.gif" --session "$SESSION" --fps 10 --idle-time-limit 1 --speed 1.25 >/dev/null 2>&1
-tui-test submit "phantom settings" --session "$SESSION"
+tui-test submit "phantom" --session "$SESSION"
 sleep 1.8
-tui-test key press --session "$SESSION" Right; sleep 1.0
-tui-test key press --session "$SESSION" Right; sleep 1.0
-tui-test key press --session "$SESSION" Right; sleep 1.0
 tui-test key press --session "$SESSION" Right; sleep 1.2
-tui-test key press --session "$SESSION" Escape Escape Escape Escape Escape 2>/dev/null || true
+tui-test key press --session "$SESSION" Right; sleep 1.2
+tui-test key press --session "$SESSION" Right; sleep 1.5
+tui-test key press --session "$SESSION" q
 sleep 0.5
 tui-test submit "phantom report --since 1d --table" --session "$SESSION"
 sleep 1.5
