@@ -41,7 +41,7 @@
     "smoke:binary": "node scripts/smoke-binary.mjs"
   },
   "bugs": {
-    "url": "https://github.com/connortessaro/phantom/issues"
+    "url": "https://github.com/connortessaro/phantom-cli/issues"
   },
   "license": "Apache-2.0",
   "author": "Harbor Financial LLC",
