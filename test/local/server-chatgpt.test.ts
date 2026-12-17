@@ -278,25 +278,27 @@ describe('local/server on the ChatGPT plan: when the plan says no', () => {
     expect(line).toMatchObject({ account: 'chatgpt', status: 400, outcome: 'upstream-error', code: error.code });
   });
 
-  it('a sign-in the plan does not accept: the status passes through and one line says to run phantom settings chatgpt login', async () => {
+  it("a sign-in the plan does not accept: the request goes to Standard's account once, and the lines say to run phantom settings chatgpt login", async () => {
     await start();
     fake.behave.responses = { status: 401, body: { error: { code: 'subscription_sharing_invalid_user', message: 'no' } } };
     const r = await chat({ messages: [{ role: 'user', content: 'hi' }] });
-    expect(r.status).toBe(401);
-    expect(gateway.seen).toHaveLength(0);
-    expect(warnings).toEqual([expect.stringMatching(/ChatGPT did not accept the sign-in \(401 subscription_sharing_invalid_user\)\. Run phantom settings chatgpt login\./)]);
-    expect(r.headers.get('x-phantom-local-notice')).toBe(`phantom: Frontier (gpt-6.1-sol on chatgpt): ${warnings[0]}`);
+    expect(r.status).toBe(200);
+    expect(gateway.seen).toHaveLength(1);
+    const refused = 'Frontier\'s account "chatgpt" refused its key (HTTP 401), so Standard\'s account "gw" answered. Run phantom doctor to see which key is wrong, then phantom settings to set it.';
+    expect(warnings).toEqual([expect.stringMatching(/ChatGPT did not accept the sign-in \(401 subscription_sharing_invalid_user\)\. Run phantom settings chatgpt login\./), refused]);
+    expect(r.headers.get('x-phantom-local-notice')).toBe(`phantom: ${refused}`);
   });
 
-  it('a plan the account may not use (403 not eligible): the line says signing in again will not fix it', async () => {
+  it('a plan the account may not use (403 not eligible): the line says signing in again will not fix it, and Standard\'s account answers', async () => {
     await start();
     fake.behave.responses = { status: 403, body: { error: { code: 'subscription_sharing_user_not_eligible', message: 'no' } } };
     const r = await chat({ messages: [{ role: 'user', content: 'hi' }] });
-    expect(r.status).toBe(403);
-    expect(warnings).toHaveLength(1);
+    expect(r.status).toBe(200);
+    expect(warnings).toHaveLength(2);
     expect(warnings[0]).toMatch(/403 subscription_sharing_user_not_eligible/);
     expect(warnings[0]).toMatch(/Signing in again won't fix this/);
     expect(warnings[0]).not.toMatch(/Run phantom settings chatgpt login/);
+    expect(warnings[1]).toMatch(/refused its key \(HTTP 403\), so Standard's account "gw" answered/);
   });
 
   it('a stream that stops before the plan finishes: the agent sees a broken answer, and the log says stream-failed', async () => {

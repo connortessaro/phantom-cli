@@ -249,7 +249,7 @@ describe('phantom settings --improve-ai-model and --sensitivity', () => {
 
   it('refuses a value it does not know, and writes nothing', async () => {
     const env = signedIn();
-    for (const argv of [['--improve-ai-model', 'maybe'], ['--improve-ai-model'], ['--sensitivity', 'loud']]) {
+    for (const argv of [['--improve-ai-model', 'maybe'], ['--improve-ai-model'], ['--log', 'maybe'], ['--sensitivity', 'loud']]) {
       const r = await cli(['settings', ...argv, '--json'], env);
       expect(r.code).toBe(1);
       expect(r.error().code).toBe('local_setup_usage');
@@ -260,6 +260,17 @@ describe('phantom settings --improve-ai-model and --sensitivity', () => {
       expect(r.error().code).toBe('unknown_flag');
     }
     expect(() => statSync(localConfigPath(env))).toThrow();
+  });
+
+  it('sets --log on and off without requiring tiers', async () => {
+    const env = tenv();
+    const off = await cli(['settings', '--log', 'off', '--json'], env);
+    expect(off.code, off.err).toBe(0);
+    expect(saved(env).log).toBe(false);
+    expect(off.json()).toMatchObject({ log: false });
+    const on = await cli(['settings', '--log', 'on', '--json'], env);
+    expect(on.code, on.err).toBe(0);
+    expect(saved(env).log).toBe(true);
   });
 });
 

@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { die } from '../core/errors.mts';
 import type { Env } from '../core/state.mts';
 import { TIERS, type Tier } from './config.mts';
+import type { NoTierCause } from './decide.mts';
 import { requestLogPaths, withCurrentNames, type Outcome, type RequestRecord } from './request-log.mts';
 
 export type Report = {
@@ -20,7 +21,7 @@ export type Report = {
     total_ms_p95: number | null;
     first_byte_ms_p50: number | null;
   }[];
-  reasons: { reason: string; requests: number }[];
+  reasons: { reason: string; requests: number; because?: { cause: string; requests: number }[] }[];
   conversations: { count: number; started_on_frontier: number; moved_up: number; came_back_down: number };
   failures: { outcome: Outcome; status: number | null; requests: number }[];
 };
@@ -117,7 +118,14 @@ export function summarize(all: RequestRecord[], since: Date | null): Report {
     to: records.at(-1)?.at ?? null,
     tiers,
     models: mostFirst(models, (m) => `${m.account} ${m.model}`),
-    reasons: mostFirst([...groupBy(records, (r) => r.reason)].map(([reason, group]) => ({ reason, requests: group.length })), (x) => x.reason),
+    reasons: mostFirst(
+      [...groupBy(records, (r) => r.reason)].map(([reason, group]) => ({
+        reason,
+        requests: group.length,
+        ...(reason === UNAVAILABLE && { because: mostFirst([...groupBy(group, (r) => (r.because && Object.hasOwn(CAUSE_WORDS, r.because) ? r.because : NOT_SAVED))].map(([cause, byCause]) => ({ cause, requests: byCause.length })), (x) => x.cause) }),
+      })),
+      (x) => x.reason,
+    ),
     conversations,
     failures: mostFirst(
       [...groupBy(failed, (r) => `${r.outcome} ${r.status}`).values()].map((group) => ({ outcome: group[0].outcome, status: group[0].status, requests: group.length })),
@@ -126,6 +134,10 @@ export function summarize(all: RequestRecord[], since: Date | null): Report {
   };
 }
 
+export const TIERS_TITLE = 'Tiers';
+export const MODELS_TITLE = 'By account and model';
+export const REASONS_TITLE = 'Reasons';
+
 export function reportText(r: Report): string {
   if (!r.requests) return r.since ? `No requests saved since ${readableUtcTime(r.since)}.` : 'No requests saved yet. phantom saves one line per request while it runs (phantom pi).';
   const ms = (n: number | null) => (n === null ? 'none' : `${n.toLocaleString('en-US')} ms`);
@@ -133,23 +145,42 @@ export function reportText(r: Report): string {
   return [
     `${requests(r.requests)}, from ${readableUtcTime(r.from!)} to ${readableUtcTime(r.to!)}${r.since ? ` (since ${readableUtcTime(r.since)})` : ''}.`,
     '',
-    'Tiers',
+    TIERS_TITLE,
     `  Standard  ${requests(r.tiers.standard)}`,
     `  Frontier  ${requests(r.tiers.frontier)}`,
     '',
-    'By account and model',
+    MODELS_TITLE,
     ...r.models.flatMap((m) => [
       `  ${m.model} on ${m.account}: ${requests(m.requests)}, ${m.tokens_in.toLocaleString('en-US')} tokens in, ${m.tokens_out.toLocaleString('en-US')} out`,
       `    total time: median ${ms(m.total_ms_p50)}, 95th percentile ${ms(m.total_ms_p95)}; first byte: median ${ms(m.first_byte_ms_p50)}`,
     ]),
     '',
-    'Reasons',
-    ...r.reasons.map((x) => `  ${x.reason}: ${x.requests}`),
+    REASONS_TITLE,
+    ...r.reasons.map((x) => `  ${x.reason}: ${x.requests}${x.because ? `, no tier from Phantom AI: ${x.because.map((b) => `${b.requests} ${causeInWords(b.cause)}`).join(', ')}` : ''}`),
     '',
     `Tasks (one per message you typed): ${r.conversations.count}. ${r.conversations.started_on_frontier} ran on Frontier from the start, ${r.conversations.moved_up} moved up partway, and ${r.conversations.came_back_down} of the ones that moved up came back down to Standard.`,
     `Failures: ${r.failures.length ? r.failures.map((f) => `${f.requests} ${f.outcome}${f.status === null ? '' : ` (${f.status})`}`).join(', ') : 'none'}.`,
   ].join('\n');
 }
+
+const UNAVAILABLE = 'router:unavailable';
+
+const NOT_SAVED = 'not-saved';
+
+const CAUSE_WORDS: Record<NoTierCause | typeof NOT_SAVED, string> = {
+  'no-phantom-key': 'no Phantom key',
+  'key-refused': 'Phantom key refused',
+  'rate-limited': 'too many requests',
+  'request-too-large': 'request too large',
+  'timed-out': 'no answer within 5 seconds',
+  unreachable: 'Phantom AI unreachable',
+  'server-error': 'Phantom AI not answering',
+  'bad-answer': 'an answer with no tier',
+  'phantom-error': 'an error in phantom',
+  'not-saved': 'cause not saved',
+};
+
+export const causeInWords = (cause: string) => CAUSE_WORDS[cause as keyof typeof CAUSE_WORDS];
 
 const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 

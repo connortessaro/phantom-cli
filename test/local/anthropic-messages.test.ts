@@ -109,7 +109,29 @@ describe('messagesToChat: a Claude Code request to the Chat Completions body pha
     ]);
   });
 
-  it('offers only the tools a Chat Completions account can run: no server tools and no deferred tools', () => {
+  it('a deferred tool joins the tools once a ToolSearch result names it, as Claude Code 2.1.348 sends it with tool search on', () => {
+    const fakeTool = { name: 'mcp__fake__tool_7', description: 'Fake tool 7.', input_schema: { type: 'object', properties: { value: { type: 'string' } }, required: ['value'] }, defer_loading: true };
+    const placeholder = { name: 'DeferredToolPlaceholder', description: 'Never call this tool.', input_schema: { type: 'object', properties: {} }, defer_loading: true };
+    const toolSearch = { name: 'ToolSearch', description: 'Fetches deferred tools.', input_schema: { type: 'object', properties: { query: { type: 'string' } }, required: ['query'] } };
+    const beforeSearch = messagesToChat({ messages: [{ role: 'user', content: 'reply ok' }], tools: [toolSearch, placeholder] });
+    expect(beforeSearch.tools).toEqual([{ type: 'function', function: { name: 'ToolSearch', description: 'Fetches deferred tools.', parameters: toolSearch.input_schema } }]);
+
+    const afterSearch = messagesToChat({
+      messages: [
+        { role: 'user', content: 'reply ok' },
+        { role: 'assistant', content: [{ type: 'tool_use', id: 'toolu_01', name: 'ToolSearch', input: { query: 'select:mcp__fake__tool_7' } }] },
+        { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_01', content: [{ type: 'tool_reference', tool_name: 'mcp__fake__tool_7' }] }] },
+      ],
+      tools: [toolSearch, placeholder, fakeTool],
+    });
+    expect(afterSearch.tools).toEqual([
+      { type: 'function', function: { name: 'ToolSearch', description: 'Fetches deferred tools.', parameters: toolSearch.input_schema } },
+      { type: 'function', function: { name: 'mcp__fake__tool_7', description: 'Fake tool 7.', parameters: fakeTool.input_schema } },
+    ]);
+    expect(afterSearch.messages).toContainEqual({ role: 'tool', tool_call_id: 'toolu_01', content: 'mcp__fake__tool_7' });
+  });
+
+  it('offers only the tools a Chat Completions account can run: no server tools and no deferred tools nothing has loaded', () => {
     const chat = messagesToChat({
       messages: [{ role: 'user', content: 'hi' }],
       tools: [

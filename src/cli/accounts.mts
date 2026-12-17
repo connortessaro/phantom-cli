@@ -68,7 +68,7 @@ export function readAccounts(env: Env, config: LocalSettings | null, now = Date.
 
 export const cut = (text: string, width: number) => (text.length <= width ? text : text.slice(0, Math.max(0, width - 1)) + '…');
 
-function need(a: AccountView): string | null {
+export function accountStillNeeds(a: AccountView): string | null {
   if (a.state.ready) return null;
   if (a.kind === PHANTOM_AI.provider) return 'needs sign-in';
   if (a.kind !== CHATGPT_PLAN.provider) return 'needs a key';
@@ -77,7 +77,7 @@ function need(a: AccountView): string | null {
 
 export function routingNeeds(accounts: AccountView[]): string[] {
   return accounts.filter((a) => a.tiers.length).flatMap((a) => {
-    const what = need(a);
+    const what = accountStillNeeds(a);
     return what ? [`${shown(a.name)} ${what}`] : [];
   });
 }

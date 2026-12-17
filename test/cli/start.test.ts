@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { closestCommand, editDistance, startScreen } from '../../src/cli/start.mts';
+import { wordmark } from '../../src/core/brand.mts';
 import { handleError } from '../../src/core/helpers.mts';
 import { CliError, PhantomApiError } from '../../src/core/errors.mts';
 import { unstyled } from '../../src/core/style.mts';
@@ -13,9 +14,15 @@ describe('cli/start', () => {
     expect(closestCommand('frobnicate', ['settings', 'serve'])).toBeNull();
   });
 
-  it('draws the ghost only in color', () => {
-    expect(startScreen({}, false)).not.toContain('▀▀ ▀▀ ▀▀ ▀▀');
-    expect(unstyled(startScreen({}, true))).toContain('▀▀ ▀▀ ▀▀ ▀▀');
+  it.each([[56, 4], [76, 5], [130, 8], [196, 11]])('fills %i columns across %i lines', (width, rows) => {
+    const banner = wordmark(width, rows);
+    expect(banner).toHaveLength(rows);
+    for (const line of banner) expect(line.trim()).toHaveLength(width);
+  });
+
+  it('draws the wordmark only in color', () => {
+    expect(startScreen({}, false)).not.toContain('██████');
+    expect(unstyled(startScreen({}, true))).toContain(wordmark(78, 5)[0]);
   });
 
   it('lists only the agents on PATH, and says when none is', () => {

@@ -7,7 +7,7 @@ import { die } from '../core/errors.mts';
 import { apiBase, request } from '../core/request.mts';
 import type { CommandInput } from '../core/helpers.mts';
 import type { Env } from '../core/state.mts';
-import { keyId, phantomKeyNotice, readNamedKey, resolveApiKey, startModel } from './phantom-key.mts';
+import { keyId, PHANTOM_KEY_PREFIX, phantomKeyNotice, readNamedKey, resolveApiKey, startModel } from './phantom-key.mts';
 import { loginCommand } from './login.mts';
 import { startProxy, type ProxyAuth } from './proxy.mts';
 import { runToken } from '../core/loopback.mts';
@@ -21,6 +21,7 @@ import { colorOn, cutMiddle, paint, paintCommands, type Paint } from '../core/st
 import type { RequestRecord } from '../local/request-log.mts';
 import { fixCommand, shown } from '../local/keys.mts';
 import { LOCAL_MODEL } from '../local/server.mts';
+import { codexLocalModelCatalog } from './codex-catalog.mts';
 import { lastAgentRunPath, rememberAgentRun } from './last-run.mts';
 
 async function keyStatus(apiKey: string, baseUrl?: string) {
@@ -62,6 +63,7 @@ type AgentSpec = {
 function withoutKeys(env: Env): Env {
   const child = { ...env };
   for (const name of ['PHANTOM_API_KEY', 'PHANTOM_KEY', 'PHANTOM_KEY_NAME', ...accountKeyVariables(env)]) delete child[name];
+  for (const [name, value] of Object.entries(child)) if (value?.includes(PHANTOM_KEY_PREFIX)) delete child[name];
   return child;
 }
 
@@ -179,8 +181,8 @@ export const AGENTS: Record<Agent, AgentSpec> = {
       // model. They follow the chosen model, and sit in --settings, which outranks the haiku model an older
       // CLI's setup wrote. A haiku model the user set in the shell stays theirs.
       const background = env.ANTHROPIC_DEFAULT_HAIKU_MODEL ? {} : { ANTHROPIC_DEFAULT_HAIKU_MODEL: claudeModelName(start) };
-      const tools = routesOn === 'this-computer' ? { ENABLE_TOOL_SEARCH: 'false' } : { CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY: '1', ENABLE_TOOL_SEARCH: 'true' };
-      const vars = { ANTHROPIC_BASE_URL: proxy, ...tools, ...background };
+      const discovery = routesOn === 'this-computer' ? {} : { CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY: '1' };
+      const vars = { ANTHROPIC_BASE_URL: proxy, ...discovery, ENABLE_TOOL_SEARCH: 'true', ...background };
       const { ANTHROPIC_AUTH_TOKEN: _auth, ...rest } = withoutKeys(env);
       return {
         args: ['--settings', JSON.stringify({ apiKeyHelper: helper, env: vars }), ...args],
@@ -194,9 +196,11 @@ export const AGENTS: Record<Agent, AgentSpec> = {
     name: 'Codex',
     bin: 'codex',
     prefix: '/codex',
-    launch(proxy, args, env, _tmp, token, routesOn = 'phantom-server') {
+    launch(proxy, args, env, tmp, token, routesOn = 'phantom-server') {
       const base = `${proxy}/v1`;
       const onServer = routesOn === 'phantom-server';
+      const localModelCatalog = path.join(tmp, 'codex-models.json');
+      if (!onServer) writeFileSync(localModelCatalog, codexLocalModelCatalog(), { mode: 0o600 });
       const provider: Array<[string, string]> = [
         ['name', 'Phantom AI (phantom)'],
         ['base_url', base],
@@ -209,7 +213,7 @@ export const AGENTS: Record<Agent, AgentSpec> = {
       const config = [
         'model_provider="phantom_run"',
         ...provider.map(([k, v]) => `model_providers.phantom_run.${k}=${JSON.stringify(v)}`),
-        ...(onServer ? ['features.api_key_model_discovery=true'] : []),
+        ...(onServer ? ['features.api_key_model_discovery=true'] : [`model_catalog_json=${JSON.stringify(localModelCatalog)}`]),
         ...(hasModel(args) ? [] : [`model=${JSON.stringify(onServer ? startModel(env) : LOCAL_MODEL)}`]),
       ];
       return { args: [...config.flatMap((c) => ['-c', c]), ...args], env: { ...withoutKeys(env), OPENAI_BASE_URL: base, PHANTOM_AGENT_TOKEN: token } };
@@ -319,8 +323,42 @@ function piExtension(provider: object): string {
 }
 
 function waitFor(bin: string, args: string[], env: Env): Promise<number> {
+  const pipeOut = !process.stdout.isTTY;
+  const pipeErr = !process.stderr.isTTY;
   return new Promise((resolve, reject) => {
-    const child = spawn(bin, args, { stdio: 'inherit', env: env as NodeJS.ProcessEnv });
+    const child = spawn(bin, args, {
+      stdio: ['inherit', pipeOut ? 'pipe' : 'inherit', pipeErr ? 'pipe' : 'inherit'],
+      env: env as NodeJS.ProcessEnv,
+    });
+    const streamsDone: Promise<void>[] = [];
+    const forward = (from: NodeJS.ReadableStream | null, to: NodeJS.WriteStream) => {
+      if (!from) return;
+      streamsDone.push(
+        new Promise<void>((done) => {
+          from.on('data', (chunk) => {
+            if (!to.write(chunk)) from.pause();
+          });
+          const onDrain = () => from.resume();
+          to.on('drain', onDrain);
+          from.on('end', () => {
+            to.off('drain', onDrain);
+            if (to.writableNeedDrain) {
+              to.once('drain', done);
+            } else {
+              done();
+            }
+          });
+          from.on('error', () => {
+            to.off('drain', onDrain);
+            done();
+          });
+        }),
+      );
+    };
+    const hasRealPipes = typeof child.pid === 'number' && Boolean((pipeOut && child.stdout) || (pipeErr && child.stderr));
+    if (hasRealPipes && pipeOut) forward(child.stdout, process.stdout);
+    if (hasRealPipes && pipeErr) forward(child.stderr, process.stderr);
+
     const ignore = () => {};
     const passOn = (signal: NodeJS.Signals) => child.kill(signal);
     process.on('SIGINT', ignore);
@@ -335,9 +373,11 @@ function waitFor(bin: string, args: string[], env: Env): Promise<number> {
       done();
       reject(err.code === 'ENOENT' ? new Error(notInstalled(bin)) : err);
     });
-    child.on('exit', (code, signal) => {
+    child.on(hasRealPipes ? 'close' : 'exit', (code: number | null, signal: NodeJS.Signals | null) => {
       done();
-      resolve(code ?? (signal ? 128 + (os.constants.signals[signal] ?? 0) : 1));
+      void Promise.all(streamsDone).then(() => {
+        resolve(code ?? (signal ? 128 + (os.constants.signals[signal] ?? 0) : 1));
+      });
     });
   });
 }
@@ -464,7 +504,7 @@ async function routeOnThisComputer(name: Agent, agentArgs: string[], input: Comm
     const code = await waitFor(spec.bin, launched.args, launched.env);
     await router.close();
     const summary = runSummary(p, name, records, Date.now() - startedAt, router.config, labelOf, router.logFile, router.tracesFolder, io.isTTY ? io.columns : undefined);
-    io.stderr([...summary, ...[...afterRun].map(warning)].join('\n') + '\n');
+    io.stderr([...summary, ...[...afterRun, ...largeToolSchemasNotice(name, records)].map(warning)].join('\n') + '\n');
     return code;
   } finally {
     await router.close().catch(() => {});
@@ -529,6 +569,17 @@ function refusedKeyLines(p: Paint, records: RequestRecord[], config: LocalConfig
       ? [`  ${p.red('✗')} ${refusal}  ${p.cyan(fix)}`]
       : [`  ${p.red('✗')} ${refusal}`, `    ${p.cyan(fix)}`];
   });
+}
+
+const LARGE_TOOL_SCHEMAS_BYTES = 200 * 1024;
+
+function largeToolSchemasNotice(name: Agent, records: RequestRecord[]): string[] {
+  const largest = records.reduce<RequestRecord['signals'] | null>((most, { signals }) => (signals.tool_schema_bytes > (most?.tool_schema_bytes ?? LARGE_TOOL_SCHEMAS_BYTES) ? signals : most), null);
+  if (!largest) return [];
+  const { tool_schemas, tool_schema_bytes } = largest;
+  const kilobytes = Math.round(tool_schema_bytes / 1024).toLocaleString('en-US');
+  const tokens = (Math.round(tool_schema_bytes / 4 / 1000) * 1000).toLocaleString('en-US');
+  return [`${name}'s largest request carried ${tool_schemas.toLocaleString('en-US')} tool schemas, ${kilobytes} KB or about ${tokens} tokens. Turn off the MCP servers you don't need to send fewer; ${AGENTS[name].bin} mcp list shows them.`];
 }
 
 function runSummary(p: Paint, name: Agent, records: RequestRecord[], ms: number, config: LocalConfig, labelOf: (account: string) => string, logFile: string | null, tracesFolder: string | null, columns: number | undefined): string[] {

@@ -4,7 +4,7 @@ import path from 'node:path';
 import { savePhantomSignIn } from '../../src/agents/phantom-key.mts';
 import { writeLocalConfig } from '../../src/local/config.mts';
 import { requestLogPaths, type RequestRecord } from '../../src/local/request-log.mts';
-import { homeFigures, loadModelOptions, readWorkspace, savedRows, targetLabel, typedTarget, wrapLines } from '../../src/workspace/data.mts';
+import { homeFigures, loadModelOptions, readWorkspace, savedRows, sortOptionsForTier, targetLabel, typedTarget } from '../../src/workspace/data.mts';
 import { GATEWAY_LIST } from '../helpers/gateway-models.ts';
 import { BASE, json, stubFetch } from '../helpers/fetch.ts';
 import { ZAI_PLAN, modelsDevCatalog, saveCatalog } from '../helpers/catalog.ts';
@@ -242,21 +242,6 @@ describe('the Phantom AI models of the dropdowns', () => {
   });
 });
 
-describe('wrapLines', () => {
-  it('breaks each line at spaces to fit the width, keeps every word in order, and continues two spaces further in', () => {
-    const text = ['one two three four five six seven eight nine ten', '', '  eleven twelve thirteen fourteen fifteen'].join('\n');
-    expect(wrapLines(text, 20)).toEqual(['one two three four', '  five six seven', '  eight nine ten', '', '  eleven twelve', '    thirteen', '    fourteen fifteen']);
-  });
-
-  it('cuts a word longer than the width', () => {
-    expect(wrapLines('abcdefghijklmnopqrstuvwxyz', 10)).toEqual(['abcdefghij', '  klmnopqr', '  stuvwxyz']);
-  });
-
-  it('leaves lines that fit as they are', () => {
-    expect(wrapLines('short\n  also short', 20)).toEqual(['short', '  also short']);
-  });
-});
-
 describe('readWorkspace: Phantom AI', () => {
   const phantomRow = (env: ReturnType<typeof tenv>) => readWorkspace(env, INSTALLED, NOW).providers.find((p) => p.kind === 'phantom')!;
 
@@ -278,5 +263,17 @@ describe('readWorkspace: Phantom AI', () => {
     const env = tenv({ NO_COLOR: '1' });
     savePhantomSignIn(env, 'sk-phantom-saved-elsewhere', 'https://other.test/v1');
     expect(phantomRow(env)).toMatchObject({ hasKey: true, state: { ready: false, word: 'not signed in' } });
+  });
+
+  it('sortOptionsForTier puts Phantom routers first and sorts cheap/fast models ahead for Standard and flagship ahead for Frontier', () => {
+    const opts = [
+      { value: 'anthropic:claude-opus-4', label: 'claude-opus-4', hint: 'Anthropic' },
+      { value: 'phantom:phantom', label: 'phantom', hint: 'Phantom AI', phantomAi: { zdr: false, free: false } },
+      { value: 'openai:gpt-4.1-mini', label: 'gpt-4.1-mini', hint: 'OpenAI' },
+      { value: 'anthropic:claude-haiku-4', label: 'claude-haiku-4', hint: 'Anthropic' },
+      { value: 'phantom:phantom:free', label: 'phantom:free', hint: 'Phantom AI', phantomAi: { zdr: false, free: true } },
+    ];
+    expect(sortOptionsForTier(opts, 'standard').map((o) => o.label)).toEqual(['phantom', 'phantom:free', 'gpt-4.1-mini', 'claude-haiku-4', 'claude-opus-4']);
+    expect(sortOptionsForTier(opts, 'frontier').map((o) => o.label)).toEqual(['phantom', 'phantom:free', 'claude-opus-4', 'gpt-4.1-mini', 'claude-haiku-4']);
   });
 });

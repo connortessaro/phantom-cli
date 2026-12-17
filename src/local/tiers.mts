@@ -11,7 +11,7 @@ import { listModels, type ModelList } from './models.mts';
 import { NEEDS_PHANTOM_SIGN_IN, doNotTrack, forgetSharingStarted, improveAiModelText, readSharingStartedAt, recordSharingStarted } from './improve-ai-model.mts';
 import { tracesFolder } from './traces.mts';
 
-export const SETTING_FLAGS = [...TIERS, 'sensitivity', 'improve-ai-model'];
+export const SETTING_FLAGS = [...TIERS, 'sensitivity', 'log', 'improve-ai-model'];
 
 const readsVariable = (accounts: LocalConfig['accounts'], name: string) => Object.values(accounts).some((a) => !isPlanAccount(a) && a.signIn?.from === 'env' && a.signIn.name === name);
 
@@ -67,10 +67,11 @@ export async function configFromFlags(input: CommandInput): Promise<number> {
     `Wrote ${written}.`,
     ...(tiers ? TIERS.map((t) => `${TIER_NAME[t]}: ${describeTier(tiers[t], config.accounts)}`) : ['No tiers yet: set them with --standard <account>:<model> --frontier <account>:<model>.']),
     ...(flags['sensitivity'] !== undefined ? [`Sensitivity: ${config.sensitivity}, from the next phantom pi (one already running keeps its setting).`] : []),
+    ...(flags['log'] !== undefined ? [`Request log: ${config.log ? 'on' : 'off'}.`] : []),
     ...(sharingFlagGiven ? ['', improveAiModelText(config.improveAiModel, folder)] : []),
     ...(sharingFlagGiven && config.improveAiModel && doNotTrack(env) ? ['DO_NOT_TRACK is set in this shell, so nothing is shared while it is.'] : []),
   ];
-  out({ file: written, tiers: config.tiers, sensitivity: config.sensitivity, improve_ai_model: config.improveAiModel, traces_folder: folder }, input.table, () => lines.join('\n'), io.stdout);
+  out({ file: written, tiers: config.tiers, sensitivity: config.sensitivity, log: config.log, improve_ai_model: config.improveAiModel, traces_folder: folder }, input.table, () => lines.join('\n'), io.stdout);
   return 0;
 }
 
@@ -83,6 +84,11 @@ function withFlags(base: LocalSettings, flags: CommandInput['flags'], catalog: C
   if (improveAiModel !== undefined) {
     if (improveAiModel !== 'on' && improveAiModel !== 'off') die('--improve-ai-model takes on or off.', 'local_setup_usage');
     config.improveAiModel = improveAiModel === 'on';
+  }
+  const log = flags['log'];
+  if (log !== undefined) {
+    if (log !== 'on' && log !== 'off') die('--log takes on or off.', 'local_setup_usage');
+    config.log = log === 'on';
   }
   const sensitivity = flags['sensitivity'];
   if (sensitivity !== undefined) {

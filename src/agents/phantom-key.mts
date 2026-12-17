@@ -7,6 +7,8 @@ import { stateDir, writePrivate, type Env } from '../core/state.mts';
 import { readSecret, removeSecret, writeSecret } from '../core/secrets.mts';
 import { phantomRouterNamed } from '../local/accounts.mts';
 
+export const PHANTOM_KEY_PREFIX = 'sk-phantom-';
+
 const KEY_NAME = /^[a-z0-9][a-z0-9_-]{0,31}$/i;
 
 export function keyPath(env: Env): string {
@@ -62,7 +64,7 @@ function keyOriginPath(env: Env, key: string): string {
 
 export function phantomProviderCredential(env: Env, baseUrl = env.PHANTOM_BASE_URL): string | null {
   const key = savedPhantomKey(env);
-  if (!key?.startsWith('sk-phantom-')) return null;
+  if (!key?.startsWith(PHANTOM_KEY_PREFIX)) return null;
   return keyOrigin(env, key) === siteOf(baseUrl) ? key : null;
 }
 

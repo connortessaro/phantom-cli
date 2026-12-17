@@ -13,12 +13,12 @@ import { chatToPlanRequest, chunksToCompletion, classifyPlanError, readPlan, ses
 import { readChatAnswer, type AgentFormat, type AgentRequest, type Json } from './chat-answer.mts';
 import { ANTHROPIC_MESSAGES } from './anthropic-messages.mts';
 import { RESPONSES } from './responses-api.mts';
-import type { LocalConfig, Target } from './config.mts';
+import { TIER_NAME, type LocalConfig, type Target, type Tier } from './config.mts';
 import { conversationId, signalsOf, taskHasImages, withTaskImagesAsNotes, type Picker, type ReadsImages, type TierPick } from './decide.mts';
 import type { Outcome, RequestRecord } from './request-log.mts';
 import { MAX_WAIT_MS, pause, retryAfterMs } from './retry-after.mts';
 import { errorMessageOf, isUsageLimit, limitReply } from './limits.mts';
-import { problemNotice, statusLine } from './status-line.mts';
+import { KEY_FIX, keyRefusedNote, problemNotice, statusLine, type KeyRefusal } from './status-line.mts';
 import type { TraceInput } from './traces.mts';
 
 export type LocalServer = {
@@ -143,6 +143,11 @@ function waitFor(attempt: Attempt): number | null {
   const header = attempt.kind === 'reply' ? attempt.headers?.['retry-after'] : attempt.answer.headers.get('retry-after');
   const ms = retryAfterMs(header);
   return ms !== null && ms > 0 && ms <= MAX_WAIT_MS ? ms : null;
+}
+
+function keyRefusalStatus(attempt: Attempt): number | null {
+  const status = attempt.kind === 'reply' ? attempt.status : attempt.answer.status;
+  return status === 401 || status === 403 ? status : null;
 }
 
 function networkCodeOf(err: unknown): string | undefined {
@@ -370,16 +375,19 @@ export async function startLocalServer(opts: LocalServerOptions): Promise<LocalS
       return refuse(400, 'invalid_request_error', 'The request body must be a JSON object.');
     }
     const translated: AgentRequest | null = format ? format.request(agentBody) : null;
-    const body: { messages?: unknown; stream?: unknown; stream_options?: unknown } = translated ? translated.chat : agentBody;
+    const body: { messages?: unknown; tools?: unknown; stream?: unknown; stream_options?: unknown } = translated ? translated.chat : agentBody;
     const raw = translated ? JSON.stringify(translated.chat) : bytes.toString('utf8');
     const headers = headersOf(req);
     const convo = conversationId(headers, body.messages);
     const decideStart = performance.now();
     const pick: TierPick = await opts.picker(headers, body.messages);
     const decide = msSince(decideStart);
-    const target = config.tiers[pick.tier];
+    let tier: Tier = pick.tier;
+    let target = config.tiers[tier];
+    let account = config.accounts[target.account];
+    let keyRefusedBy: KeyRefusal | undefined;
     const headersFor = (status: number, imagesLeftOut: boolean, outcome?: Outcome, advice?: string, code?: string): Record<string, string> => {
-      const answered = { pick, account: target.account, model: target.model, status, outcome, advice, code, saveProblems: opts.takeSaveProblems?.(), imagesLeftOut };
+      const answered = { pick: { ...pick, tier }, account: target.account, model: target.model, status, outcome, advice, code, saveProblems: opts.takeSaveProblems?.(), imagesLeftOut, keyRefusedBy };
       const notice = problemNotice(answered);
       return {
         'x-phantom-local-tier': pick.tier,
@@ -407,6 +415,7 @@ export async function startLocalServer(opts: LocalServerOptions): Promise<LocalS
         stream: agentBody.stream === true,
         picked: pick.tier,
         reason: pick.reason,
+        ...(pick.noTier && { because: pick.noTier.cause }),
         account: target.account,
         model: target.model,
         ...(end.code && { code: end.code }),
@@ -414,7 +423,7 @@ export async function startLocalServer(opts: LocalServerOptions): Promise<LocalS
         outcome: end.outcome,
         ms: { decide, first_byte: end.firstByte, total: msSince(arrived) },
         tokens: end.tokens,
-        signals: signalsOf(body.messages),
+        signals: signalsOf(body.messages, body.tools),
       };
       opts.record?.(record);
       opts.trace?.({ record, tiers: config.tiers, request: body, received: { sse: received.sse, text: received.parts.join('') } });
@@ -424,7 +433,6 @@ export async function startLocalServer(opts: LocalServerOptions): Promise<LocalS
     if (abort.signal.aborted) return finish(noAnswer('client-closed'));
 
     const accept = typeof req.headers.accept === 'string' ? req.headers.accept : undefined;
-    const account = config.accounts[target.account];
     const hasImages = taskHasImages(body.messages);
 
     function send(attempt: Attempt, imagesLeftOut: boolean) {
@@ -456,6 +464,26 @@ export async function startLocalServer(opts: LocalServerOptions): Promise<LocalS
         if (attempt.kind !== 'reply') await attempt.answer.body?.cancel().catch(() => {});
         return finish(noAnswer('client-closed'));
       }
+      const refusedStatus = keyRefusalStatus(attempt);
+      const otherTier: Tier = tier === 'standard' ? 'frontier' : 'standard';
+      const other = config.tiers[otherTier];
+      if (refusedStatus !== null && (keyRefusedBy || other.account !== target.account)) {
+        if (attempt.kind !== 'reply') await attempt.answer.body?.cancel().catch(() => {});
+        const refusal: KeyRefusal = { account: target.account, tier, status: refusedStatus };
+        if (keyRefusedBy) {
+          const message = `Both tiers' accounts refused their keys: ${[keyRefusedBy, refusal].map((r) => `${TIER_NAME[r.tier]}'s account "${shown(r.account)}" answered ${r.status}`).join(' and ')}. ${KEY_FIX}`;
+          keyRefusedBy = undefined;
+          opts.warn(message);
+          const reply = JSON.stringify(errorBody('keys_refused', message));
+          return send({ kind: 'reply', status: refusedStatus, body: reply, outcome: 'upstream-error', logStatus: refusedStatus, advice: message }, imagesLeftOut);
+        }
+        keyRefusedBy = refusal;
+        tier = otherTier;
+        target = other;
+        account = config.accounts[other.account];
+        continue;
+      }
+      if (keyRefusedBy) opts.warn(keyRefusedNote(keyRefusedBy, target.account));
       const ms = retried ? null : waitFor(attempt);
       if (ms === null) return send(attempt, imagesLeftOut);
       retried = true;
@@ -475,7 +503,7 @@ export async function startLocalServer(opts: LocalServerOptions): Promise<LocalS
         return { ...answered, ...(status === 429 && { retry: true }), ...(advice && { advice }) };
       }
       const retryAfter = answered.headers?.['retry-after'] ?? null;
-      const limit = limitReply({ tier: pick.tier, account: target.account, provider: account.provider }, { text: answered.body, retryAfter, code: answered.code });
+      const limit = limitReply({ tier, account: target.account, provider: account.provider }, { text: answered.body, retryAfter, code: answered.code });
       return { ...answered, status: 429, body: limit.body, retry: true, advice: limit.advice, ...(limit.code && { code: limit.code }) };
     }
 

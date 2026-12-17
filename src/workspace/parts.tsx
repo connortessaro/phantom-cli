@@ -1,16 +1,42 @@
-// Ported from ramp-public/ramp-cli (MIT, see cli/THIRD_PARTY_NOTICES.md): KeyHints from src/ramp_cli/router_ui/widgets.py, the thin border from src/ramp_cli/router_ui/border.py
 import type { ReactNode } from 'react';
 import { VERSION } from '../core/version.mts';
 import { Box, Text, useColorsOn, type Role } from './colors.tsx';
-import type { Option } from './data.mts';
-import type { ScopeBar } from './scope.mts';
+import type { ChartLine, ChartTone } from './chart.mts';
+import { modelInputPrice, type Option } from './data.mts';
 import { TABS, type Tab } from './step.mts';
 
-const TAB_NAMES: Record<Tab, string> = { home: 'Home', accounts: 'Accounts', routing: 'Routing', agents: 'Agents', usage: 'Usage' };
+const TAB_NAMES: Record<Tab, string> = { agent: 'AGENT', providers: 'PROVIDERS', settings: 'SETTINGS', report: 'REPORT' };
 
-export const THIN_BORDER = { topLeft: ' ', top: '▁', topRight: ' ', left: '▕', right: '▏', bottomLeft: ' ', bottom: '▔', bottomRight: ' ' };
+export const LEFT_BAR = { topLeft: '', top: '', topRight: '', left: '▎', right: '', bottomLeft: '', bottom: '', bottomRight: '' };
 
-const KEY_NAMES = new Set(['←→', '↑↓', '↑', '↓', '↵', 'esc', 'r', 'tab', 'shift+tab', 'ctrl+s', 'ctrl+c', '1-4', 'l', '/']);
+const KEY_NAMES = new Set([
+  '←→',
+  '←',
+  '→',
+  '↑↓',
+  '↑',
+  '↓',
+  '↵',
+  'esc',
+  'space',
+  'r',
+  'q',
+  'a',
+  'm',
+  'f',
+  'c',
+  'k',
+  'x',
+  'l',
+  '/',
+  '?',
+  'tab',
+  'shift+tab',
+  'ctrl+s',
+  'ctrl+c',
+  'ctrl+k',
+  '1-4',
+]);
 
 export function KeyHints({ text }: { text: string }) {
   const hints = text.split(/ {2,}/).filter(Boolean);
@@ -22,7 +48,7 @@ export function KeyHints({ text }: { text: string }) {
         if (!KEY_NAMES.has(key)) return <Text key={k} color="muted">{hint + gap}</Text>;
         return (
           <Text key={k}>
-            <Text bold>{key}</Text>
+            <Text bold color="accent">{key}</Text>
             <Text color="muted">{hint.slice(key.length) + gap}</Text>
           </Text>
         );
@@ -33,61 +59,93 @@ export function KeyHints({ text }: { text: string }) {
 
 export const cut = (text: string, width: number) => (text.length <= width ? text : width <= 1 ? '…'.slice(0, width) : text.slice(0, width - 1) + '…');
 
-const TITLE = 'phantom settings';
-const TAB_GAP = 3;
+const TAB_GAP = 1;
+const TAB_PADDING = 1;
 
-export function TabBar({ tab, focused, width }: { tab: Tab; focused: boolean; width: number }) {
-  const colorsOn = useColorsOn();
-  const names = TABS.map((t) => TAB_NAMES[t]);
-  const tabsWidth = names.reduce((sum, name) => sum + name.length, 0) + TAB_GAP * (names.length - 1);
+export function TabBar({ tab, width, keyFound }: { tab: Tab; keyFound: boolean; width: number }) {
   const version = `v${VERSION}`;
-  const titled = 2 + TITLE.length + TAB_GAP + tabsWidth + 2 + version.length <= width;
-  const lead = titled ? 2 + TITLE.length + TAB_GAP : 2;
-  const start = lead + names.slice(0, TABS.indexOf(tab)).reduce((sum, name) => sum + name.length + TAB_GAP, 0);
+  const status = keyFound ? '✓ Phantom key found' : 'Sign in before launch';
+  const tabsWidth = TABS.reduce((sum, t) => sum + TAB_NAMES[t].length + 2 * TAB_PADDING, 0) + TAB_GAP * (TABS.length - 1);
+  const available = width - tabsWidth - 6;
   return (
-    <Box flexDirection="column" width={width}>
+    <Box flexDirection="column" flexShrink={0} width={width}>
       <Box>
         <Text>{'  '}</Text>
-        {titled ? <Text bold>{TITLE + ' '.repeat(TAB_GAP)}</Text> : null}
         {TABS.map((t, k) => (
           <Text key={t}>
-            <Text bold={t === tab} color={t === tab ? 'accent' : 'muted'} backgroundColor={t === tab && focused ? 'selected' : undefined} inverse={t === tab && focused && !colorsOn}>
-              {names[k]}
-            </Text>
+            {t === tab ? (
+              <Text bold color="onAccent" backgroundColor="accent">{` ${TAB_NAMES[t]} `}</Text>
+            ) : (
+              <Text color="muted">{` ${TAB_NAMES[t]} `}</Text>
+            )}
             {k < TABS.length - 1 ? ' '.repeat(TAB_GAP) : ''}
           </Text>
         ))}
         <Box flexGrow={1} justifyContent="flex-end" paddingRight={2}>
-          {titled ? <Text color="muted">{version}</Text> : null}
+          {tab === 'agent' && available >= status.length + version.length + 3 ? (
+            <Text bold={keyFound} color={keyFound ? 'accent' : 'muted'}>{status + '   '}</Text>
+          ) : null}
+          {available >= version.length ? <Text color="accentDim">{version}</Text> : null}
         </Box>
       </Box>
-      <Text>
-        {' '.repeat(start)}
-        <Text color="accent">{'━'.repeat(TAB_NAMES[tab].length)}</Text>
-      </Text>
+      <Text color="accentDeep">{'  ' + '─'.repeat(Math.max(2, width - 4))}</Text>
     </Box>
   );
 }
 
-export function Rule({ width, label }: { width: number; label?: string }) {
-  if (!label) return <Text color="line">{'  ' + '─'.repeat(Math.max(2, width - 4))}</Text>;
+export function Rule({ width, label, indent = 2 }: { width: number; label?: string; indent?: number }) {
+  const margin = ' '.repeat(indent);
+  if (!label) return <Text color="accentDeep">{margin + '─'.repeat(Math.max(2, width - 2 * indent))}</Text>;
+  const title = label.toUpperCase();
   return (
     <Text>
-      {'  '}
-      <Text bold color="muted">
-        {label}
-      </Text>{' '}
-      <Text color="line">{'─'.repeat(Math.max(2, width - label.length - 5))}</Text>
+      {margin}
+      <Text color="accent">▌</Text>
+      <Text bold color="accent">{` ${title}`}</Text>{' '}
+      <Text color="accentDeep">{'─'.repeat(Math.max(2, width - 2 * indent - title.length - 3))}</Text>
     </Text>
   );
 }
 
-export function KeyLine({ hints, width }: { hints: string; width: number }) {
+const CHART_TONE_COLOR: Record<ChartTone, Role> = {
+  standard: 'accent',
+  frontier: 'accentBright',
+  axis: 'muted',
+  plain: 'text',
+};
+
+export function ChartBlock({ chart }: { chart: ChartLine[] }) {
+  return (
+    <Box flexDirection="column" flexShrink={0}>
+      {chart.map((line, row) => (
+        <Text key={row}>
+          {line.map((run, k) => (
+            <Text key={k} color={CHART_TONE_COLOR[run.tone]}>
+              {run.text}
+            </Text>
+          ))}
+        </Text>
+      ))}
+    </Box>
+  );
+}
+
+export function KeyLine({ hints, width, status }: { hints: string; width: number; status?: { text: string; tone?: Role } | null }) {
+  const statusText = status ? cut(status.text, Math.min(36, Math.floor(width * 0.4))) : '';
+  const statusRoom = statusText ? statusText.length + 2 : 0;
+  const hintsWidth = Math.max(0, width - 4 - statusRoom);
+  const shortcuts = hints.split('  ');
+  while (shortcuts.length > 1 && shortcuts.join('   ').length > hintsWidth) shortcuts.pop();
   return (
     <Box flexDirection="column" flexShrink={0}>
       <Rule width={width} />
-      <Box paddingLeft={2}>
-        <KeyHints text={cut(hints, Math.max(0, width - 4))} />
+      <Box paddingX={2} justifyContent="space-between">
+        <KeyHints text={cut(shortcuts.join('  '), hintsWidth)} />
+        {statusText ? (
+          <Text bold color={status?.tone ?? 'good'} wrap="truncate">
+            {statusText}
+          </Text>
+        ) : null}
       </Box>
     </Box>
   );
@@ -122,7 +180,7 @@ export function Table<T>({ columns, rows, keyOf, focused, width, height = Infini
   const window = windowAround(rows, Math.max(0, rows.findIndex((r) => keyOf(r) === focused)), Math.max(2, height - 1));
   return (
     <Box flexDirection="column">
-      <Text bold color="muted">
+      <Text bold color="accentDim">
         {'    ' + line(columns.map((c) => c.head.toUpperCase())).join('  ')}
       </Text>
       {window.shown.map((row) => {
@@ -158,53 +216,65 @@ export function FilterLine({ text, focused, placeholder }: { text: string; focus
   );
 }
 
-export function Dropdown({ options, chosen, filter, problems, loading, height, scope }: { options: Option[]; chosen: string | null; filter: string; problems: string[]; loading: boolean; height: number; scope?: ScopeBar }) {
+export function Dropdown({
+  options,
+  chosen,
+  filter,
+  problems,
+  loading,
+  height,
+  placeholder = 'type to filter, or account:model',
+  emptyText = 'no match: enter uses what you typed, as account:model',
+}: {
+  options: Option[];
+  chosen: string | null;
+  filter: string;
+  problems: string[];
+  loading: boolean;
+  height: number;
+  placeholder?: string;
+  emptyText?: string;
+}) {
   const colorsOn = useColorsOn();
   const index = Math.max(0, options.findIndex((o) => o.value === chosen));
   const top = Math.max(0, Math.min(index - height + 1, options.length - height));
   const shown = options.slice(top, top + height);
   const labelWidth = Math.max(0, ...shown.map((o) => o.label.length)) + 2;
   return (
-    <Box flexDirection="column" borderStyle={THIN_BORDER} borderColor="accent" marginLeft={4} paddingX={1}>
-      {scope ? (
-        <>
-          <Box gap={1}>
-            {scope.names.map((name) =>
-              name === scope.active ? (
-                <Text key={name} bold color="onAccent" backgroundColor="accent" inverse={!colorsOn}>
-                  {` ${name} `}
-                </Text>
-              ) : (
-                <Text key={name} color="muted">
-                  {` ${name} `}
-                </Text>
-              ),
-            )}
-          </Box>
-          <Text color="muted" wrap="truncate">
-            {scope.note}
-          </Text>
-        </>
-      ) : null}
+    <Box
+      flexDirection="column"
+      backgroundColor="surface"
+      borderStyle={LEFT_BAR}
+      borderLeft
+      borderTop={false}
+      borderRight={false}
+      borderBottom={false}
+      borderColor="accent"
+      marginLeft={2}
+      marginRight={2}
+      paddingX={1}
+    >
       <Box>
         <Text color="accent">› </Text>
-        {filter ? <Text bold>{filter}</Text> : <Text color="muted">type to filter, or account:model</Text>}
+        {filter ? <Text bold>{filter}</Text> : <Text color="muted">{placeholder}</Text>}
         <Text color="accent">▏</Text>
       </Box>
       {loading ? <Text color="muted">Reading each account's models…</Text> : null}
       {shown.map((o) => {
         const isChosen = o.value === chosen;
+        const price = modelInputPrice(o);
         return (
           <Box key={o.value} backgroundColor={isChosen ? 'raised' : undefined}>
-            <Text bold={isChosen} inverse={isChosen && !colorsOn}>
+            <Text bold={isChosen} inverse={isChosen && !colorsOn} wrap="truncate">
               {o.label.padEnd(labelWidth)}
               <Text color={isChosen ? undefined : 'muted'}>{o.hint ?? ''}</Text>
+              {price !== undefined && !o.phantomAi ? <Text color="muted">{` · ~$${price}/1M input`}</Text> : null}
             </Text>
           </Box>
         );
       })}
       {options.length > top + height ? <Text color="muted">… {options.length - top - height} more</Text> : null}
-      {!options.length && filter ? <Text color="muted">no match: enter uses what you typed, as account:model</Text> : null}
+      {!options.length && filter ? <Text color="muted">{emptyText}</Text> : null}
       {problems.map((p) => (
         <Text key={p} color="warn">
           {p}
@@ -253,7 +323,18 @@ export function TextBox({ label, text, masked }: { label: string; text: string; 
 
 export function Notice({ title, color, children }: { title: string; color?: Role; children: ReactNode }) {
   return (
-    <Box flexDirection="column" borderStyle={THIN_BORDER} borderColor={color ?? 'line'} paddingX={1}>
+    <Box
+      flexDirection="column"
+      backgroundColor="surface"
+      borderStyle={LEFT_BAR}
+      borderLeft
+      borderTop={false}
+      borderRight={false}
+      borderBottom={false}
+      borderColor={color ?? 'accent'}
+      marginX={2}
+      paddingX={1}
+    >
       <Text bold color={color}>
         {title}
       </Text>

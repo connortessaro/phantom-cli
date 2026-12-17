@@ -1,3 +1,4 @@
+import type { Tier } from './config.mts';
 import type { TierPick } from './decide.mts';
 import { shown } from './keys.mts';
 import type { Outcome } from './request-log.mts';
@@ -12,9 +13,19 @@ export type Answered = {
   code?: string;
   saveProblems?: string[];
   imagesLeftOut?: boolean;
+  keyRefusedBy?: KeyRefusal;
 };
 
+export type KeyRefusal = { account: string; tier: Tier; status: number };
+
 const TIER_NAMES = { standard: 'Standard', frontier: 'Frontier' } as const;
+
+export const KEY_FIX = 'Run phantom doctor to see which key is wrong, then phantom settings to set it.';
+
+export function keyRefusedNote(refusal: KeyRefusal, answeringAccount: string): string {
+  const answeringTier = TIER_NAMES[refusal.tier === 'standard' ? 'frontier' : 'standard'];
+  return `${TIER_NAMES[refusal.tier]}'s account "${shown(refusal.account)}" refused its key (HTTP ${refusal.status}), so ${answeringTier}'s account "${shown(answeringAccount)}" answered. ${KEY_FIX}`;
+}
 
 export function statusLine(answered: Answered): string {
   return headerSafe(`phantom: ${TIER_NAMES[answered.pick.tier]}, ${where(answered)}, ${whyInWords(answered.pick)}`);
@@ -23,9 +34,10 @@ export function statusLine(answered: Answered): string {
 export function problemNotice(answered: Answered): string | null {
   const problems: string[] = [];
   const tier = TIER_NAMES[answered.pick.tier];
-  if (answered.pick.reason === 'router:unavailable') {
-    problems.push("phantom got no tier from Phantom AI, so it picked Frontier. Check that you are online and signed in (phantom login).");
-  }
+  const { noTier } = answered.pick;
+  if (noTier) problems.push(`phantom got no tier from Phantom AI, so this request went to ${tier}. ${noTier.sentence}`);
+  else if (answered.pick.reason === 'router:unavailable') problems.push(`Phantom AI's router failed on this request, so it went to ${tier}.`);
+  if (answered.keyRefusedBy) problems.push(keyRefusedNote(answered.keyRefusedBy, answered.account));
   if (answered.imagesLeftOut) {
     problems.push(`${where(answered)} can't read images, so it was told it can't see your image and answered from your text.`);
   }

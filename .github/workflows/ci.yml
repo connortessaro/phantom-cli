@@ -28,6 +28,11 @@ jobs:
           node-version-file: .nvmrc
           cache: pnpm
       - run: pnpm install --frozen-lockfile --prefer-offline
+      - id: bun
+        run: echo "version=$(tr -d '[:space:]' < binary/bun-version.txt)" >> "$GITHUB_OUTPUT"
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: ${{ steps.bun.outputs.version }}
       - run: pnpm typecheck
       - run: pnpm test
       - run: pnpm build

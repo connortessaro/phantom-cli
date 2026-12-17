@@ -18,7 +18,7 @@ export function handleError(
 ): number {
   if (err instanceof Cancelled) return 130;
   const api = err instanceof PhantomApiError ? err : null;
-  const offline = explainNetworkError(err);
+  const offline = explainNetworkError(err, 'the server');
   const code = api ? api.code : err instanceof CliError ? err.code : offline ? 'network_error' : 'unknown';
   const message = offline ?? (err instanceof Error ? err.message : String(err));
   if (opts.human) {
@@ -73,7 +73,7 @@ export function out(
   }
 }
 
-export type RunCommand = (argv: string[], options?: { input?: string; output?: (text: string) => void }) => Promise<number>;
+export type RunCommand = (argv: string[], options?: { input?: string; output?: (text: string) => void; signal?: AbortSignal }) => Promise<number>;
 
 export type CommandInput = {
   argv: string[];
@@ -88,6 +88,7 @@ export type CommandInput = {
     keys?: () => KeySource;
     fromMenu?: boolean;
     input?: string;
+    signal?: AbortSignal;
   };
   subcommand: string | undefined;
   flags: Record<string, string | true>;

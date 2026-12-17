@@ -224,14 +224,30 @@ describe('local/server: Claude Code (Anthropic Messages) routes like any other a
   it("an account's error reaches Claude Code in Anthropic's error shape, with its status", async () => {
     await start();
     zai.answer = (res) => {
-      res.writeHead(401, { 'content-type': 'application/json' });
-      res.end(JSON.stringify({ error: { message: 'Invalid API key.', type: 'auth' } }));
+      res.writeHead(500, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ error: { message: 'Upstream broke.', type: 'server' } }));
     };
     const r = await claudeCode(messagesTurn(true));
-    expect(r.status).toBe(401);
-    expect(await r.json()).toEqual({ type: 'error', error: { type: 'authentication_error', message: 'Invalid API key.' } });
+    expect(r.status).toBe(500);
+    expect(await r.json()).toEqual({ type: 'error', error: { type: 'api_error', message: 'Upstream broke.' } });
     expect(warnings).toEqual([]);
-    expect((await saved())[0]).toMatchObject({ outcome: 'upstream-error', status: 401 });
+    expect((await saved())[0]).toMatchObject({ outcome: 'upstream-error', status: 500 });
+  });
+
+  it("both accounts refuse their keys: Claude Code gets an authentication_error naming both, with the fix", async () => {
+    await start();
+    for (const account of [zai, gateway]) {
+      account.answer = (res) => {
+        res.writeHead(401, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ error: { message: 'Invalid API key.', type: 'auth' } }));
+      };
+    }
+    const r = await claudeCode(messagesTurn(true));
+    expect(r.status).toBe(401);
+    const message = 'Both tiers\' accounts refused their keys: Standard\'s account "zai" answered 401 and Frontier\'s account "gw" answered 401. Run phantom doctor to see which key is wrong, then phantom settings to set it.';
+    expect(await r.json()).toEqual({ type: 'error', error: { type: 'authentication_error', message } });
+    expect(warnings).toEqual([message]);
+    expect((await saved())[0]).toMatchObject({ outcome: 'upstream-error', status: 401, account: 'gw' });
   });
 
   it('an account at its limit: a 429 in plain words, with the limit named, as a rate_limit_error', async () => {

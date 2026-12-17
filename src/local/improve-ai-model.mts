@@ -64,6 +64,14 @@ export function improveAiModelText(on: boolean, tracesFolder: string): string {
   ].join('\n');
 }
 
+export function improveAiModelAsk(tracesFolder: string): string[] {
+  return [
+    "Phantom would share the full prompt and answer of every request your agents make: your messages, code, tool output and the model's reply. Keys and common token patterns are removed on this computer first.",
+    `Phantom keeps it for 90 days to improve its routing and models. Requests on phantom:zdr or a ZDR model are never shared. Each command also sends its name, this CLI's version and your system. A copy stays in ${tracesFolder}.`,
+    'Turn it off any time in Settings or with phantom settings --improve-ai-model off. Delete what you shared with phantom settings shared-traces delete. DO_NOT_TRACK=1 stops all sharing.',
+  ];
+}
+
 export async function sharedTracesCommand(input: CommandInput): Promise<number> {
   const { env, argv, io } = input;
   const words = argv.slice(2).filter((word) => !word.startsWith('-'));

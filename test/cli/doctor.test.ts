@@ -313,6 +313,17 @@ describe('phantom doctor', () => {
     expect(r.state('server')).toBe('fail');
     expect(fetched).not.toHaveBeenCalled();
   });
+
+  it('fails cleanly instead of crashing when PHANTOM_STATE_DIR is a regular file', async () => {
+    serverUp();
+    const env = tenv();
+    const fs = await import('node:fs');
+    fs.rmSync(env.PHANTOM_STATE_DIR!, { recursive: true, force: true });
+    fs.writeFileSync(env.PHANTOM_STATE_DIR!, 'not-a-dir', { mode: 0o600 });
+    const r = await doctor(env);
+    expect(r.code).toBe(1);
+    expect(r.state('state-folder')).toBe('fail');
+  });
 });
 
 describe('nodeCheck', () => {

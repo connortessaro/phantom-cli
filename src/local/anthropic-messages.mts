@@ -12,7 +12,8 @@ export function messagesToChat(body: Json): Json {
   const messages: Json[] = system ? [{ role: 'system', content: system }] : [];
   for (const message of list(body.messages)) if (isObject(message)) messages.push(...chatMessages(message));
   const chat: Json = { ...(typeof body.model === 'string' && { model: body.model }), messages: systemTextFirst(messages), stream: true, stream_options: { include_usage: true } };
-  const tools = list(body.tools).flatMap(chatTool);
+  const loadedToolNames = toolReferenceNames(list(body.messages));
+  const tools = list(body.tools).flatMap((tool) => chatTool(tool, loadedToolNames));
   if (tools.length) {
     chat.tools = tools;
     const choice = toolChoice(body.tool_choice);
@@ -88,8 +89,15 @@ function userParts(block: Json): Json[] {
   return [];
 }
 
-function chatTool(tool: unknown): Json[] {
-  if (!isObject(tool) || (tool.type !== undefined && tool.type !== 'custom') || tool.defer_loading === true || typeof tool.name !== 'string') return [];
+function toolReferenceNames(messages: unknown[]): Set<string> {
+  const toolResults = messages.filter(isObject).flatMap((message) => blocksOf(message.content)).filter((block) => block.type === 'tool_result');
+  const references = toolResults.flatMap((result) => blocksOf(result.content)).filter((block) => block.type === 'tool_reference');
+  return new Set(references.flatMap((reference) => str(reference.tool_name) ?? []));
+}
+
+function chatTool(tool: unknown, loadedToolNames: Set<string>): Json[] {
+  if (!isObject(tool) || (tool.type !== undefined && tool.type !== 'custom') || typeof tool.name !== 'string') return [];
+  if (tool.defer_loading === true && !loadedToolNames.has(tool.name)) return [];
   const parameters = isObject(tool.input_schema) ? tool.input_schema : { type: 'object', properties: {} };
   return [{ type: 'function', function: { name: tool.name, ...(typeof tool.description === 'string' && { description: tool.description }), parameters } }];
 }

@@ -13,12 +13,12 @@ describe('cli/run', () => {
     cleanDirs();
   });
 
-  it('phantom alone without a terminal prints the way in; the ghost shows only in a terminal', async () => {
+  it('phantom alone without a terminal prints the way in; the wordmark shows only in a terminal', async () => {
     const rNoArgs = await cli([], tenv());
     expect(rNoArgs.code).toBe(0);
     expect(rNoArgs.err).toBe('');
-    expect(unstyled((await cli([], tenv(), { stdoutIsTTY: true })).out)).toContain('▀▀ ▀▀ ▀▀ ▀▀');
-    expect(rNoArgs.out).not.toContain('▀▀ ▀▀ ▀▀ ▀▀');
+    expect(unstyled((await cli([], tenv(), { stdoutIsTTY: true })).out)).toContain('██████');
+    expect(rNoArgs.out).not.toContain('██████');
     expect(rNoArgs.out.trim().split('\n')).toHaveLength(3);
 
     for (const argv of [['-h'], ['--help'], ['help']]) {
@@ -90,5 +90,15 @@ describe('cli/run', () => {
     expect(r.out).not.toBe(HELP + '\n');
     expect(r.code).toBe(1);
     expect(r.error().code).toBe('config_usage');
+  });
+
+  it('refuses an unknown command even when --help is passed, and refuses short flags on non-agent commands', async () => {
+    const unknownHelp = await cli(['bogus', '--help'], tenv());
+    expect(unknownHelp.code).toBe(1);
+    expect(unknownHelp.error().code).toBe('unknown_command');
+
+    const shortFlag = await cli(['status', '-x'], tenv());
+    expect(shortFlag.code).toBe(1);
+    expect(shortFlag.error().code).toBe('unknown_flag');
   });
 });

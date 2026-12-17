@@ -6,14 +6,13 @@ import { TIERS, TIER_NAME } from '../local/config.mts';
 import { onPath } from '../agents/command.mts';
 import { Box, Text } from './colors.tsx';
 import { loadModelOptions, targetLabel } from './data.mts';
-import { Buttons, Dropdown, KeyLine, Notice, Rule, cut, windowAround } from './parts.tsx';
-import { SCOPE_BAR_ROWS, scopeBar } from './scope.mts';
+import { Buttons, KeyLine, Notice, Rule, cut, windowAround } from './parts.tsx';
+import { ModelPicker } from './model-picker.tsx';
 import { tooSmall, type Effect } from './step.mts';
 import {
   LATER,
   TIER_HINT,
   agentRows,
-  modelOptions,
   modelPool,
   readSetup,
   setupCommandDone,
@@ -154,18 +153,17 @@ function PhantomStep({ state }: { state: SetupState }) {
   );
 }
 
-const ROWS_AROUND_DROPDOWN = 14;
 
 function TiersStep({ state, width }: { state: SetupState; width: number }) {
   const focus = state.focus;
   const providers = state.data.workspace.providers;
   const fieldWidth = Math.max(10, Math.min(58, width - 10));
   const connected = providers.some((p) => p.state.ready);
-  const bar = focus.at === 'dropdown' ? scopeBar(modelPool(state), focus.scope) : undefined;
+  if (focus.at === 'dropdown') return <ModelPicker focus={focus} tier={focus.tier} size={state.size} providers={providers} options={modelPool(state)} models={state.models} current={state.picks[focus.tier]} />;
   return (
     <Box flexDirection="column">
       {TIERS.map((tier, k) => {
-        const on = (focus.at === 'tier' || focus.at === 'dropdown') && focus.tier === tier;
+        const on = focus.at === 'tier' && focus.tier === tier;
         const pick = state.picks[tier];
         return (
           <Box key={tier} flexDirection="column" marginTop={k && roomy(state) ? 1 : 0}>
@@ -183,17 +181,6 @@ function TiersStep({ state, width }: { state: SetupState; width: number }) {
               {pick ? <Text bold={on}>{cut(targetLabel(pick, providers), fieldWidth).padEnd(fieldWidth)}</Text> : <Text color="muted">{'choose a model'.padEnd(fieldWidth)}</Text>}
               <Text color="muted"> ▾</Text>
             </Text>
-            {focus.at === 'dropdown' && focus.tier === tier ? (
-              <Dropdown
-                options={modelOptions(state, focus.filter, focus.scope)}
-                chosen={focus.option}
-                filter={focus.filter}
-                problems={state.models.status === 'ready' ? state.models.problems : []}
-                loading={state.models.status === 'loading'}
-                height={Math.max(3, state.size.rows - ROWS_AROUND_DROPDOWN - (bar ? SCOPE_BAR_ROWS : 0))}
-                scope={bar}
-              />
-            ) : null}
           </Box>
         );
       })}
@@ -298,6 +285,9 @@ export function Setup({ env, runCommand, installed = onPath, onEnd }: SetupProps
       }
       case 'reload':
         return update((s) => ({ ...s, data: read() }));
+      case 'start-oauth':
+      case 'cancel-oauth':
+        return;
       case 'start-agent':
         onEnd({ type: 'agent', agent: effect.agent });
         return exit();

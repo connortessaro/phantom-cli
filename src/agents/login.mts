@@ -2,13 +2,17 @@ import { existsSync } from 'node:fs';
 import { hostname } from 'node:os';
 import { die } from '../core/errors.mts';
 import { openUrl, out, pickIo, type CommandInput } from '../core/helpers.mts';
-import { confirm } from '../core/pick.mts';
+import { confirm, type PickIo } from '../core/pick.mts';
+import type { Env } from '../core/state.mts';
 import { colorOn, paint, type Paint } from '../core/style.mts';
 import { localConfigPath } from '../local/config.mts';
+import { wordWrap } from '../core/wrap.mts';
+import { doNotTrack, improveAiModelAsk } from '../local/improve-ai-model.mts';
+import { tracesFolder } from '../local/traces.mts';
 import { configFromFlags } from '../local/tiers.mts';
 import { answerError, apiBase, fetchAnswer, request } from '../core/request.mts';
 import { forgetManagementSession, managementSessionPath, readManagementSession, saveManagementSession } from './management-session.mts';
-import { forgetPhantomSignIn, keyPath, phantomProviderCredential, savePhantomSignIn } from './phantom-key.mts';
+import { forgetPhantomSignIn, keyPath, PHANTOM_KEY_PREFIX, phantomProviderCredential, savePhantomSignIn } from './phantom-key.mts';
 
 const MIN_WAIT_SECONDS = 1;
 const SLOW_DOWN_SECONDS = 5;
@@ -21,16 +25,29 @@ type Started = {
   expires_in: number;
 };
 
-const wait = (seconds: number) => new Promise<void>((resolve) => setTimeout(resolve, seconds * 1000));
+function wait(seconds: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) return Promise.reject(new Error('Sign-in cancelled.'));
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, seconds * 1000);
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(new Error('Sign-in cancelled.'));
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
 
 function siteOrigin(baseUrl: string | undefined): string {
   return new URL(apiBase(baseUrl)).origin;
 }
 
-async function post(path: string, body: unknown, baseUrl: string | undefined) {
+async function post(path: string, body: unknown, baseUrl: string | undefined, signal?: AbortSignal) {
   return fetchAnswer(
     `${apiBase(baseUrl)}${path}`,
-    { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) },
+    { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), ...(signal && { signal }) },
     `POST ${path}`,
   );
 }
@@ -64,14 +81,14 @@ type ApprovedLogin = {
   managementToken: string;
 };
 
-async function waitForApproval(started: Started, baseUrl: string | undefined): Promise<ApprovedLogin> {
+async function waitForApproval(started: Started, baseUrl: string | undefined, signal?: AbortSignal): Promise<ApprovedLogin> {
   let interval = Math.max(MIN_WAIT_SECONDS, started.interval);
   for (let waited = 0; waited <= started.expires_in; waited += interval) {
-    await wait(interval);
-    const { res, answer } = await post('/auth/device/token', { device_code: started.device_code }, baseUrl);
+    await wait(interval, signal);
+    const { res, answer } = await post('/auth/device/token', { device_code: started.device_code }, baseUrl, signal);
     if (res.ok) {
       const approved = answer.json as { api_key?: unknown; workspace_id?: unknown; management_token?: unknown };
-      if (typeof approved.api_key !== 'string' || !approved.api_key.startsWith('sk-phantom-')) die('Phantom AI answered without a usable key. Nothing was saved.', 'login_bad_answer');
+      if (typeof approved.api_key !== 'string' || !approved.api_key.startsWith(PHANTOM_KEY_PREFIX)) die('Phantom AI answered without a usable key. Nothing was saved.', 'login_bad_answer');
       if (typeof approved.workspace_id !== 'string' || typeof approved.management_token !== 'string') die('Phantom AI answered without a workspace sign-in. Nothing was saved.', 'login_bad_answer');
       return { key: approved.api_key, workspaceId: approved.workspace_id, managementToken: approved.management_token };
     }
@@ -132,6 +149,7 @@ export async function loginCommand(input: CommandInput): Promise<number> {
   }
   if (existsSync(keyPath(env))) die('Run phantom logout to clear the saved key, then sign in again.', 'login_saved_key_unavailable');
   const started = await startLogin(baseUrl);
+  if (io.signal?.aborted) return 1;
   const p = paint(env, colorOn(env, io.isTTY));
   const browser = !flags['no-browser'];
   const link = started.verification_uri_complete;
@@ -147,10 +165,10 @@ export async function loginCommand(input: CommandInput): Promise<number> {
     ].join('\n'),
   );
   if (browser) openUrl(link);
-  const stopWaiting = waitingLine(p, io.stderr, Boolean(io.isTTY));
+  const stopWaiting = waitingLine(p, io.stderr, Boolean(io.isTTY && !io.fromMenu));
   let approved: ApprovedLogin;
   try {
-    approved = await waitForApproval(started, baseUrl);
+    approved = await waitForApproval(started, baseUrl, io.signal);
   } finally {
     stopWaiting();
   }
@@ -164,8 +182,21 @@ export async function loginCommand(input: CommandInput): Promise<number> {
   const pick = input.argv[0] === 'login' && !io.fromMenu && table && !existsSync(localConfigPath(env)) ? pickIo(input) : null;
   const tp = paint(env, colorOn(env, io.stdoutIsTTY));
   out({ signed_in: true, credit_usd: credit, billing_active: billingActive }, table, () => signedInText(tp, credit, billingActive, siteOrigin(baseUrl), pick !== null), io.stdout);
-  if (!pick || !(await confirm(pick, 'Use free models now?', 'yes', 'later'))) return 0;
-  return configFromFlags({ ...input, flags: { standard: FREE_MODEL, frontier: FREE_MODEL } });
+  if (!pick) return 0;
+  const useFreeModels = await confirm(pick, 'Use free models now?', 'yes', 'later');
+  const shareTraces = !doNotTrack(env) && (await askToImproveAiModel(pick, env));
+  if (!useFreeModels && !shareTraces) return 0;
+  return configFromFlags({
+    ...input,
+    flags: { ...(useFreeModels && { standard: FREE_MODEL, frontier: FREE_MODEL }), ...(shareTraces && { 'improve-ai-model': 'on' }) },
+  });
+}
+
+async function askToImproveAiModel(pick: PickIo, env: Env): Promise<boolean> {
+  const width = Math.min(pick.columns ?? 80, 80) - 4;
+  const paragraphs = improveAiModelAsk(tracesFolder(env)).flatMap((paragraph) => [...wordWrap(paragraph, width).map((line) => `  ${line}`), '']);
+  pick.write(['', ...paragraphs].join('\n') + '\n');
+  return confirm(pick, 'Turn on Improve AI model?', 'turn on', 'not now');
 }
 
 function signedInText(p: Paint, credit: number | null, billingActive: boolean | null, site: string, offering: boolean): string {

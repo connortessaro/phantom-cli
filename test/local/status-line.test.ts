@@ -59,9 +59,25 @@ describe('local/status-line: the message pi shows loudly when something went wro
     );
   });
 
-  it('no tier from Phantom AI: phantom picked Frontier', () => {
-    expect(problemNotice({ ...frontier, pick: { tier: 'frontier', reason: 'router:unavailable' } })).toBe(
-      'phantom: phantom got no tier from Phantom AI, so it picked Frontier. Check that you are online and signed in (phantom login).',
+  it('no tier from Phantom AI: names the tier the request went to and the real cause, a refused key as a key and a network as a network', () => {
+    const keyRefused = 'Phantom AI refused the Phantom key (HTTP 401). Run phantom doctor to check it, then phantom login.';
+    expect(problemNotice({ ...standard, pick: { tier: 'standard', reason: 'router:unavailable', noTier: { cause: 'key-refused', sentence: keyRefused } } })).toBe(
+      `phantom: phantom got no tier from Phantom AI, so this request went to Standard. ${keyRefused}`,
+    );
+    const offline = 'phantom could not reach phantom.codes. Check that you are online, then try again.';
+    expect(problemNotice({ ...frontier, pick: { tier: 'frontier', reason: 'router:unavailable', noTier: { cause: 'unreachable', sentence: offline } } })).toBe(
+      `phantom: phantom got no tier from Phantom AI, so this request went to Frontier. ${offline}`,
+    );
+  });
+
+  it("Phantom AI's own router failed: says so, not that this computer is offline", () => {
+    expect(problemNotice({ ...frontier, pick: { tier: 'frontier', reason: 'router:unavailable' } })).toBe("phantom: Phantom AI's router failed on this request, so it went to Frontier.");
+  });
+
+  it("the chosen tier's account refused its key and the other tier's account answered: says which, and the fix", () => {
+    const keyRefusedBy = { account: 'zai', tier: 'standard' as const, status: 401 };
+    expect(problemNotice({ ...frontier, keyRefusedBy })).toBe(
+      'phantom: Standard\'s account "zai" refused its key (HTTP 401), so Frontier\'s account "chatgpt" answered. Run phantom doctor to see which key is wrong, then phantom settings to set it.',
     );
   });
 

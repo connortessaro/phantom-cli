@@ -132,7 +132,7 @@ function statusText(s: Status, accounts: LocalSettings['accounts']): string {
 function improveAiModelStatusText(sharing: Status['improve_ai_model']): string {
   if (!sharing.on) return 'Improve AI model: off (nothing is shared, and no prompts or answers are saved)';
   if (sharing.do_not_track) return `Improve AI model: on, but DO_NOT_TRACK is set, so nothing is shared. Traces are saved in ${sharing.traces_folder}`;
-  return `Improve AI model: on, sharing each request's prompt and answer (secrets removed) and each command's name with Phantom AI. Traces are saved in ${sharing.traces_folder}`;
+  return `Improve AI model: on, sharing each request's prompt and answer (keys and common token patterns removed) and each command's name with Phantom AI. Traces are saved in ${sharing.traces_folder}`;
 }
 
 async function modelsCommand(input: CommandInput): Promise<number> {

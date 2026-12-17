@@ -343,7 +343,7 @@ describe('catalog: who waits for the fetch', () => {
     const ends: unknown[] = [];
     const app = render(createElement(Workspace, { env, runCommand: async () => 0, installed: () => false, onEnd: (end) => void ends.push(end) }));
     await waitFor(() => fake.seen.length > 0);
-    app.stdin.write('\u001B');
+    app.stdin.write('q');
     await waitFor(() => ends.length > 0);
     app.unmount();
     await waitFor(() => fake.gaveUp.count > 0);

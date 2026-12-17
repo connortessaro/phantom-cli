@@ -40,10 +40,20 @@ export function keyboard(): KeySource {
   input.resume();
   const waiting: Array<(key: string) => void> = [];
   const queued: string[] = [];
-  const onKey = (text: string | undefined, key: { name?: string; ctrl?: boolean; shift?: boolean } = {}) => {
-    const printable = Boolean(text && text.length === 1 && text >= ' ' && !key.ctrl && (key.name === undefined || key.name.length === 1));
-    const name =
-      key.ctrl && key.name === 'c' ? 'ctrl-c' : key.name === 'enter' ? 'return' : key.shift && key.name === 'tab' ? 'shift-tab' : printable ? text! : (key.name ?? text ?? '');
+  const onKey = (text: string | undefined, key: { name?: string; ctrl?: boolean; shift?: boolean; meta?: boolean } = {}) => {
+    const isCtrlC = text === '\x03' || (key.ctrl && key.name === 'c');
+    const printable = Boolean(text && text.length === 1 && text >= ' ' && !key.ctrl && !key.meta && (key.name === undefined || key.name.length === 1));
+    const name = isCtrlC
+      ? 'ctrl-c'
+      : key.name === 'enter'
+        ? 'return'
+        : key.shift && key.name === 'tab'
+          ? 'shift-tab'
+          : printable
+            ? text!
+            : key.ctrl && key.name
+              ? `ctrl-${key.name}`
+              : (key.name ?? text ?? '');
     const resolve = waiting.shift();
     if (resolve) resolve(name);
     else queued.push(name);

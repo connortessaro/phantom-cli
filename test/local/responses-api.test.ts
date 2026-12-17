@@ -181,6 +181,57 @@ describe('the answer back to Codex', () => {
   });
 });
 
+describe("Codex's tool search (the shapes Codex 0.178.0 sends when its model metadata has supports_search_tool)", () => {
+  const toolSearch = {
+    type: 'tool_search',
+    execution: 'client',
+    description: '# Tool discovery\n\nSearches over deferred tool metadata with BM25 and exposes matching tools for the next model call.',
+    parameters: { type: 'object', properties: { limit: { type: 'number', description: 'Maximum number of tools to return. Defaults to 8.' }, query: { type: 'string', description: 'Search query for deferred tools.' } }, required: ['query'], additionalProperties: false },
+  };
+  const tool7 = { type: 'function', name: 'tool_7', description: 'Fake tool number 7.', strict: false, defer_loading: true, parameters: { type: 'object', properties: { value: { type: 'string' } }, required: ['value'] } };
+  const searchCall = { type: 'tool_search_call', id: 'ts_1', call_id: 'call_search_1', status: 'completed', execution: 'client', arguments: { query: 'fake tool number 7', limit: 3 } };
+  const searchOutput = { type: 'tool_search_output', id: 'tso_1', call_id: 'call_search_1', status: 'completed', execution: 'client', tools: [{ type: 'namespace', name: 'mcp__fake', description: 'Tools in the mcp__fake namespace.', tools: [tool7] }] };
+
+  it('the tool_search tool reaches the account as a function, and nothing deferred is sent before a search loads it', () => {
+    const { chat } = responsesToChat({ input: 'use tool 7', tools: [execCommand, toolSearch] });
+    expect(chat.tools).toEqual([
+      { type: 'function', function: { name: 'exec_command', description: 'Runs a command.', parameters: execCommand.parameters } },
+      { type: 'function', function: { name: 'tool_search', description: toolSearch.description, parameters: toolSearch.parameters } },
+    ]);
+  });
+
+  it("a search and its output become a tool call and its result naming the loaded tools, and the loaded tools join the account's tools", () => {
+    const { chat } = responsesToChat({ input: [{ role: 'user', content: 'use tool 7' }, searchCall, searchOutput], tools: [execCommand, toolSearch] });
+    expect(chat.messages).toEqual([
+      { role: 'user', content: 'use tool 7' },
+      { role: 'assistant', content: null, tool_calls: [{ id: 'call_search_1', type: 'function', function: { name: 'tool_search', arguments: '{"query":"fake tool number 7","limit":3}' } }] },
+      { role: 'tool', tool_call_id: 'call_search_1', content: 'mcp__fake__tool_7' },
+    ]);
+    expect(chat.tools).toEqual([
+      { type: 'function', function: { name: 'exec_command', description: 'Runs a command.', parameters: execCommand.parameters } },
+      { type: 'function', function: { name: 'tool_search', description: toolSearch.description, parameters: toolSearch.parameters } },
+      { type: 'function', function: { name: 'mcp__fake__tool_7', description: 'Fake tool number 7.', parameters: tool7.parameters } },
+    ]);
+  });
+
+  it('a call to a loaded tool goes back to Codex under its namespace', () => {
+    const result = responsesResult(sseEvents(answered(
+      [chunk({ tool_calls: [{ index: 0, id: 'call_7', type: 'function', function: { name: 'mcp__fake__tool_7', arguments: '{"value":"hi"}' } }] }, 'tool_calls')],
+      { stream: true, input: [searchCall, searchOutput], tools: [toolSearch] },
+    )));
+    expect(result.items).toEqual([{ id: 'fc_0_call_7', type: 'function_call', status: 'completed', call_id: 'call_7', name: 'tool_7', namespace: 'mcp__fake', arguments: '{"value":"hi"}' }]);
+  });
+
+  it("the account's call to tool_search goes back to Codex as a tool_search_call that Codex runs, streamed or not", () => {
+    const call = chunk({ tool_calls: [{ index: 0, id: 'call_s', type: 'function', function: { name: 'tool_search', arguments: '{"query":"calendar","limit":2}' } }] }, 'tool_calls');
+    const searchItem = { id: 'ts_0_call_s', type: 'tool_search_call', status: 'completed', call_id: 'call_s', execution: 'client', arguments: { query: 'calendar', limit: 2 } };
+    const streamed = responsesResult(sseEvents(answered([call], { stream: true, tools: [toolSearch] })));
+    expect(streamed.items).toEqual([searchItem]);
+    expect(streamed.types).toEqual(['response.created', 'response.in_progress', 'response.output_item.added', 'response.output_item.done', 'response.completed']);
+    expect(JSON.parse(answered([call], { tools: [toolSearch] })).output).toEqual([searchItem]);
+  });
+});
+
 describe("responsesError: an error in OpenAI's shape, with the account's own message", () => {
   it('keeps the message and names a type for the status', () => {
     const body = (message: string) => JSON.stringify({ error: { message } });

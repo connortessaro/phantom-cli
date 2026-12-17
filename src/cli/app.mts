@@ -15,18 +15,19 @@ import { readRequests } from '../local/report.mts';
 import { readSettings } from './accounts.mts';
 import { homeEndColumn, homeHeaderStatus, homeLines, homeScreen, type HomeAction, type HomeScreen, type PhantomKeyFrom } from './home.mts';
 
-type OpenSettings = (env: Env, runCommand: RunCommand) => Promise<{ type: 'exit' | 'agent'; code: number }>;
+type OpenSettings = (env: Env, runCommand: RunCommand, initialTab?: 'agent' | 'providers' | 'settings' | 'report') => Promise<{ type: 'exit' | 'agent'; code: number }>;
 
 // Node refuses .tsx files (ERR_UNKNOWN_FILE_EXTENSION), so a static import would stop every command under Node; only Bun loads the workspace.
-export const openWorkspace: OpenSettings = async (env, runCommand) => (await import('../workspace/workspace.tsx')).openWorkspace(env, runCommand);
+export const openWorkspace: OpenSettings = async (env, runCommand, initialTab = 'agent') =>
+  (await import('../workspace/workspace.tsx')).openWorkspace(env, runCommand, initialTab);
 export const openSetupWizard: OpenSettings = async (env, runCommand) => (await import('../workspace/setup.tsx')).openSetup(env, runCommand);
 
-const GHOST_HEADER_LINES = 8;
+const HEADER_LINES = 8;
 
 const header = (write: (s: string) => void, env: Env, home: HomeScreen, columns: number, rows: number | undefined, bodyLines: number) => {
   const color = colorOn(env, true);
-  const ghostFits = rows === undefined || GHOST_HEADER_LINES + bodyLines + 1 <= rows;
-  write('\x1b[2J\x1b[H\n' + brandHeader(paint(env, color), color && ghostFits, homeHeaderStatus(home), homeEndColumn(columns)).join('\n') + '\n');
+  const wordmarkFits = rows === undefined || HEADER_LINES + bodyLines + 1 <= rows;
+  write('\x1b[2J\x1b[H\n' + brandHeader(paint(env, color), color && wordmarkFits, homeHeaderStatus(home), homeEndColumn(columns)).join('\n') + '\n');
 };
 
 async function pickHomeAction(pick: PickIo, home: HomeScreen, startAt: number, columns: number): Promise<{ action: HomeAction; at: number } | null> {
@@ -51,7 +52,7 @@ async function pickHomeAction(pick: PickIo, home: HomeScreen, startAt: number, c
         draw([]);
         return { action: keyed.action, at };
       }
-      if (key === 'escape' || key === 'q' || key === 'end') {
+      if (key === 'q' || key === 'end') {
         draw([]);
         return null;
       }

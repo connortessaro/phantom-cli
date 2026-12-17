@@ -107,7 +107,7 @@ describe('phantom replay', () => {
     answer = () => json({ error: 'invalid_key' }, 401);
     const r = await cli(['replay', '--json'], withTraces());
     expect(r.code).not.toBe(0);
-    expect(r.err).toContain('does not accept this key');
+    expect(r.err).toContain('Phantom AI refused the Phantom key (HTTP 401). Run phantom doctor to check it, then phantom login.');
     expect(asked).toHaveLength(2);
   });
 

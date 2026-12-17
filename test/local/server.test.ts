@@ -302,17 +302,51 @@ describe('local/server: when the agent hangs up', () => {
 });
 
 describe('local/server: when an account says no', () => {
-  it('401 or 403: passes through unchanged and is logged with its status, with no line while the agent runs (phantom pi names it after the agent exits)', async () => {
+  const refuses = (status: number) => (res: ServerResponse) => {
+    res.writeHead(status, { 'content-type': 'application/json' });
+    res.end('{"error":{"message":"bad key"}}');
+  };
+
+  it.each([401, 403])("%i from the chosen tier's account: the request goes once to the other tier's account, and pi and the run summary say which key was refused", async (status) => {
     await start();
-    zai.answer = (res) => {
-      res.writeHead(401, { 'content-type': 'application/json' });
-      res.end('{"error":{"message":"bad key"}}');
-    };
+    zai.answer = refuses(status);
+    const r = await chat(simple);
+    expect(r.status).toBe(200);
+    expect((await r.json()).choices[0].message.content).toBe('ok');
+    expect(zai.seen).toHaveLength(1);
+    expect(gateway.seen).toHaveLength(1);
+    expect(JSON.parse(gateway.seen[0].body).model).toBe('anthropic/claude-sonnet-5.5');
+    expect(gateway.seen[0].headers.authorization).toBe(`Bearer ${GATEWAY_KEY}`);
+    const refused = `Standard's account "zai" refused its key (HTTP ${status}), so Frontier's account "gw" answered. Run phantom doctor to see which key is wrong, then phantom settings to set it.`;
+    expect(r.headers.get('x-phantom-local-notice')).toBe(`phantom: ${refused}`);
+    expect(warnings).toEqual([refused]);
+    expect(await saved()).toEqual([expect.objectContaining({ picked: 'standard', account: 'gw', status: 200, outcome: 'ok' })]);
+  });
+
+  it("both tiers' accounts refuse their keys: one clear error naming both accounts and the fix, and no key in it", async () => {
+    await start();
+    zai.answer = refuses(401);
+    gateway.answer = refuses(403);
+    const r = await chat(simple);
+    expect(r.status).toBe(403);
+    const message = 'Both tiers\' accounts refused their keys: Standard\'s account "zai" answered 401 and Frontier\'s account "gw" answered 403. Run phantom doctor to see which key is wrong, then phantom settings to set it.';
+    expect(await r.json()).toEqual({ error: { type: 'keys_refused', message } });
+    expect(r.headers.get('x-phantom-local-notice')).toBe(`phantom: Frontier (anthropic/claude-sonnet-5.5 on gw): ${message}`);
+    expect(zai.seen).toHaveLength(1);
+    expect(gateway.seen).toHaveLength(1);
+    expect(await saved()).toEqual([expect.objectContaining({ account: 'gw', status: 403, outcome: 'upstream-error' })]);
+    for (const key of [GATEWAY_KEY, ZAI_KEY]) expect([message, ...warnings, ...logs].join('\n')).not.toContain(key);
+  });
+
+  it('both tiers on one account that refuses its key: asks it once, and passes the refusal through as before', async () => {
+    await start({ ...CONFIG, tiers: { standard: CONFIG.tiers.standard, frontier: { account: 'zai', model: 'glm-5.4-plus' } } });
+    zai.answer = refuses(401);
     const r = await chat(simple);
     expect(r.status).toBe(401);
     expect(await r.text()).toBe('{"error":{"message":"bad key"}}');
-    expect(warnings).toEqual([]);
-    await vi.waitFor(async () => expect(await saved()).toEqual([expect.objectContaining({ account: 'zai', status: 401, outcome: 'upstream-error' })]));
+    expect(zai.seen).toHaveLength(1);
+    expect(gateway.seen).toHaveLength(0);
+    expect(await saved()).toEqual([expect.objectContaining({ account: 'zai', status: 401, outcome: 'upstream-error' })]);
   });
 
   it('masks a key pasted as an account name in the 502 text', async () => {
@@ -333,7 +367,7 @@ describe('local/server: when an account says no', () => {
     zai = await startFake();
   });
 
-  it.each([500, 503])('returns %i from the selected provider', async (status) => {
+  it.each([500, 503])('returns %i from the selected provider, tries no other account, and blames no key', async (status) => {
     await start();
     zai.answer = (res) => {
       res.writeHead(status, { 'content-type': 'application/json' });
@@ -341,6 +375,8 @@ describe('local/server: when an account says no', () => {
     };
     const r = await chat(simple);
     expect(r.status).toBe(status);
+    expect(r.headers.get('x-phantom-local-notice')).toBe(`phantom: Standard (glm-5.4 on zai) answered ${status}.`);
+    expect(warnings.join('\n')).not.toMatch(/key/i);
     expect(await r.json()).toEqual({ error: { message: 'slow down' } });
     expect(zai.seen).toHaveLength(1);
     expect(gateway.seen).toHaveLength(0);
@@ -833,7 +869,7 @@ describe('local/server: the request log', () => {
       outcome: 'ok',
       ms: { decide: expect.any(Number), first_byte: expect.any(Number), total: expect.any(Number) },
       tokens: { in: 12, out: 3 },
-      signals: { messages: 2, user_turns: 1, tool_calls: 0, tool_errors_last_turn: 0, images: 0, tokens_est: expect.any(Number) },
+      signals: { messages: 2, user_turns: 1, tool_calls: 0, tool_errors_last_turn: 0, images: 0, tool_schemas: 0, tool_schema_bytes: 0, tokens_est: expect.any(Number) },
     });
     expect(line.ms.decide).toBeLessThanOrEqual(line.ms.first_byte!);
     expect(line.ms.first_byte).toBeLessThanOrEqual(line.ms.total);
@@ -887,17 +923,28 @@ describe('local/server: the request log', () => {
     expect(r.headers.get('x-phantom-local-request-id')).toBe(line.id);
   });
 
-  it('a 401 from the account: upstream-error with its status, and no tokens', async () => {
+  it('a 401 from both accounts: upstream-error with its status, and no tokens', async () => {
     await start();
-    zai.answer = (res) => {
-      res.writeHead(401, { 'content-type': 'application/json' });
-      res.end('{"error":{"message":"bad key"}}');
-    };
+    for (const fake of [zai, gateway]) {
+      fake.answer = (res) => {
+        res.writeHead(401, { 'content-type': 'application/json' });
+        res.end('{"error":{"message":"bad key"}}');
+      };
+    }
     const r = await chat(simple);
     await r.text();
     const [line] = await saved();
-    expect(line).toMatchObject({ account: 'zai', status: 401, outcome: 'upstream-error', tokens: null });
+    expect(line).toMatchObject({ account: 'gw', status: 401, outcome: 'upstream-error', tokens: null });
     expect(r.headers.get('x-phantom-local-request-id')).toBe(line.id);
+  });
+
+  it('no tier from Phantom AI: the line keeps the reason router:unavailable and says why, as a cause and never as text', async () => {
+    await start();
+    nextPick = { tier: 'standard', reason: 'router:unavailable', noTier: { cause: 'timed-out', sentence: 'Phantom AI did not answer POST /tier within 5 seconds. Check your connection and try again.' } };
+    const r = await chat(simple);
+    expect(r.headers.get('x-phantom-local-notice')).toBe('phantom: phantom got no tier from Phantom AI, so this request went to Standard. Phantom AI did not answer POST /tier within 5 seconds. Check your connection and try again.');
+    const [line] = await saved();
+    expect(line).toMatchObject({ picked: 'standard', reason: 'router:unavailable', because: 'timed-out', account: 'zai' });
   });
 
   it('an account that drops the stream: stream-failed, with the status it had sent', async () => {

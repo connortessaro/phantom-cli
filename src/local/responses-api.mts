@@ -1,8 +1,8 @@
 import type { ChatChunk } from './chatgpt-plan.mts';
-import { AnswerSoFar, isObject, list, str, systemTextFirst, type AgentFormat, type AnswerWriter, type Json } from './chat-answer.mts';
+import { AnswerSoFar, isObject, list, str, systemTextFirst, toolInput, type AgentFormat, type AnswerWriter, type Json } from './chat-answer.mts';
 import { errorMessageOf } from './limits.mts';
 
-type ToolName = { name: string; namespace?: string };
+type ToolName = { kind: 'function'; name: string; namespace?: string } | { kind: 'tool_search' };
 type ToolNames = Map<string, ToolName>;
 
 export const RESPONSES: AgentFormat = {
@@ -15,10 +15,14 @@ export const RESPONSES: AgentFormat = {
 
 const chatName = (name: string, namespace: string | undefined) => (namespace ? `${namespace}__${name}` : name);
 
+const TOOL_SEARCH_NAME = 'tool_search';
+
 export function responsesToChat(body: Json): { chat: Json; names: ToolNames } {
   const names: ToolNames = new Map();
-  const tools = list(body.tools).flatMap((tool) => (isObject(tool) && tool.type === 'namespace' ? list(tool.tools).flatMap((inner) => functionTool(inner, str(tool.name), names)) : functionTool(tool, undefined, names)));
-  const messages = chatMessages(body);
+  const items = typeof body.input === 'string' ? [{ type: 'message', role: 'user', content: body.input }] : list(body.input).filter(isObject);
+  const loadedTools = items.filter((item) => item.type === 'tool_search_output').flatMap((output) => list(output.tools));
+  const tools = [...list(body.tools), ...loadedTools].flatMap((tool) => chatTools(tool, names));
+  const messages = chatMessages(body.instructions, items);
   const chat: Json = { ...(typeof body.model === 'string' && { model: body.model }), messages, stream: true, stream_options: { include_usage: true } };
   if (tools.length) {
     chat.tools = tools;
@@ -36,10 +40,21 @@ export function responsesToChat(body: Json): { chat: Json; names: ToolNames } {
   return { chat, names };
 }
 
+function chatTools(tool: unknown, names: ToolNames): Json[] {
+  if (!isObject(tool)) return [];
+  if (tool.type === 'namespace') return list(tool.tools).flatMap((inner) => functionTool(inner, str(tool.name), names));
+  if (tool.type === 'tool_search' && tool.execution === 'client') {
+    names.set(TOOL_SEARCH_NAME, { kind: 'tool_search' });
+    return [{ type: 'function', function: { name: TOOL_SEARCH_NAME, ...(typeof tool.description === 'string' && { description: tool.description }), parameters: isObject(tool.parameters) ? tool.parameters : { type: 'object', properties: {} } } }];
+  }
+  return functionTool(tool, undefined, names);
+}
+
 function functionTool(tool: unknown, namespace: string | undefined, names: ToolNames): Json[] {
   if (!isObject(tool) || tool.type !== 'function' || typeof tool.name !== 'string') return [];
   const name = chatName(tool.name, namespace);
-  names.set(name, { name: tool.name, ...(namespace && { namespace }) });
+  if (names.has(name)) return [];
+  names.set(name, { kind: 'function', name: tool.name, ...(namespace && { namespace }) });
   const parameters = isObject(tool.parameters) ? tool.parameters : { type: 'object', properties: {} };
   return [{ type: 'function', function: { name, ...(typeof tool.description === 'string' && { description: tool.description }), parameters } }];
 }
@@ -57,28 +72,33 @@ function responseFormat(text: unknown): Json | undefined {
   return { type: 'json_schema', json_schema: Object.fromEntries(['name', 'schema', 'strict', 'description'].filter((key) => format[key] !== undefined).map((key) => [key, format[key]])) };
 }
 
-function chatMessages(body: Json): Json[] {
-  const messages: Json[] = typeof body.instructions === 'string' && body.instructions ? [{ role: 'system', content: body.instructions }] : [];
+function loadedToolNames(tools: unknown[]): string[] {
+  return tools.filter(isObject).flatMap((tool) => (tool.type === 'namespace' ? list(tool.tools).filter(isObject).map((inner) => chatName(str(inner.name) ?? '', str(tool.name))) : [str(tool.name) ?? '']));
+}
+
+function chatMessages(instructions: unknown, items: Json[]): Json[] {
+  const messages: Json[] = typeof instructions === 'string' && instructions ? [{ role: 'system', content: instructions }] : [];
   const images: Json[] = [];
   const add = (message: Json) => {
     if (message.role !== 'tool' && images.length) messages.push({ role: 'user', content: images.splice(0) });
     messages.push(message);
   };
-  const items = typeof body.input === 'string' ? [{ type: 'message', role: 'user', content: body.input }] : list(body.input);
+  const addCall = (call: Json) => {
+    const last = messages.at(-1);
+    if (last?.role === 'assistant') {
+      last.tool_calls = [...list(last.tool_calls), call];
+      if (last.content === '') last.content = null;
+    } else add({ role: 'assistant', content: null, tool_calls: [call] });
+  };
   for (const item of items) {
-    if (!isObject(item)) continue;
     const type = item.type ?? (item.role === undefined ? undefined : 'message');
     if (type === 'message' && item.role === 'user') add({ role: 'user', content: userContent(item.content) });
     else if (type === 'message' && (item.role === 'system' || item.role === 'developer')) add({ role: 'system', content: textOf(item.content) });
     else if (type === 'message' && item.role === 'assistant') add({ role: 'assistant', content: textOf(item.content) });
-    else if (type === 'function_call') {
-      const call = { id: str(item.call_id) ?? '', type: 'function', function: { name: chatName(str(item.name) ?? '', str(item.namespace)), arguments: str(item.arguments) ?? '' } };
-      const last = messages.at(-1);
-      if (last?.role === 'assistant') {
-        last.tool_calls = [...list(last.tool_calls), call];
-        if (last.content === '') last.content = null;
-      } else add({ role: 'assistant', content: null, tool_calls: [call] });
-    } else if (type === 'function_call_output') {
+    else if (type === 'function_call') addCall({ id: str(item.call_id) ?? '', type: 'function', function: { name: chatName(str(item.name) ?? '', str(item.namespace)), arguments: str(item.arguments) ?? '' } });
+    else if (type === 'tool_search_call') addCall({ id: str(item.call_id) ?? '', type: 'function', function: { name: TOOL_SEARCH_NAME, arguments: JSON.stringify(item.arguments ?? {}) } });
+    else if (type === 'tool_search_output') add({ role: 'tool', tool_call_id: str(item.call_id) ?? '', content: loadedToolNames(list(item.tools)).join('\n\n') });
+    else if (type === 'function_call_output') {
       add({ role: 'tool', tool_call_id: str(item.call_id) ?? '', content: textOf(item.output) });
       images.push(...list(item.output).filter(isObject).filter((part) => part.type === 'input_image').map(contentPart));
     }
@@ -124,8 +144,17 @@ const outputText = (text: string) => ({ type: 'output_text', text, annotations: 
 
 function callItems(answer: AnswerSoFar, names: ToolNames): Json[] {
   return answer.calls.map((call, index) => {
-    const known = names.get(call.name);
-    return { id: `fc_${index}_${call.id}`, type: 'function_call', status: 'completed', call_id: call.id, name: known?.name ?? call.name, ...(known?.namespace && { namespace: known.namespace }), arguments: call.arguments };
+    const known = names.get(call.name) ?? { kind: 'function', name: call.name };
+    switch (known.kind) {
+      case 'function':
+        return { id: `fc_${index}_${call.id}`, type: 'function_call', status: 'completed', call_id: call.id, name: known.name, ...(known.namespace && { namespace: known.namespace }), arguments: call.arguments };
+      case 'tool_search':
+        return { id: `ts_${index}_${call.id}`, type: 'tool_search_call', status: 'completed', call_id: call.id, execution: 'client', arguments: toolInput(call.arguments) };
+      default: {
+        const unhandled: never = known;
+        throw new Error(`unhandled tool kind ${JSON.stringify(unhandled)}`);
+      }
+    }
   });
 }
 
@@ -178,9 +207,11 @@ function streamWriter(names: ToolNames): AnswerWriter {
       let out = start() + closeText();
       for (const item of callItems(answer, names)) {
         const at = { item_id: item.id, output_index: output.length };
-        out += event('response.output_item.added', { output_index: output.length, item: { ...item, status: 'in_progress', arguments: '' } });
-        out += event('response.function_call_arguments.delta', { ...at, delta: item.arguments });
-        out += event('response.function_call_arguments.done', { ...at, arguments: item.arguments });
+        if (item.type === 'function_call') {
+          out += event('response.output_item.added', { output_index: output.length, item: { ...item, status: 'in_progress', arguments: '' } });
+          out += event('response.function_call_arguments.delta', { ...at, delta: item.arguments });
+          out += event('response.function_call_arguments.done', { ...at, arguments: item.arguments });
+        } else out += event('response.output_item.added', { output_index: output.length, item: { ...item, status: 'in_progress' } });
         out += event('response.output_item.done', { output_index: output.length, item });
         output.push(item);
       }

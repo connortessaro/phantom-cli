@@ -474,9 +474,48 @@ describe('agents/command', () => {
       };
       expect(await run(['pi'], e, { stdout: () => {}, stderr: (s) => void stderr.push(s), isTTY: false })).toBe(0);
       expect(whileRunning).not.toContain('could not get a tier');
-      expect(stderr.join('')).toContain('  ! phantom could not get a tier from Phantom AI, so it picked Frontier.');
+      expect(stderr.join('')).toContain('  ! phantom could not get a tier from Phantom AI, so each task kept the tier it had, or used Standard.');
       expect(stderr.join('').match(/could not get a tier from Phantom AI/g)).toHaveLength(1);
       expect(stderr.join('').indexOf('could not get a tier')).toBeGreaterThan(stderr.join('').indexOf('pi made 2 requests'));
+    });
+
+    it('names the tool schemas of a request over 200 KB once, after the agent exits, with how to send fewer and none of their text', async () => {
+      const e = localEnv();
+      accounts();
+      const manyTools = Array.from({ length: 650 }, (_, index) => ({ name: `PLANTED_tool_${index}`, description: 'd'.repeat(1_800), input_schema: { type: 'object' } }));
+      const fewTools = manyTools.slice(0, 2);
+      const stderr: string[] = [];
+      let whileRunning = '';
+      agent.behave = async ({ args, env }) => {
+        const base = JSON.parse(args[1]).env.ANTHROPIC_BASE_URL;
+        for (const tools of [fewTools, manyTools, manyTools]) {
+          const body = { model: 'claude-code/phantom', max_tokens: 1024, messages: [{ role: 'user', content: 'ok' }], tools };
+          await (await realFetch(`${base}/v1/messages`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-api-key': env.ANTHROPIC_API_KEY! }, body: JSON.stringify(body) })).text();
+        }
+        whileRunning = stderr.join('');
+        return 0;
+      };
+      expect(await run(['claude', '--', '-p', 'ok'], e, { stdout: () => {}, stderr: (s) => void stderr.push(s), isTTY: false })).toBe(0);
+      const printed = stderr.join('');
+      expect(whileRunning).not.toContain('tool schemas');
+      expect(printed.match(/tool schemas/g)).toHaveLength(1);
+      expect(printed).toMatch(/\n  ! claude's largest request carried 650 tool schemas, 1,210 KB or about 310,000 tokens\. Turn off the MCP servers you don't need to send fewer; claude mcp list shows them\.\n/);
+      expect(printed.indexOf('tool schemas')).toBeGreaterThan(printed.indexOf('claude made 3 requests'));
+      expect(printed).not.toContain('PLANTED');
+    });
+
+    it('says nothing about tool schemas when every request carries under 200 KB of them', async () => {
+      const e = localEnv();
+      accounts();
+      const stderr: string[] = [];
+      agent.behave = async ({ args, env }) => {
+        const provider = providerIn(args[1]);
+        await (await realFetch(`${provider.baseUrl}/chat/completions`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${env.PHANTOM_AGENT_TOKEN}` }, body: JSON.stringify(BODY) })).text();
+        return 0;
+      };
+      expect(await run(['pi'], e, { stdout: () => {}, stderr: (s) => void stderr.push(s), isTTY: false })).toBe(0);
+      expect(stderr.join('')).toContain('pi made 1 request');
+      expect(stderr.join('')).not.toContain('tool schemas');
     });
 
     it('says what startRouter notices under the start line, before the agent starts, and names a refused key with the command that saves a new one after it exits', async () => {
@@ -503,7 +542,8 @@ describe('agents/command', () => {
       const after = stderr.join('').slice(beforeStart.length);
       expect(after).toMatch(/pi made 2 requests in \d+s, 2 failed\n/);
       expect(after.match(/refused its key/g)).toHaveLength(1);
-      expect(after).toMatch(/\n  ✗ Z\.AI Coding Plan refused its key \(401\) at \d\d:\d\d\.  phantom settings key set zai\n/);
+      expect(after).toMatch(/\n  ✗ Vercel AI Gateway refused its key \(401\) at \d\d:\d\d\.  phantom settings key set gw\n/);
+      expect(after).toContain('  ! Both tiers\' accounts refused their keys: Standard\'s account "zai" answered 401 and Frontier\'s account "gw" answered 401. Run phantom doctor to see which key is wrong, then phantom settings to set it.\n');
     });
 
     it('registers phantom at a router on 127.0.0.1, sends each request to its tier\'s account with only the model changed, logs it, and sums up the run', async () => {
@@ -652,7 +692,7 @@ describe('agents/command', () => {
         .filter(([url]) => !String(url).startsWith(BASE))
         .map(([url, init]) => ({ url: String(url), auth: (init!.headers as Record<string, string>).authorization, body: JSON.parse(String(init!.body)) }));
 
-    it("phantom claude: Claude Code gets the router as its Anthropic server with tool search off, each Messages request is routed and logged, and Claude Code holds only the run's token", async () => {
+    it("phantom claude: Claude Code gets the router as its Anthropic server with tool search on, each Messages request is routed and logged, and Claude Code holds only the run's token", async () => {
       const e = localEnv({ ANTHROPIC_AUTH_TOKEN: 'planted-anthropic-auth-token' });
       const upstream = accounts();
       const MESSAGES = { model: 'claude-code/phantom', max_tokens: 1024, system: [{ type: 'text', text: 'You are Claude Code' }], messages: [{ role: 'user', content: 'list the files' }], tools: [{ name: 'bash', input_schema: { type: 'object' } }] };
@@ -671,7 +711,7 @@ describe('agents/command', () => {
       expect(call.bin).toBe('claude');
       expect(call.args.slice(2)).toEqual(['-p', 'hello']);
       const settings = JSON.parse(call.args[1]);
-      expect(settings.env).toEqual({ ANTHROPIC_BASE_URL: expect.stringMatching(/^http:\/\/127\.0\.0\.1:\d+$/), ENABLE_TOOL_SEARCH: 'false', ANTHROPIC_DEFAULT_HAIKU_MODEL: 'claude-code/phantom' });
+      expect(settings.env).toEqual({ ANTHROPIC_BASE_URL: expect.stringMatching(/^http:\/\/127\.0\.0\.1:\d+$/), ENABLE_TOOL_SEARCH: 'true', ANTHROPIC_DEFAULT_HAIKU_MODEL: 'claude-code/phantom' });
       expect(call.env.ANTHROPIC_MODEL).toBe('claude-code/phantom');
 
       expect(answers.map((a) => a.status)).toEqual([200, 503]);
@@ -709,12 +749,14 @@ describe('agents/command', () => {
       expect(JSON.stringify(upstream.mock.calls)).not.toContain(token);
     });
 
-    it('phantom codex: Codex gets a one-run provider at the router on model phantom, with no model list from Phantom, and each Responses request is routed and logged', async () => {
+    it('phantom codex: Codex gets a one-run provider at the router on model phantom, with a model list from phantom that turns tool search on and none from Phantom, and each Responses request is routed and logged', async () => {
       const e = localEnv();
       const upstream = accounts();
       const RESPONSES_BODY = { model: 'phantom', instructions: 'You are Codex', input: [{ type: 'message', role: 'user', content: [{ type: 'input_text', text: 'list the files' }] }], tools: [{ type: 'function', name: 'bash', parameters: { type: 'object' } }], stream: true };
       const answers: Array<{ status: number; text: string }> = [];
-      agent.behave = async ({ env }) => {
+      let modelCatalog: { models: Array<Record<string, unknown>> } | undefined;
+      agent.behave = async ({ env, args }) => {
+        modelCatalog = JSON.parse(readFileSync(JSON.parse(args.find((a) => a.startsWith('model_catalog_json='))!.split('=')[1]), 'utf8'));
         for (const headers of [{ 'x-openai-subagent': 'review' }, {}]) {
           const r = await realFetch(`${env.OPENAI_BASE_URL}/responses`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${env.PHANTOM_AGENT_TOKEN}`, ...headers }, body: JSON.stringify(RESPONSES_BODY) });
           answers.push({ status: r.status, text: await r.text() });
@@ -734,6 +776,7 @@ describe('agents/command', () => {
       expect(call.args).toContain('model_providers.phantom_run.env_key="PHANTOM_AGENT_TOKEN"');
       expect(call.args).toContain('model="phantom"');
       expect(call.args.some((a) => a.includes('model_catalog_url') || a.includes('api_key_model_discovery'))).toBe(false);
+      expect(modelCatalog!.models).toEqual([expect.objectContaining({ slug: 'phantom', visibility: 'list', supports_search_tool: true, base_instructions: expect.stringMatching(/^You are a coding agent running in the Codex CLI/) })]);
 
       expect(answers.map((a) => a.status)).toEqual([200, 503]);
       const first = responsesResult(sseEvents(answers[0].text));

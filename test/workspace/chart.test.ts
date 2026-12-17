@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import type { RequestRecord } from '../../src/local/request-log.mts';
-import { MIN_CHART_ROWS, hourlyRequests, stackColumn, usageChart, type HourColumn } from '../../src/workspace/chart.mts';
+import { MIN_CHART_ROWS, dailyRequests, hourlyRequests, stackColumn, usageChart, type HourColumn } from '../../src/workspace/chart.mts';
 
 const NOW = Date.parse('2026-12-06T12:30:00.000Z');
 const HOUR = 3_600_000;
@@ -91,5 +91,14 @@ describe('usageChart', () => {
   it('says there were no requests instead of drawing empty columns', () => {
     const lines = usageChart(hourlyRequests([], NOW), 80, 20)!;
     expect(lines.length).toBeLessThan(20);
+    const lines7 = usageChart(dailyRequests([], 7, NOW), 80, 20, '7')!;
+    expect(lines7.map((l) => l.map((r) => r.text).join('')).join('\n')).toContain('last 7 days');
+  });
+
+  it('dailyRequests buckets records into the requested number of local days', () => {
+    const cols = dailyRequests([request(NOW, 'standard'), request(NOW - 3 * 86_400_000, 'frontier')], 7, NOW);
+    expect(cols).toHaveLength(7);
+    expect(cols[6].standard).toBe(1);
+    expect(cols[3].frontier).toBe(1);
   });
 });
