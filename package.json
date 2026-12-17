@@ -26,7 +26,7 @@
   },
   "dependencies": {
     "@modelcontextprotocol/server": "^2.5.0",
-    "@phantomcodes/mcp": "github:connortessaro/phantom-mcp#08a411e",
+    "@phantomcodes/mcp": "github:connortessaro/phantom-mcp#08a411e422cc5416a6e96ef27ba17a73876e7dbd",
     "ink": "^8.0.0",
     "jsonc-parser": "^3.3.1",
     "react": "^19.3.1",
