@@ -97,6 +97,6 @@ pnpm test
 pnpm build
 ```
 
-`pnpm tui:browser` serves the workspace in a browser with a throwaway home folder, for checking screen changes. `./docs/walkthrough/record-gif.sh` re-records the GIF above from seeded sample data. [AGENTS.md](AGENTS.md) has the security rules and release steps.
+`pnpm tui:browser` serves the workspace in a browser with a throwaway home folder, for checking screen changes. `./docs/walkthrough/record-gif.sh` re-records the GIF above from seeded sample data. `./docs/walkthrough/record-vhs.sh <output-base>` records a full-color MP4 and GIF of the four tabs with [VHS](https://github.com/charmbracelet/vhs), from the same data, with your shell's variables left out. [AGENTS.md](AGENTS.md) has the security rules and release steps.
 
 Apache-2.0 licensed.
