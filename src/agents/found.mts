@@ -1,4 +1,3 @@
-// docs: Coding agents phantom looks up by command name each time the picker or the Agents tab opens. pi, OpenCode, Claude Code and Codex are the ones it can start. The others are listed when their command is on PATH, so a newly installed agent shows up with no setup, and Enter does not start one phantom cannot route
 import { AGENTS, ROUTES_HERE, type Agent } from './command.mts';
 
 export type LookedUpAgent = {

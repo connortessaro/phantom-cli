@@ -1,4 +1,3 @@
-// docs: Removes secrets from a trace before Improve AI model uploads it (trace-upload.mts): `redactSecrets` walks any JSON value and, in every string and object key, replaces each exact secret value it is given (the keys the CLI can resolve, longest first, 8 characters or more) and then every match of SECRET_PATTERNS (sk- and sk-ant- keys, GitHub ghp_ and github_pat_ tokens, Slack xox*- tokens, AWS AKIA access key ids, Google AIza keys, JSON web tokens, PEM private key blocks, Bearer tokens, the user and password in a URL, and the value of a NAME_KEY, NAME_TOKEN, NAME_SECRET or NAME_PASSWORD=value assignment) with REDACTED. It returns a new value and never changes the one it is given
 export const REDACTED = '[REDACTED]';
 
 const SHORTEST_EXACT_SECRET = 8;

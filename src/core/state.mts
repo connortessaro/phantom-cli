@@ -1,4 +1,3 @@
-// docs: The CLI's state folder (~/.config/phantom, or PHANTOM_STATE_DIR): which folder holds phantom's settings right now (`stateDir`), moving an older phantom's ~/.config/phantom-key there when that is plainly safe (`moveOldStateFolder`), and writing private files in it (mode 600 in mode 700 folders)
 import path from 'node:path';
 import os from 'node:os';
 import { chmodSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, renameSync, statSync, symlinkSync, writeFileSync } from 'node:fs';

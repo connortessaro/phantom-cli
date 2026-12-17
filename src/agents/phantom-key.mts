@@ -1,4 +1,3 @@
-// docs: The Phantom key saved by phantom login, with the site that issued it, and `resolveApiKey`, the key every command that calls Phantom's server uses: PHANTOM_KEY_NAME, then PHANTOM_API_KEY (both typed by the user, so sent wherever PHANTOM_BASE_URL points), then the saved key, which goes only to the site that issued it (another PHANTOM_BASE_URL stops the command). `phantomKeyNotice` is the line a command prints when an environment key wins over the saved one. The Phantom AI provider reads the saved sign-in (`phantomProviderCredential`). A Keychain that can't be read stops the command with its own message, never reads as signed out
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, rmSync } from 'node:fs';

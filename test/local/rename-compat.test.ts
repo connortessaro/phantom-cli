@@ -1,4 +1,3 @@
-// docs: A local.json, a saved `model` file or a `--standard`/`--frontier` flag written before the rename, naming `phantom-1`, `phantom-1:free` or `phantom-1:private` (bare or after `phantom:`): read as the new ids, saved back as the new ids on the next write, and sent as the new ids
 import { describe, it, expect, afterEach, beforeEach } from 'vitest';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';

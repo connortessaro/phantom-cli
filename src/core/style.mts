@@ -1,4 +1,3 @@
-// docs: Colour on stderr and stdout (off with NO_COLOR or when not a terminal), `paint` for the few colours phantom uses, each with one job (lime only for what has focus, green for success, yellow for a problem a tier depends on, red for a failure, cyan only for a command to run, muted for descriptions, and Frontier's own grey), `paintCommands`, which paints each phantom command in a sentence cyan, `cutMiddle`, which shortens a long model id from the middle, and `fitLine`/`fitText`, which wrap text to the terminal's width with a hanging indent, leaving drawn screens and JSON alone
 import type { Env } from './state.mts';
 
 /**

@@ -1,4 +1,3 @@
-// docs: What `phantom pi` shows inside pi for each request, sent as the relay's headers: one footer line (the tier, the model and account that answered, and why, in plain words), and a message to show loudly when something went wrong (an account failed, Phantom's server gave no tier, an image the answering model can't read, the request log or a trace couldn't be saved). Both are header-safe text with no key and no message text
 import type { TierPick } from './decide.mts';
 import { shown } from './keys.mts';
 import type { Outcome } from './request-log.mts';

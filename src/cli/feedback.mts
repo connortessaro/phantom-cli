@@ -1,4 +1,3 @@
-// docs: `phantom feedback` and `phantom bug`: private feedback for the Phantom team, sent with POST /v1/feedback and no key. At a terminal it asks what kind (already Report a bug for `phantom bug`), the message (lines until an empty one, so a pasted error fits), an optional email for a reply, and whether to add the CLI version and system, then shows everything it will send and sends only on yes. A script gives --type, --message, --email and --include-system, and --yes to send. Every word of the message goes through `shown`, so a key pasted by mistake goes out masked. Nothing else is sent: no key, no settings, no conversation
 import { createInterface } from 'node:readline';
 import { die } from '../core/errors.mts';
 import { out, pickIo, type CommandInput } from '../core/helpers.mts';

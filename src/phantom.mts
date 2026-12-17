@@ -1,5 +1,4 @@
 #!/usr/bin/env node
-// docs: The `phantom` program: runs `run()` (cli/run.mts) with the process's arguments and exits with its code, and exports the parts other packages may import (VERSION, the errors, `run`, the help text and environment variable list)
 
 import { fileURLToPath } from 'node:url';
 import { realpathSync } from 'node:fs';

@@ -1,4 +1,3 @@
-// docs: Which coding agent phantom started last and when, in <state>/local/last-agent.json (mode 600): `phantom pi|opencode|claude|codex` saves it just before the agent starts, and the picker reads it to put that agent first. Holds only the agent's id and a time. A file that is missing or does not read counts as no agent started yet, and the picker passes over an id it does not list
 import path from 'node:path';
 import { existsSync, readFileSync } from 'node:fs';
 import { stateDir, writePrivate, type Env } from '../core/state.mts';

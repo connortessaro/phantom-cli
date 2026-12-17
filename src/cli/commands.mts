@@ -1,4 +1,3 @@
-// docs: Every command the Phantom CLI has: its name, any older second name that still runs it but stays out of `phantom --help` (`config` for `settings`), handler, and full usage for `phantom <command> --help`. `run()` refuses a flag missing from a command's usage, except for the four agent commands, so every flag a command takes beyond --table, --json and --help appears there as `--name`
 import type { CommandInput } from '../core/helpers.mts';
 import { agentCommand } from '../agents/command.mts';
 import { loginCommand, logoutCommand } from '../agents/login.mts';

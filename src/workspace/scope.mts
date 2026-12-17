@@ -1,4 +1,3 @@
-// docs: The three Phantom AI scopes of a model list in the settings workspace's Routing tab and the setup wizard's Tiers step: phantom (every model), phantom:free (only free models) and phantom:zdr (only ZDR models, whose providers keep no prompts or answers). Left and Right switch between them while the list holds a Phantom AI model (`hasScopes`); `inScope` says whether an option shows in a scope, `neighbor` is the next scope, wrapping, `scopeBar` is what the dropdown draws above its filter (the names, the active one and a line saying what it shows), and `highlightedIn` keeps the highlighted option when it is still listed and takes the first otherwise
 import type { Option } from './data.mts';
 
 export const SCOPES = ['phantom', 'phantom:free', 'phantom:zdr'] as const;

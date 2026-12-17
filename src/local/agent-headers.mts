@@ -1,5 +1,3 @@
-// docs: A copy of web/lib/agent-headers.ts for phantom on this computer: whether one of a coding agent's helper agents sent the request, and which session it belongs to. Keeps nothing. The CLI can't import from web/, so change both together; test/local/agent-headers-copy.test.ts fails when they differ
-
 /**
  * Codex's helper kinds that carry delegated work. Other kinds (`compact`,
  * `memory_consolidation`) are upkeep and route as usual. The list matches

@@ -1,4 +1,3 @@
-// docs: The setup wizard, opened by `openSetupWizard` in cli/app.mts: a full-screen Ink app on stderr in the alternate screen, like the settings workspace (workspace.tsx), headed "Set up phantom" with the three steps (Accounts, Phantom AI, Tiers) on the right, done ones ticked in good green and the current one in the accent colour. It draws the state setup-step.mts keeps, feeds each key and paste to it, and carries out the effect: a command through the same `RunCommand` a script's words go through (its output kept for one outcome line, or the terminal handed back for `phantom login` and `phantom settings chatgpt login`), then a fresh read; the connected accounts' models; or leaving, with the agent started after the screen closes. Below 60 columns or 16 rows it asks for a bigger window
 import { useEffect, useRef, useState } from 'react';
 import { useApp, useInput, usePaste, useStdout } from 'ink';
 import type { RunCommand } from '../core/helpers.mts';

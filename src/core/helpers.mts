@@ -1,4 +1,3 @@
-// docs: What every command shares: its input (`CommandInput`), flag parsing, `out` (a table or JSON), `handleError` (one line or a JSON error on stderr, and the exit code), `pickIo` (the arrow-key picker, only when `canPick` allows it) and `openUrl`
 import { spawn } from 'node:child_process';
 import { PhantomApiError, CliError } from './errors.mts';
 import type { Env } from './state.mts';

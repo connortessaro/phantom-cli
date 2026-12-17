@@ -1,4 +1,3 @@
-// docs: The arrow-key picker phantom draws on stderr: `choose` (a list with hints, Esc and Ctrl+C), `matching` (type to filter), `confirm` (one question, Enter for yes and Esc for no), `canPick` (only at a terminal), `keyboard`, the key source a test can replace, and `step` and `block`, the arrow keys and the redrawn block the picker on `phantom` alone shares
 import { emitKeypressEvents } from 'node:readline';
 import type { Env } from './state.mts';
 import { colorOn, paint, type Paint } from './style.mts';

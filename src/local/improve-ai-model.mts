@@ -1,4 +1,3 @@
-// docs: Improve AI model, off unless `phantom settings --improve-ai-model on` (local.json's `improveAiModel`): while it is on, phantom saves each request's trace on this computer (traces.mts), uploads it with secrets removed (trace-upload.mts), and sends each command's name (cli/telemetry.mts). Turning it on records the moment in <state>/local/improve-ai-model.json (mode 600), so no trace written before it ever uploads; turning it off removes that file. DO_NOT_TRACK (any value but empty or 0) stops all sharing whatever local.json says. Also the text the flag and the Routing tab's confirm print, and `phantom settings shared-traces delete`, which asks Phantom's server to delete every trace this workspace shared (DELETE /improve-ai-model/traces on the Phantom key) and prints how many it deleted
 import path from 'node:path';
 import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { resolveApiKey } from '../agents/phantom-key.mts';

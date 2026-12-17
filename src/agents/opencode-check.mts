@@ -1,4 +1,3 @@
-// docs: Before `phantom opencode` starts OpenCode, asks OpenCode itself, with the run's own environment and in each folder whose config it may read (including the folder of a session named with -s), which models it could call (`opencode models`) and which config files it read (`opencode debug config`), and returns why to stop when anything could send a model call around phantom's relay
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { statSync } from 'node:fs';

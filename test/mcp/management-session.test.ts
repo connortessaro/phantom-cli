@@ -1,4 +1,3 @@
-// docs: The management session phantom login saves for phantom mcp (src/agents/management-session.mts): it round-trips, goes only to the site that issued it, says to sign in again when it is missing, unreadable or incomplete, and is removed by forgetting it
 import { writeFileSync } from 'node:fs';
 import { afterEach, describe, expect, it } from 'vitest';
 import {

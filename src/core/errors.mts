@@ -1,4 +1,3 @@
-// docs: The CLI's two errors: `PhantomApiError` for an error answer from Phantom's server, and `CliError` (thrown by `die`) for anything else phantom refuses, with the exit status it ends with; each carries a code, which the JSON error on stderr names when stderr is not a terminal
 export class PhantomApiError extends Error {
   readonly status: number;
   readonly code: string;

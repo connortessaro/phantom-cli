@@ -1,4 +1,3 @@
-// docs: The ChatGPT sign-in saved on this computer: the host id, the credential file, the five states a sign-in can be in, token refresh (one process at a time, under a lock file) and revocation, and the ID token check. A credential file that won't parse or lacks a field stops each command with its path, and logout deletes it
 import path from 'node:path';
 import { createPublicKey, randomUUID, verify, type JsonWebKey } from 'node:crypto';
 import { existsSync, linkSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';

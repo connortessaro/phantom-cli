@@ -1,4 +1,3 @@
-// docs: The Routing tab of the settings workspace: Standard, Frontier and Sensitivity under ROUTING, each value read as "model · account" for a tier and followed by ▾, and the Improve AI model checkbox under DATA ([✓] or [ ], saying it needs a Phantom sign-in while there is no Phantom key and it is off), a row that differs from local.json marked "changed", a dropdown with a filter under the row being changed (for a model, with the Phantom AI scope bar over it), one line of help for the focused row, Save and Discard (off until a row differs) with how many changes are not saved, and the two questions: leave without saving, and turn Improve AI model on, showing what it shares
 import { Box, Text } from './colors.tsx';
 import { CHECKBOX_ROW, TIER_ROW_NAMES, targetLabel, type TierRow } from './data.mts';
 import { Buttons, Dropdown, Notice, Rule, cut } from './parts.tsx';

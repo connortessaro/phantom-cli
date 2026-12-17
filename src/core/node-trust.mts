@@ -1,4 +1,3 @@
-// docs: Warns at start when Node 24 is older than 24.22.1, which still trusts certificates from eMudhra's compromised CA keys
 /**
  * Node before 24.22.1 still trusts certificates chained to the eMudhra CA
  * keys found guessable in October 2026, so on a network someone controls, a

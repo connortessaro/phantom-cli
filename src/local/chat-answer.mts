@@ -1,4 +1,3 @@
-// docs: What phantom on this computer shares between the agent formats it answers besides Chat Completions (Claude Code's Anthropic Messages in anthropic-messages.mts, Codex's Responses in responses-api.mts): `AgentFormat`, which turns an agent's request into the Chat Completions body phantom routes (always streamed, with usage) and writes the answer back in the agent's own format; `readChatAnswer`, which reads an account's Chat Completions answer, streamed or whole, into Chat chunks; `AnswerSoFar`, the text, tool calls, finish reason and usage those chunks add up to; and `systemTextFirst`, which joins every system message into one at the start, where every account takes it. Sends nothing and reads no files
 import type { ChatChunk } from './chatgpt-plan.mts';
 
 export type Json = Record<string, unknown>;

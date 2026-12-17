@@ -1,4 +1,3 @@
-// docs: The Usage tab of the settings workspace: `phantom report` for the last 1, 7 or 30 days, picked from a list of three choices, with the report cut to the window and scrolled with ↑↓ when it is taller
 import { Box, Text } from './colors.tsx';
 import { USAGE_DAYS } from './data.mts';
 import { reportRows, usageReport, type WorkspaceState } from './step.mts';
