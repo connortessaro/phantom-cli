@@ -12,8 +12,8 @@ importers:
         specifier: ^2.5.0
         version: 2.5.0
       '@phantomcodes/mcp':
-        specifier: github:connortessaro/phantom-mcp#55ef2ab
-        version: https://codeload.github.com/connortessaro/phantom-mcp/tar.gz/55ef2ab2706b1c4c538dcb348786477fdff6b74d
+        specifier: github:connortessaro/phantom-mcp#989d333
+        version: https://codeload.github.com/connortessaro/phantom-mcp/tar.gz/989d333db89e39723447253f63453e9c86c82f8c
       ink:
         specifier: ^8.0.0
         version: 8.0.0(@types/react@19.3.4)(react@19.3.1)
@@ -98,8 +98,8 @@ packages:
   '@oxc-project/types@0.163.0':
     resolution: {integrity: sha512-qhrnX/CaAe5hmDfzReWpZifJ7hJ7hfR4ChsDF355GjyoQAJjB2wXy5aFvJqpNCu1sEevUO45REl7JgtF1X+y8w==}
 
-  '@phantomcodes/mcp@https://codeload.github.com/connortessaro/phantom-mcp/tar.gz/55ef2ab2706b1c4c538dcb348786477fdff6b74d':
-    resolution: {tarball: https://codeload.github.com/connortessaro/phantom-mcp/tar.gz/55ef2ab2706b1c4c538dcb348786477fdff6b74d}
+  '@phantomcodes/mcp@https://codeload.github.com/connortessaro/phantom-mcp/tar.gz/989d333db89e39723447253f63453e9c86c82f8c':
+    resolution: {tarball: https://codeload.github.com/connortessaro/phantom-mcp/tar.gz/989d333db89e39723447253f63453e9c86c82f8c}
     version: 1.0.0
     engines: {node: '>=24'}
     hasBin: true
@@ -750,7 +750,7 @@ snapshots:
 
   '@oxc-project/types@0.163.0': {}
 
-  '@phantomcodes/mcp@https://codeload.github.com/connortessaro/phantom-mcp/tar.gz/55ef2ab2706b1c4c538dcb348786477fdff6b74d':
+  '@phantomcodes/mcp@https://codeload.github.com/connortessaro/phantom-mcp/tar.gz/989d333db89e39723447253f63453e9c86c82f8c':
     dependencies:
       '@modelcontextprotocol/server': 2.5.0
       zod: 4.6.7
