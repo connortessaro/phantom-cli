@@ -1,34 +1,15 @@
 import { findModel, loadCatalog } from '../catalog/catalog.mts';
 import { OPENAI, currentSession } from '../chatgpt/session.mts';
-import { answerError, apiBase, fetchAnswer } from '../core/request.mts';
 import type { Env } from '../core/state.mts';
-import { GATEWAY, GATEWAY_HOST, PHANTOM_AI, providerLabel } from './accounts.mts';
+import { GATEWAY, GATEWAY_HOST, providerLabel } from './accounts.mts';
 import { sessionProblem } from './chatgpt-plan.mts';
 import { isPlanAccount, type Account, type LocalConfig, type Target } from './config.mts';
 import type { ImageReaders, ReadsImages } from './decide.mts';
 import { resolveKey } from './keys.mts';
 
-export type ModelEntry = { id: string; name?: string; hidden?: true; images?: boolean; zdr?: true; free?: true };
+export type ModelEntry = { id: string; name?: string; hidden?: true; images?: boolean };
 
 const LIST_TIMEOUT = 15_000;
-
-async function phantomModels(env: Env): Promise<ModelEntry[]> {
-  const { res, answer } = await fetchAnswer(`${apiBase(env.PHANTOM_BASE_URL)}/models`, {}, 'GET /models', LIST_TIMEOUT);
-  if (!res.ok) throw answerError(res.status, answer);
-  const data = (answer.json as { data?: unknown } | null)?.data;
-  if (!Array.isArray(data)) throw new Error('Phantom AI returned a model list in an unexpected format.');
-  return data.flatMap((model: { id?: unknown; name?: unknown; kind?: unknown; capabilities?: unknown; zdr?: unknown; free?: unknown }) =>
-    typeof model?.id === 'string' && model.kind === 'chat'
-      ? [{
-          id: model.id,
-          ...(typeof model.name === 'string' && { name: model.name }),
-          ...(Array.isArray(model.capabilities) && { images: model.capabilities.includes('vision') }),
-          ...(model.zdr === true && { zdr: true as const }),
-          ...(model.free === true && { free: true as const }),
-        }]
-      : [],
-  );
-}
 
 async function getJson(url: string, headers: Record<string, string>, who: string): Promise<unknown> {
   const answer = await fetch(url, { headers, signal: AbortSignal.timeout(LIST_TIMEOUT) });
@@ -93,9 +74,6 @@ export type ModelList =
 export async function listModels(name: string, account: Account, env: Env): Promise<ModelList> {
   const head = { account: name, kind: account.provider };
   try {
-    if (account.provider === PHANTOM_AI.provider) {
-      return { ...head, source: 'live', models: await phantomModels(env) };
-    }
     if (isPlanAccount(account)) {
       const session = await currentSession(env);
       if (session.kind !== 'signed-in') return { ...head, error: sessionProblem(session) };

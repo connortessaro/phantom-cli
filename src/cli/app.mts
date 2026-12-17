@@ -7,13 +7,11 @@ import { block, Cancelled, choose, keyboard, step, type PickIo } from '../core/p
 import { onPath } from '../agents/command.mts';
 import { agentsLookedUp } from '../agents/found.mts';
 import { readLastAgentRun } from '../agents/last-run.mts';
-import { resolveApiKey } from '../agents/phantom-key.mts';
-import { CliError } from '../core/errors.mts';
 import { loadCatalog } from '../catalog/catalog.mts';
 import { localConfigPath } from '../local/config.mts';
 import { readRequests } from '../local/report.mts';
 import { readSettings } from './accounts.mts';
-import { homeEndColumn, homeHeaderStatus, homeLines, homeScreen, type HomeAction, type HomeScreen, type PhantomKeyFrom } from './home.mts';
+import { homeEndColumn, homeHeaderStatus, homeLines, homeScreen, type HomeAction, type HomeScreen } from './home.mts';
 
 type OpenSettings = (env: Env, runCommand: RunCommand, initialTab?: 'agent' | 'providers' | 'settings' | 'report') => Promise<{ type: 'exit' | 'agent'; code: number }>;
 
@@ -70,15 +68,6 @@ async function pickHomeAction(pick: PickIo, home: HomeScreen, startAt: number, c
   }
 }
 
-function phantomKeyFrom(env: Env): PhantomKeyFrom | null {
-  try {
-    return resolveApiKey(env)?.from ?? null;
-  } catch (err) {
-    if (err instanceof CliError) return null;
-    throw err;
-  }
-}
-
 const savedAt = (file: string) => (existsSync(file) ? statSync(file).mtime : null);
 
 export async function runPicker(
@@ -116,7 +105,6 @@ export async function runPicker(
         agents: agentsLookedUp(installed),
         lastRun: readLastAgentRun(env),
         records: readRequests(env),
-        phantomKeyFrom: phantomKeyFrom(env),
         now: new Date(),
       });
       header(write, env, home, columns, pick.rows, homeLines(home, resumeAt, paint(env, false), columns).length);

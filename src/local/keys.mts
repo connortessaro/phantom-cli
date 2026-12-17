@@ -9,7 +9,7 @@ import { stateDir, type Env } from '../core/state.mts';
 import { colorOn, paint } from '../core/style.mts';
 import { loadCatalog } from '../catalog/catalog.mts';
 import { replaceSecrets } from './redact.mts';
-import { PHANTOM_AI, hostOf, howToConnect, notYetProblem, providerHost, providerHosts, providerLabel, providerNamed } from './accounts.mts';
+import { hostOf, howToConnect, notYetProblem, providerHost, providerHosts, providerLabel, providerNamed } from './accounts.mts';
 import { isAccountName, isPlanAccount, readLocalSettings, savedOrNothing, writeLocalConfig, type KeyAccount, type KeySource, type LocalSettings } from './config.mts';
 
 export function savedKeyPath(env: Env, name: string): string {
@@ -178,7 +178,6 @@ function configWith(env: Env, name: string): { config: LocalSettings; account: K
   const config = structuredClone(savedOrNothing(env));
   const there = Object.hasOwn(config.accounts, name) ? config.accounts[name] : undefined;
   if (there && isPlanAccount(there)) {
-    if (there.provider === PHANTOM_AI.provider) die('Run phantom login to sign in to Phantom AI.', 'local_account_no_key');
     die(`${shown(name)} is a ChatGPT plan account: it uses the sign-in from phantom settings chatgpt login, not a key.`, 'local_account_no_key');
   }
   if (there) return { config, account: there };
@@ -194,8 +193,6 @@ function configWith(env: Env, name: string): { config: LocalSettings; account: K
       break;
     case 'chatgpt-sign-in':
       return die(`${shown(name)} signs in with ChatGPT, not a key: run phantom settings chatgpt login.`, 'local_account_no_key');
-    case 'phantom-sign-in':
-      return die('Run phantom login to sign in to Phantom AI.', 'local_account_no_key');
     case 'nothing-yet': {
       if (how.why === 'not-in-catalog') break;
       const problem = notYetProblem(catalog, provider, how.why);

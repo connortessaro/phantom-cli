@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { phantomKeyNotice, phantomProviderCredential, resolveApiKey, type PhantomKey } from '../agents/phantom-key.mts';
+import { phantomKeySource, savedPhantomKey, type PhantomKeySource } from '../agents/phantom-key.mts';
 import { loadCatalog, refreshCatalog, refreshCatalogInBackground, type Catalog } from '../catalog/catalog.mts';
 import { currentSession, readSession } from '../chatgpt/session.mts';
 import { chatgptCommand } from '../chatgpt/command.mts';
@@ -7,19 +7,19 @@ import { CliError, die } from '../core/errors.mts';
 import { apiBase } from '../core/request.mts';
 import { out, type CommandInput } from '../core/helpers.mts';
 import type { Env } from '../core/state.mts';
-import { CHATGPT_PLAN, NOTICES, PHANTOM_AI, chatCompletionsUrl, hostOf, providerLabel, providerNamed, type ConnectProblem } from './accounts.mts';
+import { CHATGPT_PLAN, NOTICES, chatCompletionsUrl, hostOf, providerLabel, type ConnectProblem } from './accounts.mts';
 import { sessionProblem } from './chatgpt-plan.mts';
-import { SENSITIVITIES, TIERS, accountsInUse, describeTier, isPlanAccount, localConfigPath, readLocalConfig, readLocalSettings, savedOrNothing, writeLocalConfig, type Account, type LocalConfig, type LocalSettings, type Sensitivity, type Target } from './config.mts';
+import { SENSITIVITIES, TIERS, accountsInUse, describeTier, isPlanAccount, localConfigPath, readLocalConfig, readLocalSettings, writeLocalConfig, type LocalConfig, type LocalSettings, type Sensitivity, type Target } from './config.mts';
 import { MAX_MOVE_UP_TOKENS, askPhantomForTier, phantomPicker } from './decide.mts';
 import { replay, replayText } from './replay.mts';
 import { keyRow, keyRowText, keysCommand, noKeyText, resolveKey, shown } from './keys.mts';
-import { imageReaderFor, imageReadersFor, listModels, type ModelEntry, type ModelList } from './models.mts';
+import { imageReaderFor, imageReadersFor, listModels, type ModelList } from './models.mts';
 import { SETTING_FLAGS, configFromFlags } from './tiers.mts';
 import { parseSince, readRequestLog, reportText, summarize } from './report.mts';
 import { requestLog, requestLogPaths, type RequestRecord } from './request-log.mts';
 import { endpointKey, startLocalServer } from './server.mts';
 import { doNotTrack, readSharingStartedAt, recordSharingStarted, sharedTracesCommand } from './improve-ai-model.mts';
-import { secretValuesToScrub, shareableTraceCheck, traceUploader, type TraceUploader } from './trace-upload.mts';
+import { secretValuesToScrub, traceUploader, type TraceUploader } from './trace-upload.mts';
 import { traceLog, tracesFolder, tracesSize } from './traces.mts';
 
 const SETTINGS_WORDS = ['show', 'models', 'key', 'chatgpt', 'shared-traces'];
@@ -28,7 +28,7 @@ export async function settingsCommand(input: CommandInput): Promise<number> {
   const { subcommand, env, io } = input;
   if (subcommand === 'show') {
     const settings = readLocalSettings(env);
-    out(statusOf(settings, env), input.table, (s) => statusText(s as Status, settings.accounts), io.stdout);
+    out(statusOf(settings, env), input.table, (s) => statusText(s as Status), io.stdout);
     return 0;
   }
   if (subcommand === 'models') return modelsCommand(input);
@@ -91,42 +91,43 @@ type Status = ReturnType<typeof statusOf>;
 
 function statusOf(config: LocalSettings, env: Env) {
   const session = readSession(env);
-  const phantomKey = phantomKeyState(env);
   return {
     file: localConfigPath(env),
     tiers: config.tiers,
     keys: Object.entries(config.accounts).flatMap(([account, entry]) => (isPlanAccount(entry) ? [] : [keyRow(env, account, entry)])),
     chatgpt: session.kind === 'signed-out' ? { signed_in: false as const } : { signed_in: true as const, email: session.account.email, plan_use: session.kind !== 'plan-off' },
-    phantom_key: phantomKey.found,
-    ...(phantomKey.problem && { phantom_key_problem: phantomKey.problem }),
-    phantom: { signed_in: phantomProviderCredential(env) !== null },
+    phantom_key: phantomKeyState(env),
     sensitivity: config.sensitivity,
     improve_ai_model: { on: config.improveAiModel, do_not_track: doNotTrack(env), traces_folder: tracesFolder(env) },
   };
 }
 
-export function phantomKeyState(env: Env): { found: boolean; problem?: string } {
+export function phantomKeyState(env: Env): { saved: boolean; problem?: string } {
   try {
-    return { found: resolveApiKey(env) !== null };
+    return { saved: savedPhantomKey(env) !== null };
   } catch (err) {
-    if (err instanceof CliError) return { found: false, problem: err.message };
+    if (err instanceof CliError) return { saved: false, problem: err.message };
     throw err;
   }
 }
 
-function statusText(s: Status, accounts: LocalSettings['accounts']): string {
+function statusText(s: Status): string {
   const { tiers } = s;
   const chatgpt = s.chatgpt.signed_in ? `ChatGPT: signed in as ${s.chatgpt.email}, plan use ${s.chatgpt.plan_use ? 'on' : 'off'}` : 'ChatGPT: not signed in. Run phantom settings chatgpt login.';
   return [
     `Settings: ${s.file}`,
-    ...(tiers ? TIERS.map((t) => `${t === 'standard' ? 'Standard' : 'Frontier'}: ${describeTier(tiers[t], accounts)}`) : ['Tiers: none yet. Run phantom settings to choose a model for Standard and Frontier.']),
+    ...(tiers ? TIERS.map((t) => `${t === 'standard' ? 'Standard' : 'Frontier'}: ${describeTier(tiers[t])}`) : ['Tiers: none yet. Run phantom settings to choose a model for Standard and Frontier.']),
     ...s.keys.map((k) => `Key for ${keyRowText(k)}`),
     chatgpt,
-    s.phantom.signed_in ? 'Phantom AI: signed in.' : 'Phantom AI: run phantom login to sign in.',
-    s.phantom_key ? 'Tiers: phantom asks Phantom AI for each tier, on your Phantom key' : `Tiers: no Phantom key, so phantom picks Frontier. ${s.phantom_key_problem ?? 'Run phantom login, or set PHANTOM_API_KEY.'}`,
+    phantomKeyText(s.phantom_key),
     `Sensitivity: ${s.sensitivity}`,
     improveAiModelStatusText(s.improve_ai_model),
   ].join('\n');
+}
+
+function phantomKeyText(key: Status['phantom_key']): string {
+  if (key.problem) return `Phantom key: unreadable, so phantom can't ask Phantom AI for tiers until it can read it. ${key.problem}`;
+  return key.saved ? 'Phantom key: saved. phantom asks Phantom AI for each tier with it' : 'Phantom key: none yet. phantom makes one, with no account, the first time it asks Phantom AI for a tier';
 }
 
 function improveAiModelStatusText(sharing: Status['improve_ai_model']): string {
@@ -137,9 +138,7 @@ function improveAiModelStatusText(sharing: Status['improve_ai_model']): string {
 
 async function modelsCommand(input: CommandInput): Promise<number> {
   const only = input.argv[2] !== undefined && !input.argv[2].startsWith('--') ? input.argv[2] : undefined;
-  const accountsByName: Record<string, Account> = only && providerNamed(loadCatalog(input.env), only) === PHANTOM_AI.provider
-    ? { [only]: { provider: PHANTOM_AI.provider, signIn: { plan: 'phantom' } }, ...savedOrNothing(input.env).accounts }
-    : readLocalSettings(input.env).accounts;
+  const accountsByName = readLocalSettings(input.env).accounts;
   const names = Object.keys(accountsByName);
   if (only !== undefined && !names.includes(only)) die(`No account "${only}" in local.json. It has ${names.join(', ')}.`, 'local_account_unknown');
   const refreshed = await refreshCatalog(input.env);
@@ -156,8 +155,7 @@ function modelsText(list: ModelList, catalog: Catalog): string {
   if ('error' in list) return `${head}: ${list.error}`;
   const width = Math.max(0, ...list.models.map((m) => m.id.length)) + 2;
   const from = list.source === 'catalog' ? ', from models.dev; other ids may work' : '';
-  const tags = (m: ModelEntry) => [...(m.zdr ? ['ZDR'] : []), ...(m.free ? ['free'] : [])].join(' ');
-  return [`${head}: ${list.models.length} models${from}`, ...list.models.map((m) => `  ${m.id.padEnd(width)}${[m.name, tags(m)].filter(Boolean).join('  ')}`.trimEnd())].join('\n');
+  return [`${head}: ${list.models.length} models${from}`, ...list.models.map((m) => `  ${m.id.padEnd(width)}${m.name ?? ''}`.trimEnd())].join('\n');
 }
 
 type Router = {
@@ -198,9 +196,6 @@ export async function startRouter(opts: {
   if (inUse.some((a) => config.accounts[a].provider === CHATGPT_PLAN.provider) && !usable) {
     notify(`${sessionProblem(session)} Until then, a tier on the ChatGPT plan answers 503.`);
   }
-  if (inUse.some((a) => config.accounts[a].provider === PHANTOM_AI.provider) && !phantomProviderCredential(env)) {
-    notify('Run phantom login before using Phantom AI. Until then, a tier on Phantom AI answers 503.');
-  }
   const saveProblems = new Set<string>();
   const warnSave = (line: string) => {
     opts.warnAfterRun(line);
@@ -211,11 +206,8 @@ export async function startRouter(opts: {
     saveProblems.clear();
     return lines;
   };
-  const phantomKey = resolveApiKey(env);
-  if (!phantomKey) notify('No Phantom key, so phantom picks Frontier instead of asking Phantom AI for each tier. Run phantom login, or set PHANTOM_API_KEY.');
-  const notice = phantomKeyNotice(env, phantomKey);
-  if (notice) notify(notice);
-  const askForTier = phantomKey ? askPhantomForTier(phantomKey.key, apiBase(env.PHANTOM_BASE_URL)) : null;
+  const phantomKey = phantomKeySource(env);
+  const askForTier = askPhantomForTier(phantomKey, apiBase(env.PHANTOM_BASE_URL));
   const readImages = imageReaderFor(config.accounts, env);
   const requests = config.log ? requestLog({ env, warn: warnSave }) : null;
   const uploader = sharingUploader(env, config, { phantomKey, accountKeys: keys, relayToken: opts.token, notify, warn: opts.warnAfterRun });
@@ -239,7 +231,6 @@ export async function startRouter(opts: {
       record,
       trace: traces?.write,
       chatgpt: () => currentSession(env),
-      phantom: { baseUrl: env.PHANTOM_BASE_URL, key: () => phantomProviderCredential(env) },
     });
   } catch (err) {
     stopCatalogRefresh();
@@ -261,27 +252,17 @@ export async function startRouter(opts: {
   };
 }
 
-const PHANTOM_AI_ACCOUNT: Account = { provider: PHANTOM_AI.provider, signIn: { plan: 'phantom' } };
-
-function sharingUploader(env: Env, config: LocalConfig, opts: { phantomKey: PhantomKey | null; accountKeys: Record<string, string>; relayToken: string; notify: (line: string) => void; warn: (line: string) => void }): TraceUploader | null {
+function sharingUploader(env: Env, config: LocalConfig, opts: { phantomKey: PhantomKeySource; accountKeys: Record<string, string>; relayToken: string; notify: (line: string) => void; warn: (line: string) => void }): TraceUploader | null {
   if (!config.improveAiModel) return null;
   if (doNotTrack(env)) {
     opts.notify('DO_NOT_TRACK is set, so Improve AI model shares nothing this run. Traces are still saved on this computer.');
     return null;
   }
-  if (!opts.phantomKey) {
-    opts.notify('Improve AI model is on, but there is no Phantom key, so nothing is shared this run. Run phantom login.');
-    return null;
-  }
   if (readSharingStartedAt(env) === null) recordSharingStarted(env);
   return traceUploader({
     env,
-    phantomKey: opts.phantomKey.key,
+    phantomKey: opts.phantomKey,
     secretValues: secretValuesToScrub(env, config, opts.accountKeys, opts.relayToken),
-    shareable: shareableTraceCheck(config.accounts, async () => {
-      const list = await listModels(PHANTOM_AI.provider, PHANTOM_AI_ACCOUNT, env);
-      return 'models' in list ? list.models : null;
-    }),
     warn: opts.warn,
   });
 }
@@ -308,7 +289,10 @@ function keyTargetEndpoints(env: Env, config: LocalConfig, catalog: Catalog, not
     }
     endpoints[endpointKey(target)] = found.url;
   }
-  if (problems.length) die(problems.map((p) => p.why).join('.\n') + '.', problems[0].code);
+  if (problems.length) {
+    const howToFix = problems.some((p) => p.code !== 'local_provider_host_changed') ? '\nRun phantom settings to choose another account or model for that tier.' : '';
+    die(problems.map((p) => p.why).join('.\n') + '.' + howToFix, problems[0].code);
+  }
   if (Object.keys(newPins).length) {
     const saved = readLocalConfig(env);
     for (const [name, host] of Object.entries(newPins)) {

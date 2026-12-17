@@ -165,7 +165,7 @@ export function httpsOnly(baseUrl: string): string {
 }
 
 const CODE_SENTENCES: Record<string, string> = {
-  invalid_key: 'Phantom AI does not accept this key. It may be mistyped, revoked or expired. Check the key in PHANTOM_API_KEY.',
+  invalid_key: "Phantom AI does not accept this computer's Phantom key. It may be revoked or expired; phantom makes a new one when it next asks for a tier.",
 };
 
 export function apiError(status: number, json: unknown): PhantomApiError {

@@ -11,8 +11,18 @@ import { startFakeOpenAI, routeFetch, signIn } from '../helpers/fake-openai.ts';
 import { BASE, json } from '../helpers/fetch.ts';
 import { ZAI_PLAN, api, modelsDevCatalog, modelsDevModel, modelsDevProvider, saveCatalog } from '../helpers/catalog.ts';
 import { STARTER, STARTER_FILE } from '../helpers/fixtures.ts';
+import { saveMadeKey } from '../helpers/old-keys.ts';
+import { savedPhantomKey } from '../../src/agents/phantom-key.mts';
 
 const KEY = 'planted-status-placeholder';
+const MADE_KEY = 'sk-phantom-made-placeholder';
+
+/** Phantom's side of a run: a new key from POST /cli-keys, Standard from POST /tier, and null for any other address. */
+function phantomAnswer(url: string): Response | null {
+  if (url === `${BASE}/cli-keys`) return json({ api_key: MADE_KEY }, 201);
+  if (url === `${BASE}/tier`) return json({ tier: 'standard', reason: 'router:fall_open' });
+  return null;
+}
 
 afterEach(cleanDirs);
 
@@ -69,15 +79,18 @@ describe('phantom settings show', () => {
     }
   });
 
-  it('show says whether a Phantom key is there for phantom to ask Phantom AI for tiers, never the key', async () => {
+  it('show says whether this computer has a Phantom key for the site it talks to, that phantom makes one on first use, and never the key', async () => {
     const env = tenv();
     writeLocalConfig(env, STARTER);
-    expect(JSON.parse((await cli(['settings', 'show', '--json'], env)).out)).toMatchObject({ phantom_key: false });
-    expect((await cli(['settings', 'show', '--table'], env)).out).toMatch(/^Tiers: no Phantom key, so phantom picks Frontier\. Run phantom login/m);
-    const withKey = await cli(['settings', 'show', '--json'], { ...env, PHANTOM_API_KEY: 'sk-phantom-planted' });
-    expect(JSON.parse(withKey.out)).toMatchObject({ phantom_key: true });
-    expect(withKey.out).not.toContain('sk-phantom-planted');
-    expect(JSON.parse((await cli(['settings', 'show', '--json'], { ...env, PHANTOM_KEY_NAME: 'missing' })).out)).toMatchObject({ phantom_key: false });
+    expect(JSON.parse((await cli(['settings', 'show', '--json'], env)).out).phantom_key).toEqual({ saved: false });
+    expect((await cli(['settings', 'show', '--table'], env)).out).toMatch(/^Phantom key: none yet\. phantom makes one, with no account, the first time it asks Phantom AI for a tier$/m);
+    saveMadeKey(env, 'sk-phantom-planted');
+    const asJson = await cli(['settings', 'show', '--json'], env);
+    const table = await cli(['settings', 'show', '--table'], env);
+    expect(JSON.parse(asJson.out).phantom_key).toEqual({ saved: true });
+    expect(table.out).toMatch(/^Phantom key: saved\. phantom asks Phantom AI for each tier with it$/m);
+    for (const r of [asJson, table]) expect(r.out + r.err).not.toContain('sk-phantom-planted');
+    expect(JSON.parse((await cli(['settings', 'show', '--json'], { ...env, PHANTOM_BASE_URL: 'https://other.test' })).out).phantom_key).toEqual({ saved: false });
   });
 
   it('show says the sensitivity, and whether Improve AI model is on and where traces go', async () => {
@@ -128,18 +141,6 @@ describe('phantom on this computer (startRouter, which phantom pi runs)', () => 
     expect(r.err()).toContain('Not signed in with ChatGPT. Run phantom settings chatgpt login. Until then, a tier on the ChatGPT plan answers 503.');
   });
 
-  it('starts with a Phantom AI tier and no sign-in: says the tier answers 503', async () => {
-    const env = tenv({ AI_GATEWAY_API_KEY: KEY });
-    writeLocalConfig(env, {
-      ...STARTER,
-      accounts: { ...STARTER.accounts, phantom: { provider: 'phantom', signIn: { plan: 'phantom' } } },
-      tiers: { ...STARTER.tiers, frontier: { account: 'phantom', model: 'phantom' } },
-    });
-    const r = await router(env);
-    await r.close();
-    expect(r.err()).toContain('Run phantom login before using Phantom AI. Until then, a tier on Phantom AI answers 503.');
-  });
-
   it('starts with a ChatGPT sign-in whose token runs out soon: no warning, since the first plan request refreshes it', async () => {
     const realFetch = globalThis.fetch;
     const fake = await startFakeOpenAI();
@@ -164,9 +165,10 @@ describe('phantom on this computer (startRouter, which phantom pi runs)', () => 
   it("a request log that can't be saved: the next answer's warning says so, once, while the agent runs", async () => {
     const realFetch = globalThis.fetch;
     globalThis.fetch = (async (input: string | URL, init?: RequestInit) =>
-      String(input).startsWith('https://ai-gateway.vercel.sh/')
+      phantomAnswer(String(input)) ??
+      (String(input).startsWith('https://ai-gateway.vercel.sh/')
         ? new Response(JSON.stringify({ usage: { prompt_tokens: 5, completion_tokens: 1 } }), { headers: { 'content-type': 'application/json' } })
-        : realFetch(input, init)) as typeof fetch;
+        : realFetch(input, init))) as typeof fetch;
     try {
       const env = tenv({ AI_GATEWAY_API_KEY: KEY });
       writeLocalConfig(env, STARTER);
@@ -197,7 +199,8 @@ describe('phantom on this computer (startRouter, which phantom pi runs)', () => 
       return new Response(JSON.stringify({ choices: [{ message: { role: 'assistant', content: 'ok' } }] }), { headers: { 'content-type': 'application/json' } });
     }) as typeof fetch;
     try {
-      const env = tenv({ ZAI_API_KEY: 'planted-zai-placeholder', PHANTOM_API_KEY: 'sk-phantom-planted' });
+      const env = tenv({ ZAI_API_KEY: 'planted-zai-placeholder' });
+      saveMadeKey(env, 'sk-phantom-planted');
       writeLocalConfig(env, STARTER);
       const zaiTiers = {
         accounts: { zai: { kind: 'zai-coding-plan', keyEnv: 'ZAI_API_KEY' } },
@@ -225,9 +228,10 @@ describe('phantom on this computer (startRouter, which phantom pi runs)', () => 
   it("a trace that can't be saved: the next answer's warning says so", async () => {
     const realFetch = globalThis.fetch;
     globalThis.fetch = (async (input: string | URL, init?: RequestInit) =>
-      String(input).startsWith('https://ai-gateway.vercel.sh/')
+      phantomAnswer(String(input)) ??
+      (String(input).startsWith('https://ai-gateway.vercel.sh/')
         ? new Response(JSON.stringify({ usage: { prompt_tokens: 5, completion_tokens: 1 } }), { headers: { 'content-type': 'application/json' } })
-        : realFetch(input, init)) as typeof fetch;
+        : realFetch(input, init))) as typeof fetch;
     try {
       const env = tenv({ AI_GATEWAY_API_KEY: KEY });
       writeLocalConfig(env, STARTER);
@@ -252,9 +256,10 @@ describe('phantom on this computer (startRouter, which phantom pi runs)', () => 
   it('saves each request to requests.jsonl, finishing the last write before it closes, and saves nothing with "log": false', async () => {
     const realFetch = globalThis.fetch;
     globalThis.fetch = (async (input: string | URL, init?: RequestInit) =>
-      String(input).startsWith('https://ai-gateway.vercel.sh/')
+      phantomAnswer(String(input)) ??
+      (String(input).startsWith('https://ai-gateway.vercel.sh/')
         ? new Response(JSON.stringify({ usage: { prompt_tokens: 5, completion_tokens: 1 } }), { headers: { 'content-type': 'application/json' } })
-        : realFetch(input, init)) as typeof fetch;
+        : realFetch(input, init))) as typeof fetch;
     try {
       for (const log of [true, false]) {
         const env = tenv({ AI_GATEWAY_API_KEY: KEY });
@@ -282,8 +287,13 @@ describe('phantom on this computer (startRouter, which phantom pi runs)', () => 
   function gatewayAndTier(tier: (body: { messages: unknown[]; sensitivity: string }, headers: Headers) => Response, upstream: () => Response) {
     const realFetch = globalThis.fetch;
     const asked: { body: { messages: unknown[]; sensitivity: string }; headers: Headers }[] = [];
+    let keysMade = 0;
     globalThis.fetch = (async (input: string | URL, init: RequestInit = {}) => {
       const url = String(input);
+      if (url === `${BASE}/cli-keys` && init.method === 'POST') {
+        keysMade += 1;
+        return json({ api_key: MADE_KEY }, 201);
+      }
       if (url === `${BASE}/tier`) {
         const question = { body: JSON.parse(String(init.body)), headers: new Headers(init.headers) };
         asked.push(question);
@@ -291,7 +301,7 @@ describe('phantom on this computer (startRouter, which phantom pi runs)', () => 
       }
       return url.startsWith('https://ai-gateway.vercel.sh/') ? upstream() : realFetch(input, init);
     }) as typeof fetch;
-    return { asked, restore: () => void (globalThis.fetch = realFetch) };
+    return { asked, keysMade: () => keysMade, restore: () => void (globalThis.fetch = realFetch) };
   }
   const usage = () => json({ usage: { prompt_tokens: 5, completion_tokens: 1 } });
   const hello = () => json({ choices: [{ message: { role: 'assistant', content: 'hello' }, finish_reason: 'stop' }] });
@@ -299,7 +309,8 @@ describe('phantom on this computer (startRouter, which phantom pi runs)', () => 
   it("asks Phantom's server for the tier on the Phantom key, with local.json's sensitivity and the agent's session, and saves its reason", async () => {
     const server = gatewayAndTier((body) => json({ tier: 'standard', reason: `router:${body.sensitivity}` }), usage);
     try {
-      const env = tenv({ AI_GATEWAY_API_KEY: KEY, PHANTOM_API_KEY: 'sk-phantom-planted' });
+      const env = tenv({ AI_GATEWAY_API_KEY: KEY });
+      saveMadeKey(env, 'sk-phantom-planted');
       writeFileSync(localConfigPath(env), JSON.stringify({ ...STARTER_FILE, sensitivity: 'conservative' }));
       const r = await router(env);
       const messages = [{ role: 'user', content: 'hi' }];
@@ -313,27 +324,31 @@ describe('phantom on this computer (startRouter, which phantom pi runs)', () => 
       expect(server.asked[0].headers.get('authorization')).toBe('Bearer sk-phantom-planted');
       expect(server.asked[0].headers.get('x-phantom-session')).toBe('pi-session-1');
       expect(r.err()).not.toContain('sk-phantom-planted');
+      expect(server.keysMade()).toBe(0);
     } finally {
       server.restore();
     }
   });
 
-  it('with no Phantom key: says once before the agent starts that phantom picks Frontier, and never asks the server', async () => {
+  it('with no Phantom key: makes none at start, makes one with no account at the first tier ask, saves it, and asks every tier with it', async () => {
     const server = gatewayAndTier(() => json({ tier: 'standard', reason: 'router:fall_open' }), usage);
     try {
       const env = tenv({ AI_GATEWAY_API_KEY: KEY });
       writeLocalConfig(env, STARTER);
       const r = await router(env);
-      expect(r.err()).toContain('No Phantom key, so phantom picks Frontier instead of asking Phantom AI for each tier. Run phantom login, or set PHANTOM_API_KEY.');
+      expect(server.keysMade()).toBe(0);
       for (const content of ['hi', 'again']) {
         const answer = await asAgent(`${r.url}/v1/chat/completions`, { method: 'POST', body: JSON.stringify({ messages: [{ role: 'user', content }] }) });
         await answer.text();
-        expect(answer.headers.get('x-phantom-local-tier')).toBe('frontier');
-        expect(answer.headers.get('x-phantom-local-reason')).toBe('router:unavailable');
+        expect(answer.headers.get('x-phantom-local-tier')).toBe('standard');
+        expect(answer.headers.get('x-phantom-local-reason')).toBe('router:fall_open');
       }
       await r.close();
-      expect(r.err().match(/No Phantom key/g)).toHaveLength(1);
-      expect(server.asked).toEqual([]);
+      expect(server.keysMade()).toBe(1);
+      expect(server.asked.map((question) => question.headers.get('authorization'))).toEqual([`Bearer ${MADE_KEY}`, `Bearer ${MADE_KEY}`]);
+      expect(savedPhantomKey(env)).toBe(MADE_KEY);
+      expect(r.err()).not.toContain(MADE_KEY);
+      expect(r.err()).not.toMatch(/Phantom key/);
     } finally {
       server.restore();
     }
@@ -342,9 +357,10 @@ describe('phantom on this computer (startRouter, which phantom pi runs)', () => 
   it('saves traces only when local.json turns them on, and the last one lands before close returns', async () => {
     const realFetch = globalThis.fetch;
     globalThis.fetch = (async (input: string | URL, init?: RequestInit) =>
-      String(input).startsWith('https://ai-gateway.vercel.sh/')
+      phantomAnswer(String(input)) ??
+      (String(input).startsWith('https://ai-gateway.vercel.sh/')
         ? new Response(JSON.stringify({ choices: [{ message: { role: 'assistant', content: 'hello' }, finish_reason: 'stop' }] }), { headers: { 'content-type': 'application/json' } })
-        : realFetch(input, init)) as typeof fetch;
+        : realFetch(input, init))) as typeof fetch;
     try {
       for (const improveAiModel of [true, false]) {
         const env = tenv({ AI_GATEWAY_API_KEY: KEY });
@@ -384,12 +400,13 @@ describe('phantom on a local.json CLI 1.8.0 wrote', () => {
     let tier = 'standard';
     const sent: string[] = [];
     const calls = routeFetch(fake, realFetch, (url) => {
+      if (url === `${BASE}/cli-keys`) return json({ api_key: MADE_KEY }, 201);
       if (url === `${BASE}/tier`) return json({ tier, reason: 'router:auto' });
       sent.push(url);
       return json({ choices: [{ message: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' }], usage: { prompt_tokens: 5, completion_tokens: 1 } });
     });
     try {
-      const env = tenv({ AI_GATEWAY_API_KEY: KEY, ZAI_API_KEY: 'planted-zai-placeholder', PHANTOM_API_KEY: 'sk-phantom-planted' });
+      const env = tenv({ AI_GATEWAY_API_KEY: KEY, ZAI_API_KEY: 'planted-zai-placeholder' });
       writeLocalConfig(env, STARTER);
       writeFileSync(localConfigPath(env), JSON.stringify(OLD_FILE));
       await signIn(env, fake, realFetch);

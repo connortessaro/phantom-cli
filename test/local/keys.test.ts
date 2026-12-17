@@ -36,6 +36,7 @@ import { tenv, tmp, cli, cleanDirs, withStdin, type Env } from '../helpers/env.t
 import { GATEWAY_LIST } from '../helpers/gateway-models.ts';
 import { STARTER, STARTER_FILE } from '../helpers/fixtures.ts';
 import { PROVIDER_GROUPS, saveCatalog } from '../helpers/catalog.ts';
+import { BASE } from '../helpers/fetch.ts';
 
 const GATEWAY_KEY = 'planted-gateway-placeholder-saved';
 const ZAI_KEY = 'planted-zai-placeholder-keychain';
@@ -468,12 +469,19 @@ async function serve(env: Env) {
 const refusal = (env: Env) => serve(env).then(() => null, (err: CliError) => ({ code: err.code, message: err.message }));
 
 describe('phantom on this computer, with keys from phantom and the Keychain', () => {
-  it('sends the saved Gateway key and the Keychain Z.ai key, and no output, local.json or request log holds either', async () => {
+  it('sends the saved Gateway key and the Keychain Z.ai key, never to Phantom AI, and no output, local.json or request log holds either key or the Phantom key', async () => {
+    const PHANTOM_KEY = 'sk-phantom-planted-made';
     const sent: Array<{ url: string; auth: string | null }> = [];
+    const toPhantom: Array<string | null> = [];
     globalThis.fetch = (async (input: string | URL, init?: RequestInit) => {
       const url = String(input);
       if (url.startsWith('http://127.0.0.1')) return realFetch(input, init);
       if (url === 'https://ai-gateway.vercel.sh/v1/models') return new Response(JSON.stringify(GATEWAY_LIST), { headers: { 'content-type': 'application/json' } });
+      if (url.startsWith(BASE)) {
+        toPhantom.push(new Headers(init?.headers).get('authorization'));
+        const answer = url === `${BASE}/cli-keys` ? { api_key: PHANTOM_KEY } : { tier: 'standard', reason: 'router:fall_open' };
+        return new Response(JSON.stringify(answer), { status: url === `${BASE}/cli-keys` ? 201 : 200, headers: { 'content-type': 'application/json' } });
+      }
       sent.push({ url, auth: new Headers(init?.headers).get('authorization') });
       return new Response(JSON.stringify({ usage: { prompt_tokens: 5, completion_tokens: 1 } }), { headers: { 'content-type': 'application/json' } });
     }) as typeof fetch;
@@ -499,9 +507,10 @@ describe('phantom on this computer, with keys from phantom and the Keychain', ()
       { url: 'https://api.z.ai/api/coding/paas/v4/chat/completions', auth: `Bearer ${ZAI_KEY}` },
       { url: 'https://ai-gateway.vercel.sh/v1/chat/completions', auth: `Bearer ${GATEWAY_KEY}` },
     ]);
+    expect(toPhantom).toEqual([null, `Bearer ${PHANTOM_KEY}`, `Bearer ${PHANTOM_KEY}`]);
     expect(existsSync(requestLogPaths(env).current)).toBe(true);
     const everything = output + stateText(env);
-    for (const key of [GATEWAY_KEY, ZAI_KEY]) expect(everything).not.toContain(key);
+    for (const key of [GATEWAY_KEY, ZAI_KEY, PHANTOM_KEY]) expect(everything).not.toContain(key);
   });
 
   it('refuses to start while a tier has no key, naming the command that fixes it', async () => {

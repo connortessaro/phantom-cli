@@ -8,6 +8,7 @@ import { STARTER } from '../helpers/fixtures.ts';
 import { makePrivateFolder, stateDir } from '../../src/core/state.mts';
 import { GATEWAY_LIST } from '../helpers/gateway-models.ts';
 import { PROVIDER_GROUPS, saveCatalog } from '../helpers/catalog.ts';
+import { savedPhantomKey } from '../../src/agents/phantom-key.mts';
 
 const realFetch = globalThis.fetch;
 const GATEWAY_KEY = 'planted-gateway-placeholder';
@@ -197,10 +198,9 @@ describe('phantom settings, with tier flags', () => {
 
 describe('phantom settings --improve-ai-model and --sensitivity', () => {
   const traceFolder = (env: Record<string, string | undefined>) => path.join(stateDir(env), 'local', 'traces');
-  const signedIn = (extra: Record<string, string> = {}) => tenv({ PHANTOM_API_KEY: 'sk-phantom-planted-improve-ai-model', ...extra });
 
   it('--improve-ai-model on saves it and prints where traces go, how to turn it off and how to delete them', async () => {
-    const env = signedIn();
+    const env = tenv();
     const r = await cli(['settings', '--improve-ai-model', 'on', '--table'], env);
     expect(r.code).toBe(0);
     expect(saved(env).improveAiModel).toBe(true);
@@ -210,17 +210,16 @@ describe('phantom settings --improve-ai-model and --sensitivity', () => {
     expect(r.err).not.toMatch(/Could not check/);
   });
 
-  it('--improve-ai-model on stops before writing without a Phantom sign-in', async () => {
+  it('--improve-ai-model on needs no Phantom key and makes none: phantom makes it when it first shares a trace', async () => {
     const env = tenv();
     const r = await cli(['settings', '--improve-ai-model', 'on'], env);
-    expect(r.code).toBe(1);
-    expect(r.error().code).toBe('improve_ai_model_needs_sign_in');
-    expect(r.error().message).toMatch(/phantom login/);
-    expect(() => statSync(localConfigPath(env))).toThrow();
+    expect(r.code, r.err).toBe(0);
+    expect(saved(env).improveAiModel).toBe(true);
+    expect(savedPhantomKey(env)).toBeNull();
   });
 
   it('--improve-ai-model off saves it and prints how to delete what was shared', async () => {
-    const env = signedIn();
+    const env = tenv();
     await cli(['settings', '--improve-ai-model', 'on'], env);
     const r = await cli(['settings', '--improve-ai-model', 'off', '--json'], env);
     expect(r.code).toBe(0);
@@ -248,7 +247,7 @@ describe('phantom settings --improve-ai-model and --sensitivity', () => {
   });
 
   it('refuses a value it does not know, and writes nothing', async () => {
-    const env = signedIn();
+    const env = tenv();
     for (const argv of [['--improve-ai-model', 'maybe'], ['--improve-ai-model'], ['--log', 'maybe'], ['--sensitivity', 'loud']]) {
       const r = await cli(['settings', ...argv, '--json'], env);
       expect(r.code).toBe(1);

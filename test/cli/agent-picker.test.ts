@@ -9,7 +9,7 @@ import { unstyled } from '../../src/core/style.mts';
 import { cleanDirs, cli, tenv, tmp, type Env } from '../helpers/env.ts';
 import { COMMANDS } from '../../src/cli/commands.mts';
 import { rememberAgentRun } from '../../src/agents/last-run.mts';
-import { savePhantomSignIn } from '../../src/agents/phantom-key.mts';
+import { savePhantomKey } from '../../src/agents/phantom-key.mts';
 import { requestLogPaths } from '../../src/local/request-log.mts';
 import { VERSION } from '../../src/core/version.mts';
 
@@ -85,7 +85,7 @@ function seedRequests(env: Env, records: { hoursAgo: number; picked: 'standard' 
 const READY: LocalConfig = { ...PLANS, tiers: { standard: PLANS.tiers.standard, frontier: { account: 'zai', model: 'glm-5.4-max' } } };
 
 const ready = () => {
-  const env = tenv({ NO_COLOR: '1', ZAI_API_KEY: 'planted-zai-placeholder', PHANTOM_API_KEY: 'sk-phantom-planted-placeholder' });
+  const env = tenv({ NO_COLOR: '1', ZAI_API_KEY: 'planted-zai-placeholder' });
   writeLocalConfig(env, READY);
   return env;
 };
@@ -184,7 +184,7 @@ describe('phantom alone: which agent?', () => {
   });
 
   it('with a local.json that does not read, names the file and the fix, and Enter or s opens settings instead of starting an agent', async () => {
-    const env = tenv({ NO_COLOR: '1', PHANTOM_API_KEY: 'sk-phantom-planted-placeholder' });
+    const env = tenv({ NO_COLOR: '1' });
     writeFileSync(localConfigPath(env), '{ not json');
     const r = await drive(env, ['return', '1', 's', 'q'], PI_ONLY, 0, undefined, 200);
     expect(r.ran).toEqual([]);
@@ -228,7 +228,7 @@ describe('phantom alone: the home screen', () => {
   });
 
   it('a problem goes under the tier it breaks, with what it means, and k runs the command that fixes the first one; with no key, no agent is offered', async () => {
-    const env = { ...withPlans(), PHANTOM_API_KEY: 'sk-phantom-planted-placeholder' };
+    const env = withPlans();
     const r = await drive(env, ['return', '1', 'k', 'q'], EVERY_AGENT);
     expect(r.ran).toEqual([['settings', 'key', 'set', 'zai']]);
     const screen = firstScreen(r.out);
@@ -247,21 +247,19 @@ describe('phantom alone: the home screen', () => {
     expect((await drive(withPlans(), ['k', 'k'], PI_ONLY, 0)).ran).toEqual([['settings', 'key', 'set', 'zai'], ['settings', 'key', 'set', 'zai']]);
   });
 
-  it('with no Phantom key, says every step goes to Frontier on a line of its own, and k signs in while Enter still starts', async () => {
+  it('with no Phantom key saved yet, routing is ready and Enter starts, because phantom makes the key on first use', async () => {
     const env = tenv({ NO_COLOR: '1', ZAI_API_KEY: 'planted-zai-placeholder' });
     writeLocalConfig(env, READY);
-    const r = await drive(env, ['k', 'return']);
-    expect(r.ran).toEqual([['login'], ['pi']]);
+    const r = await drive(env, ['return']);
+    expect(r.ran).toEqual([['pi']]);
     const screen = firstScreen(r.out);
-    expect(screen).toMatch(/ROUTING ─+ ! 1 problem\n/);
-    expect(screen).not.toContain('✓ ready');
-    expect(screen).toMatch(/Standard {3}glm-5\.4 · Z\.AI Coding Plan +✓\n/);
-    expect(screen).toMatch(/Phantom AI ✗ not signed in\n {13}Every step goes to Frontier until you sign in\. Press k to sign in\.\n/);
-    expect(screen).toContain('k sign in to Phantom AI  ↵ start  s settings  r report  q quit');
+    expect(screen).toMatch(/ROUTING ─+ ✓ ready/);
+    expect(screen).not.toContain('Phantom AI');
+    expect(screen).not.toMatch(/sign in/i);
   });
 
-  it('signing in fixes a ChatGPT plan or Phantom AI account, and the ready tier shows ✓', async () => {
-    const env = tenv({ NO_COLOR: '1', ZAI_API_KEY: 'planted-zai-placeholder', PHANTOM_API_KEY: 'sk-phantom-planted-placeholder' });
+  it('signing in fixes a ChatGPT plan, and the ready tier shows ✓', async () => {
+    const env = tenv({ NO_COLOR: '1', ZAI_API_KEY: 'planted-zai-placeholder' });
     writeLocalConfig(env, PLANS);
     const chatgpt = await drive(env, ['k', 'q']);
     expect(chatgpt.ran).toEqual([['settings', 'chatgpt', 'login']]);
@@ -269,9 +267,6 @@ describe('phantom alone: the home screen', () => {
     expect(screen).toMatch(/ROUTING ─+ ! 1 problem\n/);
     expect(screen).toMatch(/Standard {3}glm-5\.4 · Z\.AI Coding Plan +✓\n/);
     expect(screen).toContain('Frontier steps fail until you sign in. Press k to sign in.');
-    const phantom = tenv({ NO_COLOR: '1', ZAI_API_KEY: 'planted-zai-placeholder', PHANTOM_API_KEY: 'sk-phantom-planted-placeholder' });
-    writeLocalConfig(phantom, { ...PLANS, accounts: { ...PLANS.accounts, phantom: { provider: 'phantom', signIn: { plan: 'phantom' } } }, tiers: { ...PLANS.tiers, frontier: { account: 'phantom', model: 'phantom:free' } } });
-    expect((await drive(phantom, ['k', 'q'])).ran).toEqual([['login']]);
   });
 
   it('names an account whose last request was refused its key, until local.json is saved again or a request goes through', async () => {
@@ -326,15 +321,15 @@ describe('phantom alone: the home screen', () => {
     expect((await drive(ready(), ['return'], EVERY_AGENT)).ran).toEqual([['pi']]);
   });
 
-  it('says the version and where the Phantom key comes from', async () => {
-    expect(firstScreen((await drive(withPlans(), ['q'])).out)).toContain(`v${VERSION} · Phantom AI not signed in`);
-    const fromEnv = firstScreen((await drive({ ...withPlans(), PHANTOM_API_KEY: 'sk-phantom-planted-placeholder' }, ['q'])).out);
-    expect(fromEnv).toContain(`v${VERSION} · Phantom AI key from PHANTOM_API_KEY`);
-    expect(fromEnv).not.toContain('sk-phantom-planted-placeholder');
+  it('says the version alone, with or without a saved Phantom key, and never shows the key', async () => {
+    const without = firstScreen((await drive(withPlans(), ['q'])).out);
+    expect(without).toMatch(new RegExp(`v${VERSION.replace(/\./g, '\\.')}\n`));
+    expect(without).not.toContain('Phantom AI');
     const env = { ...withPlans(), PHANTOM_KEYCHAIN: '0' };
-    savePhantomSignIn(env, 'sk-phantom-planted-placeholder', env.PHANTOM_BASE_URL);
+    savePhantomKey(env, 'sk-phantom-planted-placeholder', env.PHANTOM_BASE_URL);
     const screen = firstScreen((await drive(env, ['q'])).out);
-    expect(screen).toContain(`v${VERSION} · Phantom AI signed in`);
+    expect(screen).toMatch(new RegExp(`v${VERSION.replace(/\./g, '\\.')}\n`));
+    expect(screen).not.toContain('Phantom AI');
     expect(screen).not.toContain('sk-phantom-planted-placeholder');
   });
 
@@ -347,7 +342,7 @@ describe('phantom alone: the home screen', () => {
   });
 
   it('fits 60 and 80 columns, shortening a long model id from the middle, and keeps every row', async () => {
-    const env = tenv({ NO_COLOR: '1', AI_GATEWAY_API_KEY: 'planted-gateway-placeholder', PHANTOM_API_KEY: 'sk-phantom-planted-placeholder' });
+    const env = tenv({ NO_COLOR: '1', AI_GATEWAY_API_KEY: 'planted-gateway-placeholder' });
     writeLocalConfig(env, STARTER);
     seedRequests(env, [{ hoursAgo: 1, picked: 'standard', conversation: 'a', account: 'gateway' }]);
     rememberAgentRun(env, 'codex', new Date());

@@ -6,8 +6,8 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync,
 import { tracesFolder } from '../../src/local/traces.mts';
 import path from 'node:path';
 import { execSync } from 'node:child_process';
-import { keyId } from '../../src/agents/phantom-key.mts';
-import { saveLoginKey as saveApiKey, saveOldNamedKey as saveNamedKey } from '../helpers/old-keys.ts';
+import { savedPhantomKey } from '../../src/agents/phantom-key.mts';
+import { saveMadeKey } from '../helpers/old-keys.ts';
 import { BASE, stubFetch, json } from '../helpers/fetch.ts';
 import { tenv, tmp, cli, cleanDirs } from '../helpers/env.ts';
 import { localConfigPath } from '../../src/local/config.mts';
@@ -73,16 +73,36 @@ vi.mock('node:child_process', async (importOriginal) => {
 });
 
 const realFetch = globalThis.fetch;
-const sessionFetch = (spent: number[]) => {
-  let n = 0;
-  return stubFetch((url) => {
-    if (url.endsWith('/key/balance')) return json(({ credit_spent_usd: spent[Math.min(n++, spent.length - 1)], credit_balance_usd: 20 - spent[Math.min(n - 1, spent.length - 1)] }));
-    return new Response('data: hi\n\n', { headers: { 'content-type': 'text/event-stream' } });
-  });
+const ZAI_KEY = 'planted-zai-key-placeholder';
+const GW_KEY = 'planted-gateway-key-placeholder';
+const PHANTOM_KEY = 'sk-phantom-saved-for-this-computer';
+const MADE_KEY = 'sk-phantom-made-on-first-use';
+const LOCAL = {
+  accounts: { zai: { kind: 'zai-coding-plan', key: { from: 'env', name: 'ZAI_API_KEY' } }, gw: { kind: 'gateway', key: { from: 'env', name: 'AI_GATEWAY_API_KEY' } } },
+  tiers: {
+    standard: { account: 'zai', model: 'glm-5.4' },
+    frontier: { account: 'gw', model: 'anthropic/claude-sonnet-5.5' },
+  },
 };
+const BODY = { model: 'phantom', messages: [{ role: 'user', content: 'list the files' }], tools: [{ type: 'function', function: { name: 'bash', parameters: { type: 'object' } } }], temperature: 0.2 };
+const localEnv = (extra: Record<string, string> = {}, { phantomKeySaved = true } = {}) => {
+  const e = tenv({ ZAI_API_KEY: ZAI_KEY, AI_GATEWAY_API_KEY: GW_KEY, ...extra });
+  writeFileSync(localConfigPath(e), JSON.stringify(LOCAL));
+  if (phantomKeySaved) saveMadeKey(e, PHANTOM_KEY);
+  return e;
+};
+const accounts = () =>
+  stubFetch((url, init) => {
+    if (url === `${BASE}/cli-keys` && init.method === 'POST') return json({ api_key: MADE_KEY }, 201);
+    if (url === `${BASE}/tier`) return json({ tier: 'frontier', reason: 'router:dimensions' });
+    const body = JSON.parse(String(init.body ?? '{}'));
+    if (url.startsWith('https://ai-gateway.vercel.sh/') && body.model === 'anthropic/claude-sonnet-5.5') return json({ error: { message: 'busy' } }, 503);
+    return json({ id: 'c1', choices: [{ message: { role: 'assistant', content: 'ok' } }], usage: { prompt_tokens: 7, completion_tokens: 2 } });
+  });
+const providerIn = (file: string) => JSON.parse(readFileSync(file, 'utf8').match(/registerProvider\('phantom', (.*)\);/)![1]);
 
 describe('agents/command', () => {
-  it('with no local.json and no key, each agent stops before it starts and names phantom settings, at a terminal too', async () => {
+  it('with no local.json, each agent stops before it starts and names phantom settings, at a terminal too', async () => {
     for (const name of ['pi', 'codex', 'claude', 'opencode']) {
       for (const isTTY of [false, true]) {
         const r = await cli([name], tenv(), { isTTY });
@@ -92,31 +112,6 @@ describe('agents/command', () => {
       }
     }
     expect(agent.calls).toEqual([]);
-  });
-
-  it('with no local.json, pi, opencode, codex and claude go through Phantom\'s server on PHANTOM_API_KEY', async () => {
-    for (const [name, path] of [['pi', '/coding-agent/v1/chat/completions'], ['opencode', '/coding-agent/v1/chat/completions'], ['codex', '/codex/v1/responses'], ['claude', '/claude-code/v1/messages']]) {
-      const e = tenv({ PHANTOM_API_KEY: 'sk-phantom-env' });
-      const upstream = sessionFetch([0]);
-      agent.behave = async ({ env, args }) => {
-        const bases: Record<string, () => string> = {
-          pi: () => JSON.parse(readFileSync(args[1], 'utf8').match(/registerProvider\('phantom', (.*)\);/)![1]).baseUrl.replace(/\/v1$/, ''),
-          opencode: () => JSON.parse(env.OPENCODE_CONFIG_CONTENT!).providers[relayOf(env)].settings.baseURL.replace(/\/v1$/, ''),
-          codex: () => env.OPENAI_BASE_URL!.replace(/\/v1$/, ''),
-          claude: () => env.ANTHROPIC_BASE_URL!,
-        };
-        const base = bases[name]();
-        await realFetch(`${base}${path.slice(path.indexOf('/v1'))}`, { method: 'POST', headers: { authorization: `Bearer ${env.PHANTOM_AGENT_TOKEN}`, 'x-api-key': env.PHANTOM_AGENT_TOKEN! }, body: '{}' });
-        return 0;
-      };
-      const r = await cli([name], e);
-      expect(r.code, r.err).toBe(0);
-      const sent = upstream.mock.calls.find(([url]) => String(url).endsWith(path))!;
-      expect(sent, name).toBeDefined();
-      const headers = (sent[1] as RequestInit & { headers: Record<string, string> }).headers;
-      expect(headers.authorization ?? headers['x-api-key']).toContain('sk-phantom-env');
-      expect(JSON.stringify(agent.calls.at(-1)!.env)).not.toContain('sk-phantom-env');
-    }
   });
 
   beforeEach(() => {
@@ -136,14 +131,11 @@ describe('agents/command', () => {
     vi.clearAllMocks();
   });
 
-  it('phantom claude points Claude Code at the proxy, adds the saved key upstream, passes args and exit code, and prints the spend', async () => {
-    const e = tenv({ ANTHROPIC_AUTH_TOKEN: 'other', ANTHROPIC_API_KEY: 'sk-ant-x' });
-    saveApiKey(e, 'sk-phantom-login');
-    const upstream = sessionFetch([1, 1.75]);
+  it('phantom claude gets the router in --settings and its token through apiKeyHelper, passes args and exit code, and keeps a model the user names', async () => {
+    const e = localEnv({ ANTHROPIC_AUTH_TOKEN: 'other', ANTHROPIC_API_KEY: 'sk-ant-x' });
+    accounts();
     agent.behave = async ({ env }) => {
-      const r = await realFetch(`${env.ANTHROPIC_BASE_URL}/v1/messages`, { method: 'POST', headers: { 'x-api-key': env.ANTHROPIC_API_KEY! }, body: '{"stream":true}' });
       expect((await realFetch(`${env.ANTHROPIC_BASE_URL}/v1/messages`, { method: 'POST', body: '{}' })).status).toBe(401);
-      expect(await r.text()).toBe('data: hi\n\n');
       return 3;
     };
     const r = await cli(['claude', '--resume', 'abc'], e);
@@ -158,14 +150,10 @@ describe('agents/command', () => {
     expect(call.env.PHANTOM_AGENT_TOKEN).toMatch(/^[A-Za-z0-9_-]{43}$/);
     expect(call.env.ANTHROPIC_API_KEY).toBe(call.env.PHANTOM_AGENT_TOKEN);
     expect(call.args.join(' ')).not.toContain(call.env.PHANTOM_AGENT_TOKEN!);
-    expect(JSON.stringify(upstream.mock.calls)).not.toContain(call.env.PHANTOM_AGENT_TOKEN!);
     expect(settings.env.ANTHROPIC_BASE_URL).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
     expect(call.env.ANTHROPIC_BASE_URL).toBe(settings.env.ANTHROPIC_BASE_URL);
     expect(call.env.ANTHROPIC_AUTH_TOKEN).toBeUndefined();
-    expect(JSON.stringify(call)).not.toContain('sk-phantom-login');
-    const messages = upstream.mock.calls.find(([url]) => String(url).endsWith('/claude-code/v1/messages'))!;
-    expect((messages[1] as RequestInit & { headers: Record<string, string> }).headers['x-api-key']).toBe('sk-phantom-login');
-    expect(r.err).toBe(`phantom: claude made 1 request to Phantom AI, and refused 1 from other programs; charged $0.750000 on key ${keyId('sk-phantom-login')}, $18.250000 available.\n`);
+    expect(JSON.stringify(call)).not.toContain(PHANTOM_KEY);
     expect(r.out).toBe('');
 
     await cli(['claude', '--', '--model', 'claude-code/anthropic/claude-sonnet-5.5'], e);
@@ -175,52 +163,32 @@ describe('agents/command', () => {
   });
 
   it('phantom claude declares the window of Phantom models, so Claude Code does not warn that it does not know the model', async () => {
-    const e = tenv();
-    saveApiKey(e, 'sk-phantom-login');
-    sessionFetch([1, 1]);
-    agent.behave = undefined;
+    const e = localEnv();
+    accounts();
     await cli(['claude'], e);
-    const before = agent.calls.length;
-    expect(agent.calls[before - 1].env.CLAUDE_CODE_MAX_CONTEXT_TOKENS).toBe('1048576');
+    expect(agent.calls[0].env.CLAUDE_CODE_MAX_CONTEXT_TOKENS).toBe('1048576');
     await cli(['claude'], { ...e, CLAUDE_CODE_MAX_CONTEXT_TOKENS: '400000' });
-    expect(agent.calls[before].env.CLAUDE_CODE_MAX_CONTEXT_TOKENS).toBe('400000');
+    expect(agent.calls[1].env.CLAUDE_CODE_MAX_CONTEXT_TOKENS).toBe('400000');
   });
 
-  it('phantom codex sets its provider to the proxy with -c overrides, and keeps a model the user gives', async () => {
-    const e = tenv();
-    saveNamedKey(e, 'work', 'sk-phantom-work');
-    const upstream = sessionFetch([0]);
-    agent.behave = async ({ env, args }) => {
-      const base = args.find((a) => a.startsWith('model_providers.phantom_run.base_url='))!.split('=')[1];
-      expect(JSON.parse(base)).toBe(`${env.OPENAI_BASE_URL}`);
-      await realFetch(`${env.OPENAI_BASE_URL}/responses`, { method: 'POST', headers: { authorization: `Bearer ${env.PHANTOM_AGENT_TOKEN}` }, body: '{}' });
-      return 0;
-    };
-    const r = await cli(['codex', '--key', 'work', 'exec', 'hi'], e);
-    expect(r.code).toBe(0);
-    const { args, env } = agent.calls[0];
+  it('phantom codex sets its provider with -c overrides under phantom_run, never the phantom table an older setup saved, and keeps a model the user gives', async () => {
+    const e = localEnv();
+    accounts();
+    expect((await cli(['codex', 'exec', 'hi'], e)).code).toBe(0);
+    const { args } = agent.calls[0];
     expect(args).toContain('model_provider="phantom_run"');
-    expect(args).toContain('model_providers.phantom_run.wire_api="responses"');
-    expect(args).toContain('model_providers.phantom_run.env_key="PHANTOM_AGENT_TOKEN"');
     expect(args.some((a) => a.startsWith('model_providers.phantom.'))).toBe(false);
-    expect(args).toContain('features.api_key_model_discovery=true');
     expect(args).toContain('model="phantom"');
     expect(args.slice(-2)).toEqual(['exec', 'hi']);
-    expect(env.PHANTOM_AGENT_TOKEN).toMatch(/^[A-Za-z0-9_-]{43}$/);
-    expect(args.join(' ')).not.toContain(env.PHANTOM_AGENT_TOKEN!);
-    expect(JSON.stringify(upstream.mock.calls)).not.toContain(env.PHANTOM_AGENT_TOKEN!);
-    expect(env.OPENAI_BASE_URL).toMatch(/\/v1$/);
-    const responses = upstream.mock.calls.find(([url]) => String(url).endsWith('/codex/v1/responses'))!;
-    expect((responses[1] as RequestInit & { headers: Record<string, string> }).headers.authorization).toBe('Bearer sk-phantom-work');
 
-    await cli(['codex', '--key', 'work', '--', '-m', 'gpt-x'], e);
+    await cli(['codex', '--', '-m', 'gpt-x'], e);
     expect(agent.calls[1].args).not.toContain('model="phantom"');
     expect(agent.calls[1].args.slice(-2)).toEqual(['-m', 'gpt-x']);
   });
 
   it('phantom pi loads a provider extension for the run, and removes it after', async () => {
-    const e = tenv({ PHANTOM_API_KEY: 'sk-phantom-env' });
-    sessionFetch([0]);
+    const e = localEnv();
+    accounts();
     let ext = '';
     agent.behave = async ({ args }) => {
       ext = args[1];
@@ -251,7 +219,7 @@ describe('agents/command', () => {
     };
     let cwd: ReturnType<typeof vi.spyOn>;
     beforeEach(() => {
-      sessionFetch([0]);
+      accounts();
       cwd = vi.spyOn(process, 'cwd').mockReturnValue(tmp('pi-project-'));
     });
     afterEach(() => cwd.mockRestore());
@@ -265,7 +233,7 @@ describe('agents/command', () => {
     const NO_SCOPE = ['--provider', 'phantom', '--model', 'phantom'];
 
     it("a project's own .pi/settings.json scope wins over the global one when pi trusts the project (trust.json, the folder or a parent)", async () => {
-      const e = tenv({ PHANTOM_API_KEY: 'sk-phantom-env' });
+      const e = localEnv();
       const dir = path.join(e.HOME!, '.pi', 'agent');
       piSettings(dir, {});
       const project = piProject({ enabledModels: ['zai/*'] });
@@ -282,14 +250,14 @@ describe('agents/command', () => {
     });
 
     it('a project settings.json without enabledModels leaves the global scope, trusted or not', async () => {
-      const e = tenv({ PHANTOM_API_KEY: 'sk-phantom-env' });
+      const e = localEnv();
       piSettings(path.join(e.HOME!, '.pi', 'agent'), { enabledModels: ['openai/*'] });
       piProject({ theme: 'dark' });
       expect(await piArgs([], e)).toEqual(['--models', 'phantom/phantom,openai/*', ...NO_SCOPE]);
     });
 
     it('decides trust as pi does: -a/-na (last one), then trust.json, then defaultProjectTrust; when pi will ask, phantom leaves the scope to pi', async () => {
-      const e = tenv({ PHANTOM_API_KEY: 'sk-phantom-env' });
+      const e = localEnv();
       const dir = path.join(e.HOME!, '.pi', 'agent');
       piSettings(dir, { enabledModels: ['openai/*'] });
       const project = piProject({ enabledModels: ['zai/*'] });
@@ -306,14 +274,14 @@ describe('agents/command', () => {
     });
 
     it("a scope that already has a phantom/ model (saved with Ctrl+S in /scoped-models during a phantom pi run) is left as it is", async () => {
-      const e = tenv({ PHANTOM_API_KEY: 'sk-phantom-env' });
+      const e = localEnv();
       piSettings(path.join(e.HOME!, '.pi', 'agent'), { enabledModels: ['phantom/phantom', 'zai/glm-5.4'] });
       expect(await piArgs([], e)).toEqual(NO_SCOPE);
       expect(await piArgs(['--models', 'zai/*,phantom/*'], e)).toEqual([...NO_SCOPE, '--models', 'zai/*,phantom/*']);
     });
 
     it('a pattern with a comma can\'t go in --models, so phantom passes none, leaves pi\'s scope to pi, and says so once', async () => {
-      const e = tenv({ PHANTOM_API_KEY: 'sk-phantom-env' });
+      const e = localEnv();
       piSettings(path.join(e.HOME!, '.pi', 'agent'), { enabledModels: ['anthropic/claude-{sonnet,opus}*', 'zai/*'] });
       agent.calls.length = 0;
       const r = await cli(['pi'], e);
@@ -322,7 +290,7 @@ describe('agents/command', () => {
     });
 
     it('reads a leading ~ in PI_CODING_AGENT_DIR and --agent-dir as the home folder, as pi does', async () => {
-      const e = tenv({ PHANTOM_API_KEY: 'sk-phantom-env', PI_CODING_AGENT_DIR: '~/pi-env' });
+      const e = localEnv({ PI_CODING_AGENT_DIR: '~/pi-env' });
       piSettings(path.join(e.HOME!, 'pi-env'), { enabledModels: ['zai/glm-5.4'] });
       expect((await piArgs([], e)).slice(0, 2)).toEqual(['--models', 'phantom/phantom,zai/glm-5.4']);
       piSettings(path.join(e.HOME!, 'pi-flag'), { enabledModels: ['openai/*'] });
@@ -332,13 +300,13 @@ describe('agents/command', () => {
     });
 
     it('skips entries in enabledModels that are not text', async () => {
-      const e = tenv({ PHANTOM_API_KEY: 'sk-phantom-env' });
+      const e = localEnv();
       piSettings(path.join(e.HOME!, '.pi', 'agent'), { enabledModels: [null, 5, { id: 'x' }, 'zai/*'] });
       expect((await piArgs([], e)).slice(0, 2)).toEqual(['--models', 'phantom/phantom,zai/*']);
     });
 
     it("keeps the user's enabledModels and puts phantom first, without touching settings.json", async () => {
-      const e = tenv({ PHANTOM_API_KEY: 'sk-phantom-env' });
+      const e = localEnv();
       const dir = path.join(e.HOME!, '.pi', 'agent');
       const text = piSettings(dir, { enabledModels: ['anthropic/claude-opus-5-5', 'zai/*'] });
       expect(await piArgs(['-p', 'hello'], e)).toEqual(['--models', 'phantom/phantom,anthropic/claude-opus-5-5,zai/*', '--provider', 'phantom', '--model', 'phantom', '-p', 'hello']);
@@ -348,7 +316,7 @@ describe('agents/command', () => {
     it('reads settings.json where pi does: PI_CODING_AGENT_DIR, then --agent-dir', async () => {
       const moved = tmp('pi-agent-');
       piSettings(moved, { enabledModels: ['zai/glm-5.4'] });
-      const e = tenv({ PHANTOM_API_KEY: 'sk-phantom-env', PI_CODING_AGENT_DIR: moved });
+      const e = localEnv({ PI_CODING_AGENT_DIR: moved });
       expect((await piArgs([], e)).slice(0, 2)).toEqual(['--models', 'phantom/phantom,zai/glm-5.4']);
       const flag = tmp('pi-agent-');
       piSettings(flag, { enabledModels: ['openai/*'] });
@@ -356,7 +324,7 @@ describe('agents/command', () => {
     });
 
     it('with no scope (no settings.json, none in it, or an empty one), pi cycles every model, so phantom narrows nothing', async () => {
-      const e = tenv({ PHANTOM_API_KEY: 'sk-phantom-env' });
+      const e = localEnv();
       expect(await piArgs([], e)).toEqual(['--provider', 'phantom', '--model', 'phantom']);
       const dir = path.join(e.HOME!, '.pi', 'agent');
       piSettings(dir, {});
@@ -368,78 +336,40 @@ describe('agents/command', () => {
     });
 
     it("the user's own --models replaces settings.json, as in pi; phantom joins it in one --models, so a later one can't drop phantom", async () => {
-      const e = tenv({ PHANTOM_API_KEY: 'sk-phantom-env' });
+      const e = localEnv();
       piSettings(path.join(e.HOME!, '.pi', 'agent'), { enabledModels: ['zai/*'] });
       expect(await piArgs(['--models', 'a/x, b/*', '-p', 'hi'], e)).toEqual(['--models', 'phantom/phantom,a/x,b/*', '--provider', 'phantom', '--model', 'phantom', '-p', 'hi']);
       expect(await piArgs(['--models', 'a/x', '--models', 'c/y', '--', '--models', 'q'], e)).toEqual(['--models', 'phantom/phantom,c/y', '--provider', 'phantom', '--model', 'phantom', '--', '--models', 'q']);
     });
 
     it('with the user naming a model (-m, --model), phantom is still in scope to switch back to', async () => {
-      const e = tenv({ PHANTOM_API_KEY: 'sk-phantom-env' });
+      const e = localEnv();
       piSettings(path.join(e.HOME!, '.pi', 'agent'), { enabledModels: ['zai/glm-5.4'] });
       expect(await piArgs(['-m', 'zai/glm-5.4'], e)).toEqual(['--models', 'phantom/phantom,zai/glm-5.4', '-m', 'zai/glm-5.4']);
       expect(await piArgs(['--model', 'zai/glm-5.4', '--models', 'zai/*'], e)).toEqual(['--models', 'phantom/phantom,zai/*', '--model', 'zai/glm-5.4']);
     });
   });
 
-  it('keeps the agent exit code when the balance call answers 200 with a page instead of JSON', async () => {
-    const e = tenv({ PHANTOM_API_KEY: 'sk-phantom-env' });
-    stubFetch((url) => (url.endsWith('/key/balance') ? new Response('<html>Sign in</html>', { headers: { 'content-type': 'text/html' } }) : new Response('{}')));
-    agent.behave = async () => 7;
-    const r = await cli(['claude'], e);
-    expect(r.code).toBe(7);
-    expect(r.err).toContain(`could not read spend for key ${keyId('sk-phantom-env')}`);
-
-    let reads = 0;
-    stubFetch((url) => (url.endsWith('/key/balance') && reads++ === 0 ? json({ credit_spent_usd: 1, credit_balance_usd: 19 }) : new Response('<html>Sign in</html>')));
-    const second = await cli(['codex'], e);
-    expect(second.code).toBe(7);
-    expect(second.err).toContain(`could not read spend for key ${keyId('sk-phantom-env')}`);
-  });
-
-  it('refuses bad phantom flags, says when the agent is missing, and reports a signal exit', async () => {
-    const e = tenv({ PHANTOM_API_KEY: 'sk-phantom-env' });
-    expect((await cli(['claude', '--key'], e)).error().message).toBe('--key needs a value');
-    stubFetch(() => json({ error: 'nope' }, 404));
+  it('says when the agent is missing, passes on any other error starting it, and reports a signal exit', async () => {
+    const e = localEnv();
+    accounts();
     agent.fail = Object.assign(new Error('spawn claude ENOENT'), { code: 'ENOENT' });
     expect((await cli(['claude'], e)).error().message).toContain("phantom can't find claude on this computer");
     agent.fail = Object.assign(new Error('EACCES'), { code: 'EACCES' });
     expect((await cli(['claude'], e)).error().message).toBe('EACCES');
     agent.fail = undefined;
     agent.behave = async () => ({ signal: 'SIGTERM' });
-    const r = await cli(['claude'], e);
-    expect(r.code).toBe(143);
-    expect(r.err).toContain(`could not read spend for key ${keyId('sk-phantom-env')}`);
+    expect((await cli(['claude'], e)).code).toBe(143);
   });
 
   describe('phantom pi, opencode, claude and codex with a local.json: phantom routes on this computer', () => {
-    const ZAI_KEY = 'planted-zai-key-placeholder';
-    const GW_KEY = 'planted-gateway-key-placeholder';
-    const LOCAL = {
-      accounts: { zai: { kind: 'zai-coding-plan', key: { from: 'env', name: 'ZAI_API_KEY' } }, gw: { kind: 'gateway', key: { from: 'env', name: 'AI_GATEWAY_API_KEY' } } },
-      tiers: {
-        standard: { account: 'zai', model: 'glm-5.4' },
-        frontier: { account: 'gw', model: 'anthropic/claude-sonnet-5.5' },
-      },
-    };
-    const BODY = { model: 'phantom', messages: [{ role: 'user', content: 'list the files' }], tools: [{ type: 'function', function: { name: 'bash', parameters: { type: 'object' } } }], temperature: 0.2 };
-    const localEnv = (extra: Record<string, string> = {}) => {
-      const e = tenv({ ZAI_API_KEY: ZAI_KEY, AI_GATEWAY_API_KEY: GW_KEY, PHANTOM_API_KEY: 'sk-phantom-env', ...extra });
-      writeFileSync(localConfigPath(e), JSON.stringify(LOCAL));
-      return e;
-    };
-    const accounts = () =>
-      stubFetch((url, init) => {
-        if (url.endsWith('/key/balance')) return json({ credit_spent_usd: 0, credit_balance_usd: 20 });
-        if (url === `${BASE}/tier`) return json({ tier: 'frontier', reason: 'router:dimensions' });
-        const body = JSON.parse(String(init.body ?? '{}'));
-        if (url.startsWith('https://ai-gateway.vercel.sh/') && body.model === 'anthropic/claude-sonnet-5.5') return json({ error: { message: 'busy' } }, 503);
-        return json({ id: 'c1', choices: [{ message: { role: 'assistant', content: 'ok' } }], usage: { prompt_tokens: 7, completion_tokens: 2 } });
-      });
+    const sentToAccounts = (upstream: ReturnType<typeof accounts>) =>
+      upstream.mock.calls
+        .filter(([url]) => !String(url).startsWith(BASE))
+        .map(([url, init]) => ({ url: String(url), auth: (init!.headers as Record<string, string>).authorization, body: JSON.parse(String(init!.body)) }));
     const startLines = (agent: string) => `  ● phantom  ${agent} routes on this computer\n             Standard glm-5.4 · Z.AI Coding Plan    Frontier anthropic/claude-sonnet-5.5 · Vercel AI Gateway\n`;
     const summaryLines = (agent: string, log: string) =>
       new RegExp(`  ● phantom  ${agent} made 2 requests in \\d+s, 1 failed\\n {13}Standard 1 · Z.AI Coding Plan    Frontier 1 · Vercel AI Gateway\\n {13}Log: ${log.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\n$`);
-    const providerIn = (file: string) => JSON.parse(readFileSync(file, 'utf8').match(/registerProvider\('phantom', (.*)\);/)![1]);
 
     it("a pi scope pattern with a comma leaves pi's scope alone here too, with one line before pi starts", async () => {
       const e = localEnv();
@@ -546,8 +476,8 @@ describe('agents/command', () => {
       expect(after).toContain('  ! Both tiers\' accounts refused their keys: Standard\'s account "zai" answered 401 and Frontier\'s account "gw" answered 401. Run phantom doctor to see which key is wrong, then phantom settings to set it.\n');
     });
 
-    it('registers phantom at a router on 127.0.0.1, sends each request to its tier\'s account with only the model changed, logs it, and sums up the run', async () => {
-      const e = localEnv();
+    it('registers phantom at a router on 127.0.0.1, makes a Phantom key on first use, sends each request to its tier\'s account with only the model changed, logs it, and sums up the run', async () => {
+      const e = localEnv({}, { phantomKeySaved: false });
       const upstream = accounts();
       let ext = '';
       let extText = '';
@@ -576,10 +506,10 @@ describe('agents/command', () => {
       expect(call.args).toEqual(['-e', ext, '--provider', 'phantom', '--model', 'phantom', '-p', 'hello']);
       expect(existsSync(ext)).toBe(false);
 
-      const sent = upstream.mock.calls.map(([url, init]) => ({ url: String(url), auth: (init!.headers as Record<string, string>).authorization, body: JSON.parse(String(init!.body)) }));
       const asked = upstream.mock.calls.filter(([url]) => String(url) === `${BASE}/tier`).map(([, init]) => ({ auth: (init!.headers as Record<string, string>).Authorization, body: JSON.parse(String(init!.body)) }));
-      expect(asked).toEqual([{ auth: 'Bearer sk-phantom-env', body: { messages: BODY.messages, sensitivity: 'balanced' } }]);
-      expect(sent.filter((s) => !s.url.startsWith(BASE))).toEqual([
+      expect(asked).toEqual([{ auth: `Bearer ${MADE_KEY}`, body: { messages: BODY.messages, sensitivity: 'balanced' } }]);
+      expect(savedPhantomKey(e)).toBe(MADE_KEY);
+      expect(sentToAccounts(upstream)).toEqual([
         { url: 'https://api.z.ai/api/coding/paas/v4/chat/completions', auth: `Bearer ${ZAI_KEY}`, body: { ...BODY, model: 'glm-5.4' } },
         { url: 'https://ai-gateway.vercel.sh/v1/chat/completions', auth: `Bearer ${GW_KEY}`, body: { ...BODY, model: 'anthropic/claude-sonnet-5.5' } },
       ]);
@@ -606,11 +536,11 @@ describe('agents/command', () => {
       expect(call.env.AI_GATEWAY_API_KEY).toBeUndefined();
       expect(call.env.PHANTOM_API_KEY).toBeUndefined();
       const { PHANTOM_AGENT_TOKEN: _token, ...rest } = call.env;
-      for (const secret of [ZAI_KEY, GW_KEY, 'sk-phantom-env', token]) {
+      for (const secret of [ZAI_KEY, GW_KEY, MADE_KEY, token]) {
         for (const place of [JSON.stringify(rest), JSON.stringify(call.args), extText, readFileSync(log, 'utf8'), r.err, r.out]) expect(place).not.toContain(secret);
       }
       expect(JSON.stringify(upstream.mock.calls)).not.toContain(token);
-      expect(upstream.mock.calls.filter(([url]) => String(url).startsWith(BASE)).map(([url]) => String(url))).toEqual([`${BASE}/tier`]);
+      expect(upstream.mock.calls.filter(([url]) => String(url).startsWith(BASE)).map(([url]) => String(url))).toEqual([`${BASE}/cli-keys`, `${BASE}/tier`]);
     });
 
     it("phantom opencode: OpenCode gets a one-run provider at the router and no other, each request is routed and logged, and the user's OpenCode config is left as it was", async () => {
@@ -674,7 +604,7 @@ describe('agents/command', () => {
       const token = call.env.PHANTOM_AGENT_TOKEN!;
       expect(token).toMatch(/^[A-Za-z0-9_-]{43}$/);
       const { PHANTOM_AGENT_TOKEN: _token, ...rest } = call.env;
-      for (const secret of [ZAI_KEY, GW_KEY, 'sk-phantom-env', 'sk-phantom-planted-for-opencode', token]) {
+      for (const secret of [ZAI_KEY, GW_KEY, PHANTOM_KEY, 'sk-phantom-planted-for-opencode', token]) {
         for (const place of [JSON.stringify(rest), JSON.stringify(call.args), JSON.stringify(agent.asked), r.err, r.out]) expect(place).not.toContain(secret);
       }
       expect(JSON.stringify(upstream.mock.calls)).not.toContain(token);
@@ -686,11 +616,6 @@ describe('agents/command', () => {
       ]);
       expect(JSON.parse(agent.asked[0].env.OPENCODE_CONFIG_CONTENT!)).toEqual({ ...config, providers: { [relay]: { ...config.providers[relay], settings: { baseURL: expect.any(String) } } } });
     });
-
-    const sentToAccounts = (upstream: ReturnType<typeof accounts>) =>
-      upstream.mock.calls
-        .filter(([url]) => !String(url).startsWith(BASE))
-        .map(([url, init]) => ({ url: String(url), auth: (init!.headers as Record<string, string>).authorization, body: JSON.parse(String(init!.body)) }));
 
     it("phantom claude: Claude Code gets the router as its Anthropic server with tool search on, each Messages request is routed and logged, and Claude Code holds only the run's token", async () => {
       const e = localEnv({ ANTHROPIC_AUTH_TOKEN: 'planted-anthropic-auth-token' });
@@ -743,7 +668,7 @@ describe('agents/command', () => {
       expect(call.env.ANTHROPIC_API_KEY).toBe(token);
       expect(call.env.ANTHROPIC_AUTH_TOKEN).toBeUndefined();
       const { PHANTOM_AGENT_TOKEN: _token, ANTHROPIC_API_KEY: _sameToken, ...rest } = call.env;
-      for (const secret of [ZAI_KEY, GW_KEY, 'sk-phantom-env', 'planted-anthropic-auth-token', token]) {
+      for (const secret of [ZAI_KEY, GW_KEY, PHANTOM_KEY, 'planted-anthropic-auth-token', token]) {
         for (const place of [JSON.stringify(rest), JSON.stringify(call.args), readFileSync(log, 'utf8'), r.err, r.out]) expect(place).not.toContain(secret);
       }
       expect(JSON.stringify(upstream.mock.calls)).not.toContain(token);
@@ -806,29 +731,10 @@ describe('agents/command', () => {
       const token = call.env.PHANTOM_AGENT_TOKEN!;
       expect(token).toMatch(/^[A-Za-z0-9_-]{43}$/);
       const { PHANTOM_AGENT_TOKEN: _token, ...rest } = call.env;
-      for (const secret of [ZAI_KEY, GW_KEY, 'sk-phantom-env', token]) {
+      for (const secret of [ZAI_KEY, GW_KEY, PHANTOM_KEY, token]) {
         for (const place of [JSON.stringify(rest), JSON.stringify(call.args), readFileSync(log, 'utf8'), r.err, r.out]) expect(place).not.toContain(secret);
       }
       expect(JSON.stringify(upstream.mock.calls)).not.toContain(token);
-    });
-
-    it("--server sends claude and codex through Phantom's server as before, with codex's model list from Phantom", async () => {
-      const e = localEnv();
-      for (const [name, upstreamPath] of [['claude', '/claude-code/v1/messages'], ['codex', '/codex/v1/responses']]) {
-        const upstream = accounts();
-        agent.behave = async ({ env }) => {
-          const url = name === 'claude' ? `${env.ANTHROPIC_BASE_URL}/v1/messages` : `${env.OPENAI_BASE_URL}/responses`;
-          await (await realFetch(url, { method: 'POST', headers: { authorization: `Bearer ${env.PHANTOM_AGENT_TOKEN}`, 'x-api-key': env.PHANTOM_AGENT_TOKEN! }, body: '{}' })).text();
-          return 0;
-        };
-        const r = await cli([name, '--server'], e);
-        expect(r.code, r.err).toBe(0);
-        expect(upstream.mock.calls.map(([url]) => String(url))).toContain(`https://test.local${upstreamPath}`);
-        expect(upstream.mock.calls.some(([url]) => String(url).includes('api.z.ai') || String(url).includes('ai-gateway'))).toBe(false);
-        expect(r.err).not.toContain('routes on this computer');
-        expect(r.err).toContain('to Phantom AI');
-      }
-      expect(agent.calls[1].args.some((a) => a.includes('model_catalog_url'))).toBe(true);
     });
 
     describe('phantom opencode stops before it starts when OpenCode could call a model outside phantom', () => {
@@ -1011,36 +917,6 @@ describe('agents/command', () => {
         expect(r.code, r.err).toBe(0);
         expect(agent.calls.map((c) => c.args)).toEqual([['--standalone', 'run', 'hello']]);
       });
-
-      it('phantom opencode --server checks the same way before it starts the proxy', async () => {
-        const e = tenv({ PHANTOM_API_KEY: 'sk-phantom-env' });
-        sessionFetch([0]);
-        agent.answer = answers(CANARY_MODELS, () => []);
-        const r = await cli(['opencode', '--server', '--', 'run', 'hello'], e);
-        expect(r.code).toBe(1);
-        expect(agent.calls).toEqual([]);
-        expect(r.error().message).toContain('canary/m1');
-      });
-    });
-
-    it('--server, or a key named with --key, sends pi through Phantom\'s server as before', async () => {
-      const e = localEnv();
-      for (const flags of [['--server'], ['--key', 'work']]) {
-        if (flags[0] === '--key') saveNamedKey(e, 'work', 'sk-phantom-work');
-        const upstream = accounts();
-        agent.behave = async ({ args, env }) => {
-          const provider = providerIn(args[1]);
-          await realFetch(`${provider.baseUrl}/chat/completions`, { method: 'POST', headers: { authorization: `Bearer ${env.PHANTOM_AGENT_TOKEN}` }, body: JSON.stringify(BODY) });
-          return 0;
-        };
-        const r = await cli(['pi', ...flags, '-p', 'hello'], e);
-        expect(r.code).toBe(0);
-        expect(upstream.mock.calls.map(([url]) => String(url))).toContain('https://test.local/coding-agent/v1/chat/completions');
-        expect(upstream.mock.calls.some(([url]) => String(url).includes('api.z.ai') || String(url).includes('ai-gateway'))).toBe(false);
-        expect(r.err).not.toContain('routes on this computer');
-        expect(r.err).toContain('to Phantom AI');
-        expect(agent.calls.at(-1)!.args.slice(-2)).toEqual(['-p', 'hello']);
-      }
     });
 
     it('masks a key pasted as an account name, and prints model ids whole, in the routing line and the summary', async () => {
@@ -1092,12 +968,12 @@ describe('agents/command', () => {
       expect(process.listeners(signal)).toEqual(before);
     });
 
-    it('saves which agent started last, on this computer or with --server, and not one that stops before it starts', async () => {
+    it('saves which agent started last, and not one that stops before it starts', async () => {
       const e = localEnv();
       accounts();
       expect((await cli(['codex'], e)).code).toBe(0);
       expect(readLastAgentRun(e)?.agent).toBe('codex');
-      expect((await cli(['claude', '--server'], e)).code).toBe(0);
+      expect((await cli(['claude'], e)).code).toBe(0);
       expect(readLastAgentRun(e)?.agent).toBe('claude');
       expect(Date.now() - readLastAgentRun(e)!.startedAt.getTime()).toBeLessThan(60_000);
       writeFileSync(localConfigPath(e), '{ not json');
@@ -1162,19 +1038,49 @@ describe('agents/command', () => {
       expect(JSON.parse(readFileSync(path.join(folder, file), 'utf8')).request).toEqual(BODY);
     });
 
-    it("pi --server, pi --key, codex and claude, on this computer or with --server, leave local.json's key variables out of the agent's environment too", async () => {
-      const e = localEnv();
-      saveNamedKey(e, 'work', 'sk-phantom-work');
-      for (const argv of [['pi', '--server'], ['pi', '--key', 'work'], ['codex'], ['claude'], ['codex', '--server'], ['claude', '--server']]) {
+    it("pi, opencode, codex and claude leave local.json's key variables, the Phantom key and every Phantom key variable out of the agent's environment", async () => {
+      const e = localEnv({ PHANTOM_API_KEY: 'sk-phantom-planted-env', PHANTOM_KEY: 'sk-phantom-planted-key', PHANTOM_KEY_NAME: 'work' });
+      for (const argv of [['pi'], ['opencode'], ['codex'], ['claude']]) {
         accounts();
         agent.behave = async () => 0;
         const r = await cli(argv, e);
         expect(r.code, argv.join(' ')).toBe(0);
         const child = agent.calls.at(-1)!.env;
-        expect(child.ZAI_API_KEY, argv.join(' ')).toBeUndefined();
-        expect(child.AI_GATEWAY_API_KEY, argv.join(' ')).toBeUndefined();
-        expect(JSON.stringify(child), argv.join(' ')).not.toContain(ZAI_KEY);
+        for (const name of ['ZAI_API_KEY', 'AI_GATEWAY_API_KEY', 'PHANTOM_API_KEY', 'PHANTOM_KEY', 'PHANTOM_KEY_NAME']) expect(child[name], `${argv.join(' ')} ${name}`).toBeUndefined();
+        for (const secret of [ZAI_KEY, GW_KEY, PHANTOM_KEY, 'sk-phantom-planted-env', 'sk-phantom-planted-key']) expect(JSON.stringify(child), argv.join(' ')).not.toContain(secret);
       }
+    });
+
+    it("Phantom AI refusing this computer's Phantom key: said once after the run, the key is forgotten, and the next run makes a new one", async () => {
+      const e = localEnv();
+      const upstream = accounts();
+      let refuseTier = true;
+      const send = async ({ args, env }: { args: string[]; env: Record<string, string | undefined> }) => {
+        const provider = providerIn(args[1]);
+        await (await realFetch(`${provider.baseUrl}/chat/completions`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${env.PHANTOM_AGENT_TOKEN}` }, body: JSON.stringify(BODY) })).text();
+        return 0;
+      };
+      upstream.mockImplementation(async (url: string | URL, init: RequestInit = {}) => {
+        if (String(url) === `${BASE}/tier` && refuseTier) return json({ error: 'invalid_key' }, 401);
+        if (String(url) === `${BASE}/cli-keys` && init.method === 'POST') return json({ api_key: MADE_KEY }, 201);
+        if (String(url) === `${BASE}/tier`) return json({ tier: 'standard', reason: 'router:fall_open' });
+        return json({ id: 'c1', choices: [{ message: { role: 'assistant', content: 'ok' } }], usage: { prompt_tokens: 7, completion_tokens: 2 } });
+      });
+      agent.behave = send;
+      const refused = await cli(['pi', '-p', 'hello'], e);
+      expect(refused.code, refused.err).toBe(0);
+      expect(refused.err.match(/refused this computer's Phantom key/g)).toHaveLength(1);
+      expect(refused.err).toContain("Phantom AI refused this computer's Phantom key (HTTP 401), so phantom makes a new one on the next try.");
+      expect(refused.err.indexOf('refused this computer')).toBeGreaterThan(refused.err.indexOf('pi made 1 request'));
+      expect(savedPhantomKey(e)).toBeNull();
+
+      refuseTier = false;
+      upstream.mockClear();
+      expect((await cli(['pi', '-p', 'hello'], e)).code).toBe(0);
+      const toPhantom = upstream.mock.calls.filter(([url]) => String(url).startsWith(BASE));
+      expect(toPhantom.map(([url]) => String(url))).toEqual([`${BASE}/cli-keys`, `${BASE}/tier`]);
+      expect((toPhantom[1][1]!.headers as Record<string, string>).Authorization).toBe(`Bearer ${MADE_KEY}`);
+      expect(savedPhantomKey(e)).toBe(MADE_KEY);
     });
 
     it("stops before starting pi when a tier has no key or local.json is broken, with phantom's own message", async () => {

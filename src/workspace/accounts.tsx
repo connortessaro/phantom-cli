@@ -1,5 +1,5 @@
 import { Box, Text, type Role } from './colors.tsx';
-import { CHATGPT_PLAN, PHANTOM_AI } from '../local/accounts.mts';
+import { CHATGPT_PLAN } from '../local/accounts.mts';
 import { TIER_NAME } from '../local/config.mts';
 import { providerName, type Provider } from '../cli/accounts.mts';
 import { Buttons, Dropdown, FilterLine, LEFT_BAR, Notice, Rule, Table, TextBox, cut, windowAround } from './parts.tsx';
@@ -18,8 +18,6 @@ const actionLabel = (action: AccountAction, keychain: boolean): string => {
       return 'Sign in (c)';
     case 'sign-out':
       return 'Sign out (x)';
-    case 'browse-free':
-      return 'Browse free models (f)';
     default: {
       const unhandled: never = action;
       return unhandled;
@@ -31,7 +29,7 @@ const ROOMY_PROVIDER_ROWS = 34;
 const MAX_AVAILABLE_TO_ADD = 10;
 
 const used = (p: Provider) => p.usedBy.length > 0;
-const signsIn = (p: Provider) => p.kind === CHATGPT_PLAN.provider || p.kind === PHANTOM_AI.provider;
+const signsIn = (p: Provider) => p.kind === CHATGPT_PLAN.provider;
 
 export const stateCell = (p: Provider) => (p.state.ready ? `✓ ${p.state.word}` : !p.inFile && !signsIn(p) ? '– not connected' : p.inFile && used(p) ? `! ${p.state.word}` : `– ${p.state.word}`);
 
@@ -54,18 +52,13 @@ export function fromCell(p: Provider, keychain: boolean): string {
 
 export function usedForCell(p: Provider): string {
   const tiers = p.usedBy.map((tier) => TIER_NAME[tier]);
-  const picking = p.kind === PHANTOM_AI.provider && p.state.ready ? ['picking tiers'] : [];
-  const uses = [...picking, ...tiers];
-  return uses.length ? uses.join(', ') : p.state.ready ? 'nothing' : '';
+  return tiers.length ? tiers.join(', ') : p.state.ready ? 'nothing' : '';
 }
 
 const hostName = (host: string) => host.replace(/^https?:\/\//, '');
 const sentTo = (p: Provider) => (p.host ? `, sent only to ${hostName(p.host)}` : '');
 
 export function accountDetail(p: Provider, keychain: boolean): string[] {
-  if (p.kind === PHANTOM_AI.provider) {
-    return p.state.ready ? ['Signed in. Phantom AI picks the tier for each step your agent takes.'] : ['Not signed in. Without it, every step goes to Frontier, your most expensive model.'];
-  }
   if (p.kind === CHATGPT_PLAN.provider) {
     if (p.state.ready) return [`Signed in as ${p.from}. Calls are billed to your ChatGPT plan.`];
     if (p.from) return [`Signed in as ${p.from}, but ChatGPT plan use is not allowed.`, 'Sign out, then sign in again and allow plan use.'];
@@ -88,7 +81,6 @@ const shortUseBadge = (p: Provider): string => {
   if (p.usedBy.includes('standard') && p.usedBy.includes('frontier')) return 'Std, Frt';
   if (p.usedBy.includes('standard')) return 'Standard';
   if (p.usedBy.includes('frontier')) return 'Frontier';
-  if (p.kind === PHANTOM_AI.provider && p.state.ready) return 'router';
   return p.state.ready ? 'ready' : '';
 };
 
@@ -148,9 +140,7 @@ export function AccountsTab({ state, width }: { state: WorkspaceState; width: nu
       <Notice title={removing ? `REMOVE THE KEY FOR ${name.toUpperCase()}?` : `SIGN OUT OF ${name.toUpperCase()}?`} color="warn">
         <Text>
           {!removing
-            ? target?.kind === PHANTOM_AI.provider
-              ? 'Agents stop routing through Phantom AI until you sign in again. The key stays valid until you revoke it on the dashboard.'
-              : 'Your plan stops being used until you sign in again.'
+            ? 'Your plan stops being used until you sign in again.'
             : source?.from === 'keychain'
               ? `Phantom stops using the Keychain item "${source.service}". The item itself stays in your Keychain.`
               : `Phantom deletes the key it saved${target?.usedBy.length ? `, and ${target.usedBy.map((tier) => TIER_NAME[tier]).join(' and ')} stops working` : ''}. To use this provider again you paste the key again.`}

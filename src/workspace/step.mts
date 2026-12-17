@@ -16,10 +16,9 @@ import {
   type WorkspaceData,
 } from './data.mts';
 import { consentFits } from './consent.mts';
-import { movePicker, pickerHints, pickerView, type PickerFocus } from './picker.mts';
-import { FIRST_SCOPE, highlightedIn, type Scope } from './scope.mts';
+import { highlightedIn, movePicker, pickerHints, pickerView, type PickerFocus } from './picker.mts';
 import type { Provider } from '../cli/accounts.mts';
-import { CHATGPT_PLAN, PHANTOM_AI } from '../local/accounts.mts';
+import { CHATGPT_PLAN } from '../local/accounts.mts';
 import { SENSITIVITIES, TIER_NAME, type Sensitivity } from '../local/config.mts';
 import { shown } from '../local/keys.mts';
 
@@ -33,13 +32,12 @@ export type ModelTierRow = 'standard' | 'frontier';
 export type NamedKey = 'up' | 'down' | 'left' | 'right' | 'enter' | 'escape' | 'backspace' | 'tab' | 'shift-tab' | 'ctrl-c' | 'ctrl-s' | 'ctrl-k';
 export type KeyPress = { key: NamedKey } | { text: string };
 
-export type AccountAction = 'connect' | 'keychain' | 'remove' | 'sign-in' | 'sign-out' | 'browse-free';
+export type AccountAction = 'connect' | 'keychain' | 'remove' | 'sign-in' | 'sign-out';
 
 export type Focus =
   | { at: 'row'; value: string }
   | { at: 'add-button' }
   | { at: 'filter' }
-  | { at: 'sign-in-before-launch'; agent: Agent; name: string }
   | { at: 'add-provider'; option: string | null; filter: string; prevFilter: string }
   | { at: 'action'; account: string; action: AccountAction }
   | { at: 'textbox'; account: string; purpose: 'key' | 'keychain'; text: string; pending?: ConnectableProvider; returnFilter?: string; catalogFilter?: string }
@@ -61,7 +59,6 @@ export type TransientStatus = { text: string; tone: 'good' | 'warn' };
 export type OAuthSession = {
   account: string;
   label: string;
-  kind: 'phantom' | 'chatgpt';
   url?: string;
   code?: string;
 };
@@ -87,7 +84,7 @@ export type Effect =
   | { type: 'none' }
   | { type: 'run'; argv: string[] }
   | { type: 'run-with-input'; argv: string[]; input: string }
-  | { type: 'start-oauth'; kind: 'phantom' | 'chatgpt'; account: string; label: string }
+  | { type: 'start-oauth'; account: string; label: string }
   | { type: 'cancel-oauth' }
   | { type: 'hand-back'; argv: string[] }
   | { type: 'start-agent'; agent: Agent }
@@ -231,7 +228,6 @@ export function visibleAccounts(state: WorkspaceState): Provider[] {
 
 export function accountActions(provider: Provider): AccountAction[] {
   if (provider.kind === CHATGPT_PLAN.provider) return provider.from === null ? ['sign-in'] : ['sign-out'];
-  if (provider.kind === PHANTOM_AI.provider) return !provider.hasKey ? ['sign-in'] : provider.state.ready ? ['browse-free', 'sign-out'] : ['sign-out'];
   return provider.source === null || provider.source.from === 'env' ? ['connect', 'keychain'] : ['connect', 'keychain', 'remove'];
 }
 
@@ -295,30 +291,28 @@ function openAddProvider(state: WorkspaceState, filter = ''): Step {
   return at(state, { at: 'add-provider', option: options[0]?.value ?? null, filter, prevFilter: state.filter });
 }
 
-function startOAuth(state: WorkspaceState, account: string, label: string, kind: 'phantom' | 'chatgpt', adding: string | null): Step {
+function startOAuth(state: WorkspaceState, account: string, label: string, adding: string | null): Step {
   return {
     state: {
       ...state,
       focus: { at: 'row', value: account },
       addingAccount: adding,
-      oauth: { account, label, kind },
+      oauth: { account, label },
     },
-    effect: { type: 'start-oauth', kind, account, label },
+    effect: { type: 'start-oauth', account, label },
   };
 }
 
-function openProviderDropdown(state: WorkspaceState, account: string, row: ModelTierRow, scope: Scope = FIRST_SCOPE): Step {
+function openProviderDropdown(state: WorkspaceState, account: string, row: ModelTierRow): Step {
   const base: WorkspaceState = { ...state, tab: 'settings' };
   const loaded = tierOptions(base, row, account);
   const opened: WorkspaceState = {
     ...base,
-    focus: { at: 'dropdown', row, option: loaded[0]?.value ?? null, filter: '', scope, account },
+    focus: { at: 'dropdown', row, option: loaded[0]?.value ?? null, filter: '', account },
   };
   if (state.models.status === 'idle') return { state: { ...opened, models: { status: 'loading' } }, effect: { type: 'load-models' } };
   return { state: opened, effect: NONE };
 }
-
-export const canTurnOnImproveAiModel = (state: WorkspaceState) => state.data.phantomKeyFound;
 
 function instantSaveTier(state: WorkspaceState, row: ModelTierRow, value: string): Step {
   if (state.data.saved.standard) {
@@ -361,9 +355,6 @@ function toggleImproveAiModel(state: WorkspaceState): Step {
     const argv = ['settings', '--improve-ai-model', 'off'];
     return run(state, argv, { type: 'run', argv });
   }
-  if (!canTurnOnImproveAiModel(state)) {
-    return { state: { ...state, transientStatus: { text: 'Sign in to Phantom AI first', tone: 'warn' } }, effect: NONE };
-  }
   if (!consentFits(state.data.improveAiModelAsk, state.size)) {
     return { state: { ...state, transientStatus: { text: 'Make the window taller to read what Improve AI model shares', tone: 'warn' } }, effect: NONE };
   }
@@ -381,11 +372,9 @@ function triggerProviderAction(state: WorkspaceState, account: string, action: A
     case 'remove':
       return at(state, { at: 'confirm-account', account, action: 'remove', yes: false });
     case 'sign-in':
-      return startOAuth(state, account, provider.label, provider.kind === PHANTOM_AI.provider ? 'phantom' : 'chatgpt', null);
+      return startOAuth(state, account, provider.label, null);
     case 'sign-out':
       return at(state, { at: 'confirm-account', account, action: 'sign-out', yes: false });
-    case 'browse-free':
-      return openProviderDropdown(state, account, 'standard', 'phantom:free');
   }
 }
 
@@ -423,7 +412,6 @@ function onRow(state: WorkspaceState, value: string, press: KeyPress): Step {
     const agent = state.data.agents.find((a) => a.agent === value);
     if (agent?.installed && agent.starts && isRoutedAgent(agent.agent)) {
       if (!agent.routesHere) return openSetup({ ...state, preferredAgent: agent.agent });
-      if (!state.data.phantomKeyFound) return at(state, { at: 'sign-in-before-launch', agent: agent.agent, name: agent.name });
       return { state, effect: { type: 'start-agent', agent: agent.agent } };
     }
     return { state, effect: NONE };
@@ -444,7 +432,7 @@ function onRow(state: WorkspaceState, value: string, press: KeyPress): Step {
     }
     const opened: WorkspaceState = {
       ...state,
-      focus: { at: 'dropdown', row, option: rowValue(state, row) || null, filter: '', scope: FIRST_SCOPE },
+      focus: { at: 'dropdown', row, option: rowValue(state, row) || null, filter: '' },
     };
     if (state.models.status === 'idle') return { state: { ...opened, models: { status: 'loading' } }, effect: { type: 'load-models' } };
     const first = tierOptions(opened, row)[0]?.value ?? null;
@@ -508,13 +496,7 @@ function onAddProvider(state: WorkspaceState, focus: Extract<Focus, { at: 'add-p
     const selected = index !== -1 ? state.data.connectable.find((c) => c.name === options[index].value) : undefined;
     if (!selected) return { state, effect: NONE };
     if (selected.auth === 'oauth') {
-      return startOAuth(
-        { ...state, filter: focus.prevFilter },
-        selected.name,
-        selected.label,
-        selected.provider === PHANTOM_AI.provider ? 'phantom' : 'chatgpt',
-        selected.name,
-      );
+      return startOAuth({ ...state, filter: focus.prevFilter }, selected.name, selected.label, selected.name);
     }
     return at(state, { at: 'textbox', account: selected.name, purpose: 'key', text: '', pending: selected, returnFilter: focus.prevFilter, catalogFilter: focus.filter });
   }
@@ -584,7 +566,7 @@ function onConfirmAccount(state: WorkspaceState, focus: Extract<Focus, { at: 'co
   const back: Focus = { at: 'row', value: focus.account };
   const provider = state.data.providers.find((p) => p.name === focus.account);
   if (isKey(press, 'enter') && focus.yes && provider) {
-    const argv = focus.action === 'remove' ? ['settings', 'key', 'rm', focus.account] : provider.kind === PHANTOM_AI.provider ? ['logout'] : ['settings', 'chatgpt', 'logout'];
+    const argv = focus.action === 'remove' ? ['settings', 'key', 'rm', focus.account] : ['settings', 'chatgpt', 'logout'];
     return run({ ...state, focus: back }, argv, { type: 'run', argv });
   }
   return isKey(press, 'escape', 'enter') ? at(state, back) : { state, effect: NONE };
@@ -617,12 +599,6 @@ export function step(state: WorkspaceState, press: KeyPress): Step {
 
   const focus = state.focus;
 
-  if (focus.at === 'sign-in-before-launch') {
-    if (isKey(press, 'escape')) return at(fresh, { at: 'row', value: focus.agent });
-    if (isKey(press, 'enter')) return { state: fresh, effect: { type: 'start-agent', agent: focus.agent } };
-    if ('text' in press && press.text === 'q') return { state: fresh, effect: { type: 'exit', code: 0 } };
-    return { state: fresh, effect: NONE };
-  }
   if (focus.at === 'help') {
     if (isKey(press, 'escape') || ('text' in press && press.text === '?')) return at(fresh, focus.backTo);
     return { state: fresh, effect: NONE };
@@ -673,7 +649,6 @@ export function step(state: WorkspaceState, press: KeyPress): Step {
         c: ['connect', 'sign-in'],
         k: ['keychain'],
         x: ['remove', 'sign-out'],
-        f: ['browse-free'],
       };
       const candidates = keyMap[press.text] ?? [];
       const match = candidates.find((a) => actions.includes(a));
@@ -760,16 +735,8 @@ export function commandDone(state: WorkspaceState, data: WorkspaceData, result: 
     const added = data.providers.find((p) => p.name === state.addingAccount && p.state.ready);
     if (added) return { ...next, focus: { at: 'pick-tier', account: added.name, label: added.label, choice: 'standard' } };
   }
-  if (result.code === 0 && result.argv[0] === 'login' && freshPhantomSignIn(state.data, data) && !data.doNotTrack && data.saved['improve-ai-model'] !== 'on') {
-    if (!consentFits(data.improveAiModelAsk, state.size)) {
-      return { ...next, tab: 'settings', transientStatus: { text: 'Improve AI model is off. Make the window taller, then turn it on in Settings', tone: 'warn' } };
-    }
-    return { ...next, tab: 'settings', focus: { at: 'confirm', ask: { improveAiModel: true }, yes: true } };
-  }
   return next;
 }
-
-const freshPhantomSignIn = (before: WorkspaceData, after: WorkspaceData) => !before.phantomKeyFound && after.phantomKeyFound;
 
 export function effectFailed(state: WorkspaceState, err: unknown): WorkspaceState {
   return {
@@ -814,8 +781,6 @@ export function hintText(state: WorkspaceState): string {
   if (tooSmall(state.size)) return 'q quit';
   const focus = state.focus;
   switch (focus.at) {
-    case 'sign-in-before-launch':
-      return '↵ open browser  esc back';
     case 'help':
       return 'esc close  ? close';
     case 'filter':
@@ -829,7 +794,7 @@ export function hintText(state: WorkspaceState): string {
     case 'pick-tier':
       return '←→ choose  ↵ pick model  esc back';
     case 'dropdown':
-      return pickerHints(focus, Boolean(pickerView(tierOptions(state, focus.row, focus.account), state.data.providers, focus).active?.gateway), state.data.saved.standard || state.pendingTiers[focus.row === 'standard' ? 'frontier' : 'standard'] ? 'save' : 'choose');
+      return pickerHints(focus, state.data.saved.standard || state.pendingTiers[focus.row === 'standard' ? 'frontier' : 'standard'] ? 'save' : 'choose');
     case 'confirm':
       return '←→ choose  ↵ confirm  esc cancel';
     case 'confirm-account':
@@ -857,8 +822,7 @@ export function hintText(state: WorkspaceState): string {
         if (focus.value === 'sensitivity') return '↑↓ move  ↵ cycle  ←→ tabs  esc agent  q quit';
         if (focus.value === 'log') return '↑↓ move  space toggle  ←→ tabs  esc agent  q quit';
         if (focus.value === CHECKBOX_ROW) {
-          const hint = rowValue(state, CHECKBOX_ROW) === 'on' || canTurnOnImproveAiModel(state) ? 'space toggle' : 'phantom sign-in needed';
-          return `↑↓ move  ${hint}  ←→ tabs  esc agent  q quit`;
+          return '↑↓ move  space toggle  ←→ tabs  esc agent  q quit';
         }
         if (!state.data.providers.some((provider) => provider.state.ready)) {
           const own = MODEL_ROWS.includes(focus.value as ModelTierRow) ? providerNeedingConnection(state, focus.value as ModelTierRow) : undefined;
@@ -870,7 +834,6 @@ export function hintText(state: WorkspaceState): string {
       const agent = state.data.agents.find((a) => a.agent === focus.value);
       if (!agent?.installed) return '↑↓ move  not installed  ←→ tabs  ? help  q quit';
       if (!state.data.configured) return '↑↓ move  ↵ set up  ←→ tabs  ? help  q quit';
-      if (!state.data.phantomKeyFound) return '↑↓ move  ↵ sign in to start  ←→ tabs  ? help  q quit';
       return '↑↓ move  ↵ start  1-4 start  ←→ tabs  ? help  q quit';
     }
   }

@@ -30,7 +30,6 @@ import { captureCommand, keyPress, openFullScreen, sizeOf, tooSmallText, Window,
 
 const STEP_NAMES: { step: SetupStepName; name: string }[] = [
   { step: 'accounts', name: 'Accounts' },
-  { step: 'phantom', name: 'Phantom AI' },
   { step: 'tiers', name: 'Tiers' },
 ];
 
@@ -40,7 +39,7 @@ function Steps({ state }: { state: SetupState }) {
   return (
     <Text>
       {STEP_NAMES.map((s, k) => {
-        const done = k < current || (s.step === 'phantom' && state.data.phantomSignedIn);
+        const done = k < current;
         const gap = k < STEP_NAMES.length - 1 ? '   ' : '';
         if (done && k !== current) return <Text key={s.step} color="good">{`✓ ${s.name}${gap}`}</Text>;
         if (k === current) return <Text key={s.step}><Text bold color="accent">{`${k + 1} ${s.name}`}</Text>{gap}</Text>;
@@ -120,39 +119,11 @@ function AccountsStep({ state, width }: { state: SetupState; width: number }) {
       {!offered.length ? <Text color="muted">{'    Every account phantom offers here is connected.'}</Text> : null}
       <Gap state={state} />
       <Box paddingX={2}>
-        <Text color="muted">{`Keys go to ${state.data.workspace.keychain ? 'the macOS Keychain' : 'a file only you can read'} when you press ↵. Models are chosen in step 3.`}</Text>
+        <Text color="muted">{`Keys go to ${state.data.workspace.keychain ? 'the macOS Keychain' : 'a file only you can read'} when you press ↵. Models are chosen in step 2.`}</Text>
       </Box>
     </Box>
   );
 }
-
-function PhantomStep({ state }: { state: SetupState }) {
-  const choice = state.focus.at === 'phantom' ? state.focus.choice : null;
-  const row = (value: 'sign-in' | 'skip', label: string, hint: string) => (
-    <Text backgroundColor={choice === value ? 'selected' : undefined}>
-      <Text bold color="accent">
-        {choice === value ? '  ▸ ' : '    '}
-      </Text>
-      <Text bold={choice === value}>{label.padEnd(12)}</Text>
-      <Text color="muted">{hint}</Text>
-    </Text>
-  );
-  return (
-    <Box flexDirection="column">
-      <Text bold>{'  Sign in to Phantom AI'}</Text>
-      <Gap state={state} />
-      <Box flexDirection="column" paddingX={2}>
-        <Text>Phantom AI picks the tier for each step your agent takes.</Text>
-        <Text>Without it, every step goes to Frontier, your most expensive model.</Text>
-        <Text>Signing in is free, needs no card, and adds free models.</Text>
-      </Box>
-      <Text> </Text>
-      {row('sign-in', 'Sign in', 'opens phantom.codes in your browser')}
-      {row('skip', 'Skip', 'every step goes to Frontier')}
-    </Box>
-  );
-}
-
 
 function TiersStep({ state, width }: { state: SetupState; width: number }) {
   const focus = state.focus;
@@ -331,8 +302,6 @@ export function Setup({ env, runCommand, installed = onPath, onEnd }: SetupProps
           <LeaveQuestion state={state} />
         ) : state.step === 'accounts' ? (
           <AccountsStep state={state} width={width} />
-        ) : state.step === 'phantom' ? (
-          <PhantomStep state={state} />
         ) : state.step === 'tiers' ? (
           <TiersStep state={state} width={width} />
         ) : (

@@ -4,15 +4,11 @@ import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { die } from '../core/errors.mts';
-import { apiBase, request } from '../core/request.mts';
 import type { CommandInput } from '../core/helpers.mts';
 import type { Env } from '../core/state.mts';
-import { keyId, PHANTOM_KEY_PREFIX, phantomKeyNotice, readNamedKey, resolveApiKey, startModel } from './phantom-key.mts';
-import { loginCommand } from './login.mts';
-import { startProxy, type ProxyAuth } from './proxy.mts';
+import { PHANTOM_KEY_PREFIX } from './phantom-key.mts';
 import { runToken } from '../core/loopback.mts';
 import { loadCatalog } from '../catalog/catalog.mts';
-import { currentSession, OPENAI } from '../chatgpt/session.mts';
 import { startRouter } from '../local/command.mts';
 import { openCodeRoutingProblem } from './opencode-check.mts';
 import { TIERS, TIER_NAME, isPlanAccount, localConfigPath, readLocalSettings, tiersSaved, type LocalConfig } from '../local/config.mts';
@@ -23,11 +19,6 @@ import { fixCommand, shown } from '../local/keys.mts';
 import { LOCAL_MODEL } from '../local/server.mts';
 import { codexLocalModelCatalog } from './codex-catalog.mts';
 import { lastAgentRunPath, rememberAgentRun } from './last-run.mts';
-
-async function keyStatus(apiKey: string, baseUrl?: string) {
-  const s = await request<{ credit_spent_usd: number; credit_balance_usd: number }>('GET', '/key/balance', apiKey, undefined, baseUrl);
-  return Number.isFinite(s.credit_spent_usd) && Number.isFinite(s.credit_balance_usd) ? s : null;
-}
 
 export function onPath(bin: string): boolean {
   return spawnSync(process.platform === 'win32' ? 'where' : 'which', [bin], { stdio: 'ignore' }).status === 0;
@@ -40,8 +31,6 @@ function claudeModelName(model: string): string {
   return CLAUDE_CODE_PREFIX + (model.startsWith(CLAUDE_CODE_PREFIX) ? model.slice(CLAUDE_CODE_PREFIX.length) : model);
 }
 
-type RoutesOn = 'this-computer' | 'phantom-server';
-
 type AgentSpec = {
   name: string;
   bin: string;
@@ -52,7 +41,6 @@ type AgentSpec = {
     env: Env,
     tmp: string,
     token: string,
-    routesOn?: RoutesOn,
   ): {
     args: string[];
     env: Env;
@@ -167,8 +155,8 @@ export const AGENTS: Record<Agent, AgentSpec> = {
     name: 'Claude Code',
     bin: 'claude',
     prefix: '/claude-code',
-    launch(proxy, args, env, _tmp, token, routesOn = 'phantom-server') {
-      const start = routesOn === 'this-computer' ? LOCAL_MODEL : startModel(env);
+    launch(proxy, args, env, _tmp, token) {
+      const start = LOCAL_MODEL;
       // --settings outranks settings.json, so an env block or apiKeyHelper
       // an older CLI's setup wrote can't send Claude Code past the proxy. The helper
       // reads the token from the environment, so it stays off the command line.
@@ -181,8 +169,7 @@ export const AGENTS: Record<Agent, AgentSpec> = {
       // model. They follow the chosen model, and sit in --settings, which outranks the haiku model an older
       // CLI's setup wrote. A haiku model the user set in the shell stays theirs.
       const background = env.ANTHROPIC_DEFAULT_HAIKU_MODEL ? {} : { ANTHROPIC_DEFAULT_HAIKU_MODEL: claudeModelName(start) };
-      const discovery = routesOn === 'this-computer' ? {} : { CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY: '1' };
-      const vars = { ANTHROPIC_BASE_URL: proxy, ...discovery, ENABLE_TOOL_SEARCH: 'true', ...background };
+      const vars = { ANTHROPIC_BASE_URL: proxy, ENABLE_TOOL_SEARCH: 'true', ...background };
       const { ANTHROPIC_AUTH_TOKEN: _auth, ...rest } = withoutKeys(env);
       return {
         args: ['--settings', JSON.stringify({ apiKeyHelper: helper, env: vars }), ...args],
@@ -196,25 +183,23 @@ export const AGENTS: Record<Agent, AgentSpec> = {
     name: 'Codex',
     bin: 'codex',
     prefix: '/codex',
-    launch(proxy, args, env, tmp, token, routesOn = 'phantom-server') {
+    launch(proxy, args, env, tmp, token) {
       const base = `${proxy}/v1`;
-      const onServer = routesOn === 'phantom-server';
       const localModelCatalog = path.join(tmp, 'codex-models.json');
-      if (!onServer) writeFileSync(localModelCatalog, codexLocalModelCatalog(), { mode: 0o600 });
+      writeFileSync(localModelCatalog, codexLocalModelCatalog(), { mode: 0o600 });
       const provider: Array<[string, string]> = [
         ['name', 'Phantom AI (phantom)'],
         ['base_url', base],
         ['wire_api', 'responses'],
         ['env_key', 'PHANTOM_AGENT_TOKEN'],
-        ...(onServer ? [['model_catalog_url', `${base}/models`] as [string, string]] : []),
       ];
       // phantom_run, not phantom: an older CLI's setup saved [model_providers.phantom],
       // and -c merges into a table, so keys added there by hand would ride along.
       const config = [
         'model_provider="phantom_run"',
         ...provider.map(([k, v]) => `model_providers.phantom_run.${k}=${JSON.stringify(v)}`),
-        ...(onServer ? ['features.api_key_model_discovery=true'] : [`model_catalog_json=${JSON.stringify(localModelCatalog)}`]),
-        ...(hasModel(args) ? [] : [`model=${JSON.stringify(onServer ? startModel(env) : LOCAL_MODEL)}`]),
+        `model_catalog_json=${JSON.stringify(localModelCatalog)}`,
+        ...(hasModel(args) ? [] : [`model=${JSON.stringify(LOCAL_MODEL)}`]),
       ];
       return { args: [...config.flatMap((c) => ['-c', c]), ...args], env: { ...withoutKeys(env), OPENAI_BASE_URL: base, PHANTOM_AGENT_TOKEN: token } };
     },
@@ -223,8 +208,8 @@ export const AGENTS: Record<Agent, AgentSpec> = {
     name: 'pi',
     bin: 'pi',
     prefix: '/coding-agent',
-    launch(proxy, args, env, tmp, token, routesOn = 'phantom-server') {
-      const start = routesOn === 'this-computer' ? LOCAL_MODEL : startModel(env);
+    launch(proxy, args, env, tmp, token) {
+      const start = LOCAL_MODEL;
       const file = path.join(tmp, 'phantom-provider.ts');
       const model = { id: start, name: 'Phantom AI (phantom)', reasoning: true, input: ['text', 'image'], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 1_000_000, maxTokens: 64_000 };
       const provider = { baseUrl: `${proxy}/v1`, api: 'openai-completions', apiKey: '$PHANTOM_AGENT_TOKEN', models: [model] };
@@ -256,8 +241,8 @@ export const AGENTS: Record<Agent, AgentSpec> = {
     name: 'OpenCode',
     bin: 'opencode',
     prefix: '/coding-agent',
-    launch(proxy, args, env, _tmp, token, routesOn = 'phantom-server') {
-      const start = routesOn === 'this-computer' ? LOCAL_MODEL : startModel(env);
+    launch(proxy, args, env, _tmp, token) {
+      const start = LOCAL_MODEL;
       // OpenCode 2.4.3 reads a whole config from OPENCODE_CONFIG_CONTENT and merges it over the user's
       // ~/.config/opencode/opencode.jsonc, winning where both set a value, so the user's file stays untouched.
       // The `providers` shape is OpenCode's v2 one (https://opencode.ai/docs/providers/): `package`,
@@ -384,80 +369,12 @@ function waitFor(bin: string, args: string[], env: Env): Promise<number> {
 
 export const ROUTES_HERE: readonly Agent[] = ['pi', 'opencode', 'claude', 'codex'];
 
-function nothingToRunOn(name: Agent, server: boolean): string {
-  if (ROUTES_HERE.includes(name) && !server) return `phantom ${name} has no routing set up yet. Run phantom settings to choose your accounts and models, then phantom ${name} again.`;
-  return `phantom ${name} --server needs a Phantom key. Run phantom login, or set PHANTOM_API_KEY. To route on your own accounts instead, run phantom settings, then phantom ${name}.`;
-}
-
-async function signIn(input: CommandInput): Promise<void> {
-  await loginCommand({ ...input, subcommand: undefined, flags: {}, io: { ...input.io, stdout: input.io.stderr } });
-}
-
 export async function agentCommand(input: CommandInput): Promise<number> {
-  const { argv, env, io, baseUrl } = input;
+  const { argv, env } = input;
   const name = argv[0] as Agent;
-  const spec = AGENTS[name];
-  let keyName: string | undefined;
-  let server = false;
-  let i = 1;
-  const value = (flag: string) => {
-    const v = argv[++i];
-    if (v === undefined || v.startsWith('--')) die(`${flag} needs a value`);
-    return v;
-  };
-  for (; i < argv.length; i++) {
-    const a = argv[i];
-    if (a === '--') {
-      i++;
-      break;
-    }
-    if (a === '--key') keyName = value(a);
-    else if (a === '--server') server = true;
-    else break;
-  }
-  const agentArgs = argv.slice(i);
-  if (ROUTES_HERE.includes(name) && !server && !keyName && tiersSaved(env)) return routeOnThisComputer(name, agentArgs, input);
-
-  let found = keyName ? null : resolveApiKey(env, baseUrl);
-  if (!found && !keyName && io.isTTY && (server || !ROUTES_HERE.includes(name))) {
-    await signIn(input);
-    found = resolveApiKey(env, baseUrl);
-  }
-  const apiKey = keyName ? readNamedKey(env, keyName) : found?.key;
-  if (!apiKey) die(nothingToRunOn(name, server), 'no_key');
-  const notice = phantomKeyNotice(env, found);
-  if (notice) io.stderr(`phantom: ${notice}\n`);
-  await stopIfOpenCodeCouldSkipPhantom(name, agentArgs, env, 'phantom-server');
-
-  const auth: ProxyAuth = { kind: 'key', apiKey };
-  const before = await keyStatus(apiKey, baseUrl).catch(() => null);
-  const report = async () => {
-    const after = await keyStatus(apiKey, baseUrl).catch(() => null);
-    if (!before || !after) return `could not read spend for key ${keyId(apiKey)}`;
-    return `charged $${(after.credit_spent_usd - before.credit_spent_usd).toFixed(6)} on key ${keyId(apiKey)}, $${after.credit_balance_usd.toFixed(6)} available`;
-  };
-
-  const origin = apiBase(baseUrl || env.PHANTOM_BASE_URL).replace(/\/+$/, '').replace(/\/v1$/, '');
-  const token = runToken();
-  // Codex speaks the Responses API, the one wire format the ChatGPT plan takes, so on Phantom's server only Codex can use the ChatGPT sign-in.
-  const chatgpt = name === 'codex' ? () => currentSession(env) : undefined;
-  if (chatgpt && (await chatgpt()).kind === 'signed-in') io.stderr(`phantom: Using ChatGPT plan for openai/ models; other models spend Phantom credit. Manage usage: ${OPENAI.usage}\n`);
-  const onPlanSkipped = (why: string) => io.stderr(`phantom: skipped the ChatGPT plan, so Phantom AI serves this request on your Phantom credit: ${why}.\n`);
-  const proxy = await startProxy({ upstream: `${origin}${spec.prefix}`, auth, token, chatgpt, onPlanSkipped });
-  const tmp = mkdtempSync(path.join(os.tmpdir(), 'phantom-agent-'));
-  try {
-    const { args, env: childEnv, warning } = spec.launch(proxy.url, agentArgs, env, tmp, token);
-    if (warning) io.stderr(warning + '\n');
-    saveLastAgentRun(name, input);
-    const code = await waitFor(spec.bin, args, childEnv);
-    await proxy.close();
-    const plan = proxy.direct ? ` and ${proxy.direct} on your ChatGPT plan` : '';
-    io.stderr(`phantom: ${name} made ${proxy.forwarded} request${proxy.forwarded === 1 ? '' : 's'} to Phantom AI${plan}${proxy.rejected ? `, and refused ${proxy.rejected} from other programs` : ''}; ${await report()}.\n`);
-    return code;
-  } finally {
-    await proxy.close().catch(() => {});
-    rmSync(tmp, { recursive: true, force: true });
-  }
+  const agentArgs = argv[1] === '--' ? argv.slice(2) : argv.slice(1);
+  if (!tiersSaved(env)) die(`phantom ${name} has no routing set up yet. Run phantom settings to choose your accounts and models, then phantom ${name} again.`, 'no_key');
+  return routeOnThisComputer(name, agentArgs, input);
 }
 
 function saveLastAgentRun(name: Agent, { env, io }: CommandInput, say: (line: string) => string = (line) => `phantom: ${line}`): void {
@@ -471,8 +388,7 @@ function saveLastAgentRun(name: Agent, { env, io }: CommandInput, say: (line: st
 async function routeOnThisComputer(name: Agent, agentArgs: string[], input: CommandInput): Promise<number> {
   const { env, io } = input;
   const spec = AGENTS[name];
-  await stopIfOpenCodeCouldSkipPhantom(name, agentArgs, env, 'this-computer');
-  if (!resolveApiKey(env) && io.isTTY) await signIn(input);
+  await stopIfOpenCodeCouldSkipPhantom(name, agentArgs, env);
   const p = paint(env, colorOn(env, io.isTTY));
   const warning = (line: string) => `  ${p.yellow('!')} ${paintCommands(p, line.replace(/^phantom: /, ''))}`;
   const token = runToken();
@@ -497,7 +413,7 @@ async function routeOnThisComputer(name: Agent, agentArgs: string[], input: Comm
   io.stderr([...startLines(p, name, router.config, labelOf, router.tracesFolder, io.isTTY ? io.columns : undefined), ...atStart.map(warning)].join('\n') + '\n');
   const tmp = mkdtempSync(path.join(os.tmpdir(), 'phantom-agent-'));
   try {
-    const launched = spec.launch(router.url, agentArgs, env, tmp, token, 'this-computer');
+    const launched = spec.launch(router.url, agentArgs, env, tmp, token);
     if (launched.warning) io.stderr(warning(launched.warning) + '\n');
     saveLastAgentRun(name, input, warning);
     const startedAt = Date.now();
@@ -603,9 +519,9 @@ function runSummary(p: Paint, name: Agent, records: RequestRecord[], ms: number,
   ];
 }
 
-async function stopIfOpenCodeCouldSkipPhantom(name: Agent, agentArgs: string[], env: Env, routesOn: RoutesOn): Promise<void> {
+async function stopIfOpenCodeCouldSkipPhantom(name: Agent, agentArgs: string[], env: Env): Promise<void> {
   if (name !== 'opencode') return;
-  const run = AGENTS.opencode.launch('http://127.0.0.1:9', agentArgs, env, '', 'not-a-token', routesOn);
+  const run = AGENTS.opencode.launch('http://127.0.0.1:9', agentArgs, env, '', 'not-a-token');
   const problem = await openCodeRoutingProblem(run.env, agentArgs, process.cwd()).catch((err: NodeJS.ErrnoException) => {
     throw err.code === 'ENOENT' ? new Error(notInstalled('opencode')) : err;
   });

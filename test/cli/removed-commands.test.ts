@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { COMMANDS } from '../../src/cli/commands.mts';
 import { cleanDirs, cli, tenv } from '../helpers/env.ts';
 
-const REMOVED = ['workspace', 'fund', 'balance', 'spend', 'keys', 'key', 'route', 'lineup', 'models', 'setup', 'verify', 'local', 'chatgpt', 'serve'];
+const REMOVED = ['workspace', 'fund', 'balance', 'spend', 'keys', 'key', 'route', 'lineup', 'models', 'setup', 'verify', 'local', 'chatgpt', 'serve', 'login', 'logout', 'mcp'];
 
 const CLI_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 
@@ -19,12 +19,12 @@ describe('removed commands', () => {
   beforeEach(() => cleanDirs());
   afterEach(() => cleanDirs());
 
-  it('the CLI has the agents, login, logout, mcp, config, report, replay, doctor, status, docs, feedback and bug, and nothing else', () => {
-    expect(COMMANDS.map((c) => c.name).sort()).toEqual(['bug', 'claude', 'codex', 'docs', 'doctor', 'feedback', 'login', 'logout', 'mcp', 'opencode', 'pi', 'replay', 'report', 'settings', 'status']);
+  it('the CLI has the agents, settings, report, replay, doctor, status, docs, feedback and bug, and nothing else', () => {
+    expect(COMMANDS.map((c) => c.name).sort()).toEqual(['bug', 'claude', 'codex', 'docs', 'doctor', 'feedback', 'opencode', 'pi', 'replay', 'report', 'settings', 'status']);
   });
 
   it.each(REMOVED)('phantom %s is an unknown command', async (name) => {
-    const r = await cli([name], tenv({ PHANTOM_API_KEY: 'sk-phantom-test' }));
+    const r = await cli([name], tenv());
     expect(r.code).toBe(1);
     expect(r.error().code).toBe('unknown_command');
     expect((await cli([name, '--help'], tenv())).out).not.toMatch(new RegExp(`^\\s*${name}\\b`, 'm'));

@@ -4,12 +4,11 @@ import { AGENTS, ROUTES_HERE, onPath } from '../agents/command.mts';
 import { agentsLookedUp } from '../agents/found.mts';
 import { readLastAgentRun } from '../agents/last-run.mts';
 import { findModel, loadCatalog, type Catalog } from '../catalog/catalog.mts';
-import { GATEWAY_HOST, PHANTOM_AI, providerHost, howToConnect, modelProblem, phantomModelAfterAccount, phantomRouterIds, phantomRouterName, splitTarget, CHATGPT_PLAN, BUILT_IN_NAMES } from '../local/accounts.mts';
+import { providerHost, howToConnect, modelProblem, splitTarget, CHATGPT_PLAN, BUILT_IN_NAMES } from '../local/accounts.mts';
 import { NOTHING_SAVED, SENSITIVITIES, TIER_NAME, type LocalSettings, type Target, type Tier } from '../local/config.mts';
-import { listModels, type ModelEntry } from '../local/models.mts';
+import { listModels } from '../local/models.mts';
 import { readRequests, summarize, type Report } from '../local/report.mts';
 import type { RequestRecord } from '../local/request-log.mts';
-import { resolveApiKey } from '../agents/phantom-key.mts';
 import { doNotTrack, improveAiModelAsk } from '../local/improve-ai-model.mts';
 import { tracesFolder } from '../local/traces.mts';
 import { shown } from '../local/keys.mts';
@@ -36,7 +35,7 @@ export const TIER_ROW_NAMES: Record<TierRow, string> = {
   'improve-ai-model': 'Improve AI model',
 };
 
-export type Option = { value: string; label: string; hint?: string; phantomAi?: { zdr: boolean; free: boolean } };
+export type Option = { value: string; label: string; hint?: string };
 
 export type ModelOptions = { status: 'idle' } | { status: 'loading' } | { status: 'ready'; options: Option[]; problems: string[] };
 
@@ -62,7 +61,6 @@ export type WorkspaceData = {
   agents: AgentRow[];
   lastRun: { agent: string; ago: string } | null;
   usage: Record<UsageDays, Report>;
-  phantomKeyFound: boolean;
   improveAiModelAsk: string[];
   doNotTrack: boolean;
 };
@@ -82,16 +80,6 @@ export function savedRows(config: LocalSettings): Record<TierRow, string> {
 
 export const sensitivityOptions = (): Option[] => SENSITIVITIES.map((s) => ({ value: s, label: s }));
 
-function phantomKeyFound(env: Env): boolean {
-  try {
-    return resolveApiKey(env) !== null;
-  } catch {
-    return false;
-  }
-}
-
-export const GATEWAY_LABEL = 'Phantom AI';
-
 export const providerOfTarget = (value: string, providers: Provider[]) => providers.find((p) => p.name === value.slice(0, value.indexOf(':')));
 
 export function targetLabel(value: string, providers: Provider[]): string {
@@ -99,16 +87,15 @@ export function targetLabel(value: string, providers: Provider[]): string {
   const account = value.slice(0, colon);
   const provider = providerOfTarget(value, providers);
   const model = value.slice(colon + 1);
-  if (provider?.kind === PHANTOM_AI.provider && model.includes('/')) return model + ' · ' + GATEWAY_LABEL;
-  return `${provider?.kind === PHANTOM_AI.provider ? phantomRouterName(model) : model} · ${provider ? providerName(provider, providers) : shown(account)}`;
+  return `${model} · ${provider ? providerName(provider, providers) : shown(account)}`;
 }
 
 export function typedTarget(text: string, providers: Provider[]): string | null {
   const split = splitTarget(text);
   const provider = split && providers.find((p) => p.state.ready && p.name === split.name);
   if (!split || !provider) return null;
-  const model = provider.kind === PHANTOM_AI.provider ? phantomModelAfterAccount(split.model) : split.model;
-  return model && !modelProblem(provider.kind, model) ? `${provider.name}:${model}` : null;
+  const model = split.model;
+  return model && !modelProblem(model) ? `${provider.name}:${model}` : null;
 }
 
 function median(values: number[]): number | null {
@@ -139,7 +126,7 @@ export function homeFigures(config: LocalSettings, providers: Provider[], record
 
 export const reportLines = (report: Report, width: number) => reportTableLines(report, width);
 
-const FEATURED_ACCOUNTS = ['phantom', 'chatgpt', 'openai', 'anthropic', 'gateway', 'zai', 'deepseek', 'openrouter', 'google', 'xai', 'groq', 'mistral'];
+const FEATURED_ACCOUNTS = ['chatgpt', 'openai', 'anthropic', 'gateway', 'zai', 'deepseek', 'openrouter', 'google', 'xai', 'groq', 'mistral'];
 
 const ACCOUNT_FOR_PROVIDER: Record<string, string> = Object.fromEntries(
   Object.entries(BUILT_IN_NAMES).map(([account, provider]) => [provider, account]),
@@ -152,13 +139,6 @@ function connectableProviders(env: Env, existing: Provider[]): ConnectableProvid
     if (!existingByKind.has(p.kind)) existingByKind.set(p.kind, p);
   }
   const oauth: ConnectableProvider[] = [
-    {
-      name: existingByKind.get(PHANTOM_AI.provider)?.name ?? 'phantom',
-      provider: PHANTOM_AI.provider,
-      label: PHANTOM_AI.label,
-      auth: 'oauth',
-      host: null,
-    },
     {
       name: existingByKind.get(CHATGPT_PLAN.provider)?.name ?? 'chatgpt',
       provider: CHATGPT_PLAN.provider,
@@ -217,17 +197,10 @@ export function readWorkspace(env: Env, installed: (bin: string) => boolean = on
     ],
     lastRun,
     usage: { '1': report('1'), '7': report('7'), '30': report('30') },
-    phantomKeyFound: phantomKeyFound(env),
     improveAiModelAsk: improveAiModelAsk(tracesFolder(env)),
     doNotTrack: doNotTrack(env),
   };
 }
-
-const ROUTER_HINTS: Record<string, string> = {
-  phantom: 'picks a model for each task',
-  'phantom:free': 'free models only',
-  'phantom:zdr': 'ZDR models only: no prompts or answers kept',
-};
 
 const modelPrice = new WeakMap<Option, number>();
 
@@ -250,7 +223,6 @@ function tierSortScore(option: Option, tier: Tier): number {
   const price = modelPrice.get(option);
   const id = option.label;
   if (tier === 'standard') {
-    if (option.phantomAi?.free) return -2;
     if (price !== undefined) return price <= 1 ? -1 + price / 10 : 1 + price / 100;
     if (CHEAP_MODEL_NAME.test(id)) return -0.5;
     if (FRONTIER_MODEL_NAME.test(id)) return 100;
@@ -264,14 +236,9 @@ function tierSortScore(option: Option, tier: Tier): number {
 
 export function sortOptionsForTier(options: Option[], row: string): Option[] {
   if (row !== 'standard' && row !== 'frontier') return options;
-  const routers: Option[] = [];
-  const rest: { option: Option; index: number }[] = [];
-  options.forEach((option, index) => {
-    if (option.phantomAi && (option.label === 'phantom' || option.label === 'phantom:free' || option.label === 'phantom:zdr')) routers.push(option);
-    else rest.push({ option, index });
-  });
+  const rest = options.map((option, index) => ({ option, index }));
   rest.sort((a, b) => tierSortScore(a.option, row) - tierSortScore(b.option, row) || a.index - b.index);
-  return [...routers, ...rest.map((item) => item.option)];
+  return rest.map((item) => item.option);
 }
 
 function withPrice(option: Option, price: number | undefined): Option {
@@ -279,25 +246,10 @@ function withPrice(option: Option, price: number | undefined): Option {
   return option;
 }
 
-function phantomOption(account: string, providerLabel: string, model: ModelEntry, price?: number): Option {
-  const router = phantomRouterName(model.id);
-  const tags = [...(model.zdr ? ['ZDR'] : []), ...(model.free ? ['free'] : [])];
-  return withPrice(
-    {
-      value: `${account}:${model.id}`,
-      label: router,
-      hint: [providerLabel, ...(Object.hasOwn(ROUTER_HINTS, router) ? [ROUTER_HINTS[router]] : tags)].join(' · '),
-      phantomAi: { zdr: model.zdr === true, free: model.free === true },
-    },
-    model.free ? 0 : price,
-  );
-}
-
 export async function loadModelOptions(env: Env, providers: Provider[]): Promise<ModelOptions> {
   const catalog = loadCatalog(env);
   const connected = providers.filter((p) => p.state.ready);
   const lists = await Promise.all(connected.map((p) => listModels(p.name, p.account, env)));
-  const routers: Option[] = [];
   const options: Option[] = [];
   const problems: string[] = [];
   lists.forEach((list, k) => {
@@ -307,12 +259,7 @@ export async function loadModelOptions(env: Env, providers: Provider[]): Promise
       return;
     }
     const listed = list.models.filter((m) => !m.hidden);
-    if (list.kind !== PHANTOM_AI.provider) {
-      options.push(...listed.map((m) => withPrice({ value: `${list.account}:${m.id}`, label: m.id, hint: name }, priceForModel(catalog, list.kind, m.id))));
-      return;
-    }
-    routers.push(...phantomRouterIds.flatMap((id) => listed.filter((m) => m.id === id).map((m) => phantomOption(list.account, name, m))));
-    options.push(...listed.filter((m) => !phantomRouterIds.includes(m.id)).map((m) => phantomOption(list.account, name, m, priceForModel(catalog, PHANTOM_AI.provider, m.id))));
+    options.push(...listed.map((m) => withPrice({ value: `${list.account}:${m.id}`, label: m.id, hint: name }, priceForModel(catalog, list.kind, m.id))));
   });
-  return { status: 'ready', options: [...routers, ...options], problems };
+  return { status: 'ready', options, problems };
 }

@@ -4,11 +4,13 @@ import { appendFileSync, mkdirSync } from 'node:fs';
 import { tenv, cli, cleanDirs, type Env } from '../helpers/env.ts';
 import { BASE, json } from '../helpers/fetch.ts';
 import { tracesFolder } from '../../src/local/traces.mts';
+import { saveMadeKey } from '../helpers/old-keys.ts';
 
 type Message = { role?: string; content?: unknown };
 type Asked = { url: string; key: string | null; session: string | null; messages: Message[]; sensitivity: string };
 
 let asked: Asked[] = [];
+let keysMade = 0;
 let answer: ((question: Asked) => Response) | null = null;
 
 function fakeServerTier(question: Asked, held: Set<string>): { tier: string; reason: string } {
@@ -25,10 +27,15 @@ function fakeServerTier(question: Asked, held: Set<string>): { tier: string; rea
 const realFetch = globalThis.fetch;
 beforeEach(() => {
   asked = [];
+  keysMade = 0;
   answer = null;
   const held = new Set<string>();
   globalThis.fetch = (async (input: string | URL, init: RequestInit = {}) => {
     const url = String(input);
+    if (url === `${BASE}/cli-keys` && init.method === 'POST') {
+      keysMade++;
+      return json({ api_key: 'sk-phantom-made' }, 201);
+    }
     if (url !== `${BASE}/tier` || init.method !== 'POST') throw new Error(`replay called ${url}`);
     const headers = new Headers(init.headers);
     const body = JSON.parse(String(init.body)) as { messages: Message[]; sensitivity: string };
@@ -77,7 +84,8 @@ function saveTraces(env: Env, lines: { at: string; run: string }[]): void {
 }
 
 function withTraces(lines: Array<{ at: string; run: string } & Record<string, unknown>> = FIXTURE, extra: Env = {}): Env {
-  const env = tenv({ PHANTOM_API_KEY: 'sk-phantom-test', ...extra });
+  const env = tenv(extra);
+  saveMadeKey(env, 'sk-phantom-test');
   saveTraces(env, lines);
   return env;
 }
@@ -94,20 +102,20 @@ describe('phantom replay', () => {
     expect(sessions.size).toBe(6);
   });
 
-  it('without a Phantom key: stops and says to sign in, before asking anything', async () => {
+  it('without a Phantom key: makes one once, on first use, and asks every tier on it', async () => {
     const env = tenv();
     saveTraces(env, FIXTURE);
     const r = await cli(['replay', '--json'], env);
-    expect(r.error().code).toBe('replay_no_key');
-    expect(r.err).toContain('phantom login');
-    expect(asked).toEqual([]);
+    expect(r.code, r.err).toBe(0);
+    expect(keysMade).toBe(1);
+    expect(new Set(asked.map((a) => a.key))).toEqual(new Set(['Bearer sk-phantom-made']));
   });
 
   it("stops at the first request Phantom's server doesn't answer, instead of counting Frontier picks it never made", async () => {
     answer = () => json({ error: 'invalid_key' }, 401);
     const r = await cli(['replay', '--json'], withTraces());
     expect(r.code).not.toBe(0);
-    expect(r.err).toContain('Phantom AI refused the Phantom key (HTTP 401). Run phantom doctor to check it, then phantom login.');
+    expect(r.err).toContain("Phantom AI refused this computer's Phantom key (HTTP 401), so phantom makes a new one on the next try.");
     expect(asked).toHaveLength(2);
   });
 
@@ -183,9 +191,10 @@ describe('phantom replay', () => {
   });
 
   it('with no traces: says where traces are saved and how to turn saving on, and exits 0', async () => {
-    const env = tenv({ PHANTOM_API_KEY: 'sk-phantom-test' });
+    const env = tenv();
     const r = await cli(['replay', '--json'], env);
     expect(r.code).toBe(0);
+    expect(keysMade).toBe(0);
     expect(r.json()).toMatchObject({ traces: 0, changed: [] });
     expect((await cli(['replay', '--table'], env)).out).toContain('phantom settings --improve-ai-model on');
   });

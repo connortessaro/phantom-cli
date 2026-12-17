@@ -6,11 +6,10 @@ import { stateDir, type Env } from '../core/state.mts';
 import { colorOn, paint, type Paint } from '../core/style.mts';
 import { loadCatalog } from '../catalog/catalog.mts';
 import { AGENTS, ROUTES_HERE, onPath } from '../agents/command.mts';
-import { phantomProviderCredential } from '../agents/phantom-key.mts';
 import { readSession } from '../chatgpt/session.mts';
 import { sessionProblem } from '../local/chatgpt-plan.mts';
 import { phantomKeyState } from '../local/command.mts';
-import { CHATGPT_PLAN, PHANTOM_AI, accountLabel } from '../local/accounts.mts';
+import { CHATGPT_PLAN, accountLabel } from '../local/accounts.mts';
 import { MOVE_ASIDE, TIERS, TIER_NAME, hasTiers, isPlanAccount, localConfigPath, readLocalSettings, type LocalConfig } from '../local/config.mts';
 import { describeSource, keyRow, keyRowText, shown } from '../local/keys.mts';
 import { checkService, shortCommit, type ServiceState } from './status.mts';
@@ -152,20 +151,6 @@ function chatgptChecks(env: Env, config: LocalConfig): Check[] {
   }
 }
 
-function phantomAiChecks(env: Env, config: LocalConfig): Check[] {
-  const phantomAccounts = Object.entries(config.accounts).filter(([, account]) => account.provider === PHANTOM_AI.provider).map(([name]) => name);
-  if (phantomAccounts.length === 0) return [];
-  const used = phantomAccounts.map((name) => tiersUsing(config, name)).find((text) => text.startsWith('used')) ?? 'not used by a tier';
-  const name = PHANTOM_AI.label;
-  if (phantomProviderCredential(env)) return [ok('phantom-ai', 'Signed in to Phantom AI with phantom login.', { name, line: `signed in with phantom login · ${used}` })];
-  const problem = used.startsWith('used') ? fail : warn;
-  const keyInEnv = env.PHANTOM_API_KEY ? 'PHANTOM_API_KEY' : env.PHANTOM_KEY_NAME ? 'PHANTOM_KEY_NAME' : null;
-  if (keyInEnv) {
-    return [problem('phantom-ai', `A tier on Phantom AI answers 503 until you run phantom login: the key in ${keyInEnv} picks tiers but does not sign in this account.`, { name, line: `not signed in: ${keyInEnv} picks tiers but does not sign in this account · ${used}`, fix: 'phantom login' })];
-  }
-  return [problem('phantom-ai', 'A tier on Phantom AI answers 503 until you run phantom login.', { name, line: `not signed in · ${used}`, fix: 'phantom login' })];
-}
-
 function agentsCheck(installed: (bin: string) => boolean): Check {
   const rows = ROUTES_HERE.map((agent) => ({ name: AGENTS[agent].name, installed: installed(AGENTS[agent].bin) }));
   const found = rows.filter((row) => row.installed).map((row) => row.name);
@@ -178,13 +163,9 @@ function agentsCheck(installed: (bin: string) => boolean): Check {
 
 function phantomKeyCheck(env: Env): Check {
   const state = phantomKeyState(env);
-  if (state.found) return ok('phantom-key', 'A Phantom key is set (it is never shown).', { name: 'Sign-in', line: 'Phantom AI key set, never shown' });
-  if (state.problem) return warn('phantom-key', state.problem, { name: 'Sign-in', line: state.problem.replace(/\.$/, '') });
-  return warn('phantom-key', 'No Phantom key, so phantom on this computer picks Frontier for every request, and an agent started with --server asks you to sign in first. Run phantom login, or set PHANTOM_API_KEY.', {
-    name: 'Sign-in',
-    line: 'not signed in to Phantom AI, so every step goes to Frontier',
-    fix: 'phantom login',
-  });
+  if (state.saved) return ok('phantom-key', 'This computer has a Phantom key (it is never shown).', { name: 'Phantom key', line: 'saved, never shown' });
+  if (state.problem) return warn('phantom-key', `${state.problem} phantom makes a new key when it next asks Phantom AI for a tier.`, { name: 'Phantom key', line: state.problem.replace(/\.$/, '') });
+  return ok('phantom-key', 'No Phantom key yet. phantom makes one, with no account, the first time it asks Phantom AI for a tier.', { name: 'Phantom key', line: 'none yet, made on first use' });
 }
 
 async function serverCheck(baseUrl: string | undefined): Promise<Check> {
@@ -206,7 +187,7 @@ async function runChecks(env: Env, baseUrl: string | undefined, versions: { node
     nodeCheck(versions),
     stateFolderCheck(env),
     local.check,
-    ...(local.config ? [...keyChecks(env, local.config), ...chatgptChecks(env, local.config), ...phantomAiChecks(env, local.config)] : []),
+    ...(local.config ? [...keyChecks(env, local.config), ...chatgptChecks(env, local.config)] : []),
     agentsCheck(installed),
     phantomKeyCheck(env),
     await serverCheck(baseUrl),

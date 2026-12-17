@@ -1,46 +1,65 @@
 import { describe, expect, it } from 'vitest';
-import { movePicker, pickerView, type PickerFocus } from '../../src/workspace/picker.mts';
-import { SCOPES } from '../../src/workspace/scope.mts';
+import { highlightedIn, movePicker, pickerHints, pickerView, type PickerFocus } from '../../src/workspace/picker.mts';
 
 const catalog = Array.from({ length: 12 }, (_, index) => ({
   label: 'model-' + index,
-  value: 'phantom:model-' + index,
-  phantomAi: { free: Boolean(index & 1), zdr: Boolean(index & 2) },
+  value: 'gw:model-' + index,
 }));
 
-describe('Gateway filtering', () => {
-  for (const scope of SCOPES) {
-    it.each(Array.from({ length: catalog.length + 1 }, (_, size) => size))(
-      'search under ' + scope + ' respects the filter for a catalog of size %i',
-      (size) => {
-        const options = catalog.slice(0, size);
-        const focus: PickerFocus = { option: null, filter: '', scope };
-        for (const model of catalog) {
-          const next = movePicker(focus, { text: model.label }, options, [], null);
-          const visible = pickerView(options, [], next.focus).models;
-          const eligible = options.filter(
-            (candidate) =>
-              candidate.label.includes(model.label) &&
-              (scope === 'phantom' || (scope === 'phantom:free' ? candidate.phantomAi.free : candidate.phantomAi.zdr)),
-          );
-          expect(visible).toEqual(eligible);
-        }
-      },
-    );
-  }
+const START: PickerFocus = { option: null, filter: '', account: undefined };
+
+describe('searching the model picker', () => {
+  it.each(Array.from({ length: catalog.length + 1 }, (_, size) => size))('shows exactly the models whose name holds the search, for a catalog of size %i', (size) => {
+    const options = catalog.slice(0, size);
+    for (const model of catalog) {
+      const next = movePicker(START, { text: model.label }, options, [], null);
+      const visible = pickerView(options, [], next.focus).models;
+      expect(visible).toEqual(options.filter((candidate) => candidate.label.includes(model.label)));
+    }
+  });
+
+  it('highlights the model whose name the search spells out, not only the first match', () => {
+    const next = movePicker(START, { text: 'model-1' }, catalog, [], null);
+    expect(next.focus.option).toBe('gw:model-1');
+    const longer = movePicker(next.focus, { text: '1' }, catalog, [], null);
+    expect(longer.focus.option).toBe('gw:model-11');
+  });
+
+  it('drops control characters from what the user types, and backspace takes one character off', () => {
+    const typed = movePicker(START, { text: 'mo\x1bdel-2\x7f' }, catalog, [], null);
+    expect(typed.focus.filter).toBe('model-2');
+    expect(movePicker(typed.focus, { key: 'backspace' }, catalog, [], null).focus.filter).toBe('model-');
+  });
 });
 
 describe('the provider list counts what the filter shows', () => {
-  it.each(SCOPES)('the Gateway group under %s counts exactly the models that scope lists', (scope) => {
-    const view = pickerView(catalog, [], { option: null, filter: '', scope });
-    const gateway = view.accounts.find((group) => group.gateway);
-    const listed = catalog.filter((model) => scope === 'phantom' || (scope === 'phantom:free' ? model.phantomAi.free : model.phantomAi.zdr));
-    expect(gateway?.models).toEqual(listed);
-    expect(view.models).toEqual(listed);
+  it('each group lists exactly the models the search matches', () => {
+    const options = [...catalog, { label: 'glm-5.4', value: 'zai:glm-5.4' }];
+    const view = pickerView(options, [], { ...START, filter: 'model-1' });
+    expect(view.accounts.map((group) => [group.account, group.models.map((model) => model.label)])).toEqual([
+      ['gw', ['model-1', 'model-10', 'model-11']],
+      ['zai', []],
+    ]);
+    expect(view.models).toEqual(view.accounts[0].models);
   });
 
-  it('counts a search and a scope together', () => {
-    const view = pickerView(catalog, [], { option: null, filter: 'model-1', scope: 'phantom:free' });
-    expect(view.accounts[0].models.map((model) => model.label)).toEqual(['model-1', 'model-11']);
+  it('a group with matches comes before a group with none', () => {
+    const options = [{ label: 'a-model', value: 'alpha:a-model' }, { label: 'z-model', value: 'zeta:z-model' }];
+    expect(pickerView(options, [], { ...START, filter: 'z-' }).accounts.map((group) => group.account)).toEqual(['zeta', 'alpha']);
+  });
+});
+
+describe('highlightedIn', () => {
+  it('keeps the highlighted model while it is listed, else falls to the first, else null', () => {
+    expect(highlightedIn(catalog, 'gw:model-3')).toBe('gw:model-3');
+    expect(highlightedIn(catalog, 'gw:gone')).toBe('gw:model-0');
+    expect(highlightedIn([], 'gw:model-3')).toBeNull();
+  });
+});
+
+describe('pickerHints', () => {
+  it('names the keys for the models list and for the provider list', () => {
+    expect(pickerHints(START, 'save')).toBe('← providers  ↑↓ move  ↵ save  esc close');
+    expect(pickerHints({ ...START, browsingProviders: true }, 'save')).toBe('↑↓ provider  → models  esc close');
   });
 });

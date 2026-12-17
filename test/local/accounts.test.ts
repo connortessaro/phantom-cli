@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { loadCatalog, parseCatalog } from '../../src/catalog/catalog.mts';
-import { chatCompletionsUrl, howToConnect, modelProblem, phantomModelAfterAccount, phantomRouterName, phantomRouterNamed, splitTarget } from '../../src/local/accounts.mts';
+import { chatCompletionsUrl, howToConnect, modelProblem, splitTarget } from '../../src/local/accounts.mts';
 import { PROVIDER_GROUPS } from '../helpers/catalog.ts';
 import { tenv } from '../helpers/env.ts';
 
@@ -67,48 +67,19 @@ describe('chatCompletionsUrl: where the relay sends a target', () => {
   });
 });
 
-describe('the Phantom AI router names', () => {
-  it('phantom, phantom:free and phantom:zdr name the three routers, the ids read as themselves, and any other model keeps its id', () => {
-    expect(phantomRouterName('phantom')).toBe('phantom');
-    expect(phantomRouterName('phantom:free')).toBe('phantom:free');
-    expect(phantomRouterName('phantom:private')).toBe('phantom:zdr');
-    expect(phantomRouterName('anthropic/claude-haiku-5.5')).toBe('anthropic/claude-haiku-5.5');
-    expect(phantomRouterName('phantom:zdr')).toBe('phantom:zdr');
-    expect(phantomRouterNamed('phantom:zdr')).toBe('phantom:private');
-    expect(phantomRouterNamed('phantom:private')).toBe('phantom:private');
-  });
-
-  it('the ids and names a phantom before the rename saved read as the new ones', () => {
-    expect(phantomRouterName('phantom-1')).toBe('phantom');
-    expect(phantomRouterName('phantom-1:free')).toBe('phantom:free');
-    expect(phantomRouterName('phantom-1:private')).toBe('phantom:zdr');
-    expect(phantomRouterNamed('phantom-1')).toBe('phantom');
-    expect(phantomRouterNamed('phantom-1:free')).toBe('phantom:free');
-    expect(phantomRouterNamed('phantom-1:private')).toBe('phantom:private');
-    expect(phantomRouterNamed('PHANTOM-1:PRIVATE')).toBe('phantom:private');
-    expect(phantomRouterNamed('phantom-1:zdr')).toBeUndefined();
-  });
-
-  it('what follows a Phantom AI account name is nothing, free or zdr for a router, and otherwise a model id as typed', () => {
-    expect(phantomModelAfterAccount('')).toBe('phantom');
-    expect(phantomModelAfterAccount('free')).toBe('phantom:free');
-    expect(phantomModelAfterAccount('zdr')).toBe('phantom:private');
-    expect(phantomModelAfterAccount('phantom:free')).toBe('phantom:free');
-    expect(phantomModelAfterAccount('private')).toBe('private');
-  });
-
+describe('typed targets', () => {
   it('an account:model splits at its first colon, a bare name has no model, and a colon at either end is no target', () => {
     expect(splitTarget('zai:glm-5.4')).toEqual({ name: 'zai', model: 'glm-5.4' });
-    expect(splitTarget('phantom:phantom:free')).toEqual({ name: 'phantom', model: 'phantom:free' });
-    expect(splitTarget('phantom')).toEqual({ name: 'phantom', model: '' });
-    expect(splitTarget(':free')).toBeNull();
-    expect(splitTarget('phantom:')).toBeNull();
+    expect(splitTarget('gateway:openai/gpt-5.5:thinking')).toEqual({ name: 'gateway', model: 'openai/gpt-5.5:thinking' });
+    expect(splitTarget('zai')).toEqual({ name: 'zai', model: '' });
+    expect(splitTarget(':glm-5.4')).toBeNull();
+    expect(splitTarget('zai:')).toBeNull();
   });
 
-  it('a Phantom AI model is a router id or a vendor/model id, and the problem names the three short names', () => {
-    expect(modelProblem('phantom', 'phantom:private')).toBeNull();
-    expect(modelProblem('phantom', 'anthropic/claude-haiku-5.5')).toBeNull();
-    expect(modelProblem('phantom', 'phantom:zdr')).toBe('use phantom, phantom:free, phantom:zdr or a vendor/model id for Phantom AI');
-    expect(modelProblem('zai-coding-plan', 'phantom:zdr')).toBeNull();
+  it('a model id is anything but a key pasted where the model belongs, and phantom is no longer an account', () => {
+    expect(modelProblem('glm-5.4')).toBeNull();
+    expect(modelProblem('phantom:zdr')).toBeNull();
+    expect(modelProblem('sk-' + 'a'.repeat(40))).toBe('that looks like a key, not a model id');
+    expect(howToConnect(CATALOG, 'phantom')).toEqual({ by: 'nothing-yet', why: 'not-in-catalog' });
   });
 });

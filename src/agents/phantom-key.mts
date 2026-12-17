@@ -1,52 +1,24 @@
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, rmSync } from 'node:fs';
-import { die } from '../core/errors.mts';
-import { apiBase, DEFAULT_BASE_URL } from '../core/request.mts';
+import { CliError } from '../core/errors.mts';
+import { answerError, apiBase, DEFAULT_BASE_URL, fetchAnswer } from '../core/request.mts';
 import { stateDir, writePrivate, type Env } from '../core/state.mts';
 import { readSecret, removeSecret, writeSecret } from '../core/secrets.mts';
-import { phantomRouterNamed } from '../local/accounts.mts';
 
 export const PHANTOM_KEY_PREFIX = 'sk-phantom-';
 
-const KEY_NAME = /^[a-z0-9][a-z0-9_-]{0,31}$/i;
+export const CLI_KEYS_PATH = '/cli-keys';
+
+const MAKE_KEY_TIMEOUT_MS = 5_000;
 
 export function keyPath(env: Env): string {
   return path.join(stateDir(env), 'key');
 }
 
-export function namedKeyPath(env: Env, name: string): string {
-  if (!KEY_NAME.test(name)) die(`Key names use letters, numbers, - and _ (up to 32): ${name}`);
-  return path.join(stateDir(env), 'keys', name);
-}
-
-export function keyId(key: string): string {
-  return createHash('sha256').update(key.trim()).digest('hex').slice(0, 12);
-}
-
-export type PhantomKey = { key: string; from: 'PHANTOM_KEY_NAME' | 'PHANTOM_API_KEY' | 'phantom login' };
-
 const siteOf = (baseUrl: string | undefined) => new URL(apiBase(baseUrl)).origin;
 
-export function resolveApiKey(env: Env, baseUrl = env.PHANTOM_BASE_URL): PhantomKey | null {
-  if (env.PHANTOM_KEY_NAME) return { key: readNamedKey(env, env.PHANTOM_KEY_NAME), from: 'PHANTOM_KEY_NAME' };
-  if (env.PHANTOM_API_KEY) return { key: env.PHANTOM_API_KEY, from: 'PHANTOM_API_KEY' };
-  const key = savedPhantomKey(env);
-  if (!key) return null;
-  const issuedBy = keyOrigin(env, key);
-  const site = siteOf(baseUrl);
-  if (issuedBy !== site) {
-    die(`The key phantom login saved was issued by ${issuedBy}, and PHANTOM_BASE_URL points at ${site}, so phantom won't send it there. Run phantom logout, then phantom login, to sign in to ${site}, or pass a key for it in PHANTOM_API_KEY.`, 'key_origin_mismatch');
-  }
-  return { key, from: 'phantom login' };
-}
-
-export function phantomKeyNotice(env: Env, found: PhantomKey | null): string | null {
-  if (!found || found.from === 'phantom login' || !existsSync(keyPath(env))) return null;
-  return `phantom uses the key in ${found.from}, not the one phantom login saved.`;
-}
-
-function savedPhantomKey(env: Env): string | null {
+function keyOnDisk(env: Env): string | null {
   const file = keyPath(env);
   if (!existsSync(file)) return null;
   return readSecret(env, file).trim() || null;
@@ -62,37 +34,43 @@ function keyOriginPath(env: Env, key: string): string {
   return path.join(stateDir(env), 'local', 'key-origins', fingerprint);
 }
 
-export function phantomProviderCredential(env: Env, baseUrl = env.PHANTOM_BASE_URL): string | null {
-  const key = savedPhantomKey(env);
-  if (!key?.startsWith(PHANTOM_KEY_PREFIX)) return null;
-  return keyOrigin(env, key) === siteOf(baseUrl) ? key : null;
+/** The Phantom key saved for the site PHANTOM_BASE_URL names, or null. A key goes only to the site that made it. */
+export function savedPhantomKey(env: Env, baseUrl = env.PHANTOM_BASE_URL): string | null {
+  const key = keyOnDisk(env);
+  return key?.startsWith(PHANTOM_KEY_PREFIX) && keyOrigin(env, key) === siteOf(baseUrl) ? key : null;
 }
 
-export function savePhantomSignIn(env: Env, key: string, baseUrl: string | undefined): void {
+/**
+ * This computer's Phantom key, which asks Phantom for each tier and shares Improve AI model traces: the saved one,
+ * else one Phantom makes now with no account (POST /v1/cli-keys), saved for next time.
+ */
+export async function phantomKey(env: Env, baseUrl = env.PHANTOM_BASE_URL): Promise<string> {
+  const saved = savedPhantomKey(env, baseUrl);
+  if (saved) return saved;
+  const { res, answer } = await fetchAnswer(`${apiBase(baseUrl)}${CLI_KEYS_PATH}`, { method: 'POST' }, `POST ${CLI_KEYS_PATH}`, MAKE_KEY_TIMEOUT_MS);
+  if (!res.ok) throw answerError(res.status, answer);
+  const key = (answer.json as { api_key?: unknown } | null)?.api_key;
+  if (typeof key !== 'string' || !key.startsWith(PHANTOM_KEY_PREFIX)) throw new CliError('Phantom answered without a key.', 'cli_key_answer_invalid');
+  savePhantomKey(env, key, baseUrl);
+  return key;
+}
+
+/** Saves `key` as this computer's Phantom key for the site PHANTOM_BASE_URL names, in place of any other. */
+export function savePhantomKey(env: Env, key: string, baseUrl = env.PHANTOM_BASE_URL): void {
+  forgetPhantomKey(env);
   writePrivate(env, keyOriginPath(env, key), siteOf(baseUrl) + '\n');
   writeSecret(env, keyPath(env), key);
 }
 
-export function forgetPhantomSignIn(env: Env): boolean {
-  const file = keyPath(env);
-  if (!existsSync(file)) return false;
-  const key = savedPhantomKey(env);
-  removeSecret(file);
+/** This computer's Phantom key: `get` makes one when none is saved, and `refused` forgets one Phantom no longer takes. */
+export type PhantomKeySource = { get: () => Promise<string>; refused: () => void };
+
+export const phantomKeySource = (env: Env): PhantomKeySource => ({ get: () => phantomKey(env), refused: () => forgetPhantomKey(env) });
+
+/** Forgets the saved key, so the next {@link phantomKey} makes a new one. */
+export function forgetPhantomKey(env: Env): void {
+  const key = keyOnDisk(env);
+  if (key === null && !existsSync(keyPath(env))) return;
+  removeSecret(keyPath(env));
   if (key) rmSync(keyOriginPath(env, key), { force: true });
-  return true;
-}
-
-export function readNamedKey(env: Env, name: string): string {
-  const file = namedKeyPath(env, name);
-  if (!existsSync(file)) die(`No saved key named ${name}. Set PHANTOM_API_KEY instead.`, 'no_key');
-  return readSecret(env, file).trim();
-}
-
-export function startModel(env: Env): string {
-  try {
-    const saved = readFileSync(path.join(stateDir(env), 'model'), 'utf-8').trim();
-    return (saved && phantomRouterNamed(saved)) || saved || 'phantom';
-  } catch {
-    return 'phantom';
-  }
 }

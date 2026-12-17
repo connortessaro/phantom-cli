@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { existsSync, readFileSync, rmSync } from 'node:fs';
-import { resolveApiKey } from '../agents/phantom-key.mts';
+import { savedPhantomKey } from '../agents/phantom-key.mts';
+import { CLAIMS } from '../core/claims.mts';
 import { die } from '../core/errors.mts';
 import { out, type CommandInput } from '../core/helpers.mts';
 import { request } from '../core/request.mts';
@@ -43,22 +44,22 @@ export function improveAiModelSaved(env: Env): boolean {
   }
 }
 
-export const NEEDS_PHANTOM_SIGN_IN = 'Improve AI model shares traces under your Phantom sign-in, and there is none. Run phantom login, then turn it on again.';
+const { retentionDays } = CLAIMS.improveAiModel;
 
 export function improveAiModelText(on: boolean, tracesFolder: string): string {
   if (!on) {
     return [
       'Improve AI model off. phantom shares nothing more with Phantom AI, from now on, and the next phantom pi saves no prompts or answers.',
-      'What you already shared stays on Phantom\'s servers for up to 90 days. Delete it now with phantom settings shared-traces delete.',
+      `What you already shared stays on Phantom's servers for up to ${retentionDays} days. Delete it now with phantom settings shared-traces delete.`,
       `Traces saved on this computer stay in ${tracesFolder} until you delete them with rm -r ${tracesFolder}`,
     ].join('\n');
   }
   return [
     'Improve AI model on. From the next phantom pi, opencode, claude or codex, phantom shares with Phantom AI the full prompt and',
     'the full answer of every request: your messages, your code and tool output, and the model\'s reply. Keys and common token',
-    'patterns are removed on this computer first. Requests on phantom:zdr or a ZDR model are never shared. Each command you run',
-    'also sends its name, this CLI\'s version and your system. Phantom keeps what you share on its servers for 90 days and uses it',
-    `to improve Phantom's routing and models. A copy stays on this computer, in ${tracesFolder}.`,
+    'patterns are removed on this computer first. Each command you run also sends its name, this CLI\'s version and your system.',
+    `Phantom keeps what you share on its servers for ${retentionDays} days and uses it to improve Phantom's routing and models.`,
+    `A copy stays on this computer, in ${tracesFolder}.`,
     'Turn it off with phantom settings --improve-ai-model off, and delete what you shared with phantom settings shared-traces delete.',
     'DO_NOT_TRACK=1 stops all sharing, whatever this setting says.',
   ].join('\n');
@@ -67,7 +68,7 @@ export function improveAiModelText(on: boolean, tracesFolder: string): string {
 export function improveAiModelAsk(tracesFolder: string): string[] {
   return [
     "Phantom would share the full prompt and answer of every request your agents make: your messages, code, tool output and the model's reply. Keys and common token patterns are removed on this computer first.",
-    `Phantom keeps it for 90 days to improve its routing and models. Requests on phantom:zdr or a ZDR model are never shared. Each command also sends its name, this CLI's version and your system. A copy stays in ${tracesFolder}.`,
+    `Phantom keeps it for ${retentionDays} days to improve its routing and models. Each command also sends its name, this CLI's version and your system. A copy stays in ${tracesFolder}.`,
     'Turn it off any time in Settings or with phantom settings --improve-ai-model off. Delete what you shared with phantom settings shared-traces delete. DO_NOT_TRACK=1 stops all sharing.',
   ];
 }
@@ -76,9 +77,9 @@ export async function sharedTracesCommand(input: CommandInput): Promise<number> 
   const { env, argv, io } = input;
   const words = argv.slice(2).filter((word) => !word.startsWith('-'));
   if (words.length !== 1 || words[0] !== 'delete') die('phantom settings shared-traces takes delete: phantom settings shared-traces delete.', 'config_usage');
-  const phantomKey = resolveApiKey(env);
-  if (!phantomKey) die('Deleting what you shared needs your Phantom sign-in. Run phantom login, then try again.', 'phantom_key_missing');
-  const answer = await request<{ deleted_trace_count?: unknown }>('DELETE', IMPROVE_AI_MODEL_TRACES_PATH, phantomKey.key, undefined, env.PHANTOM_BASE_URL);
+  const phantomKey = savedPhantomKey(env);
+  if (!phantomKey) die('This computer has no Phantom key, so it has shared nothing to delete.', 'phantom_key_missing');
+  const answer = await request<{ deleted_trace_count?: unknown }>('DELETE', IMPROVE_AI_MODEL_TRACES_PATH, phantomKey, undefined, env.PHANTOM_BASE_URL);
   const deletedTraceCount = answer.deleted_trace_count;
   if (typeof deletedTraceCount !== 'number') die('Phantom AI answered the delete in an unexpected format, so phantom cannot say what it deleted. Try again in a minute.', 'unexpected_answer');
   const stillOn = improveAiModelSaved(env);

@@ -7,7 +7,7 @@ import { SENSITIVITIES, type Sensitivity } from '../local/config.mts';
 import { CHECKBOX_ROW, providerOfTarget, targetLabel } from './data.mts';
 import { Buttons, Notice, Rule, cut } from './parts.tsx';
 import { ModelPicker } from './model-picker.tsx';
-import { canTurnOnImproveAiModel, rowValue, tierOptions, type ModelTierRow, type SettingsRow, type WorkspaceState } from './step.mts';
+import { rowValue, tierOptions, type ModelTierRow, type SettingsRow, type WorkspaceState } from './step.mts';
 
 const isTarget = (row: SettingsRow): row is ModelTierRow => row === 'standard' || row === 'frontier';
 
@@ -37,11 +37,8 @@ export const ROW_HELP: Record<Exclude<SettingsRow, 'sensitivity'>, string> = {
   'improve-ai-model': "Improve AI model: share prompts and answers, with keys and token patterns removed, to improve Phantom's routing and models.",
 };
 
-const NEEDS_SIGN_IN_HELP = 'Improve AI model: needs a Phantom sign-in first. Open Providers (or run phantom login).';
-
 function rowHelp(state: WorkspaceState, row: SettingsRow): string {
   if (row === 'sensitivity') return SENSITIVITY_HELP[rowValue(state, row) as Sensitivity];
-  if (row === CHECKBOX_ROW && rowValue(state, row) === 'off' && !canTurnOnImproveAiModel(state)) return NEEDS_SIGN_IN_HELP;
   return ROW_HELP[row];
 }
 
@@ -103,12 +100,11 @@ export function RoutingTab({ state, width }: { state: WorkspaceState; width: num
         );
       } else if (row === 'log' || row === CHECKBOX_ROW) {
         const checked = rowValue(state, row) === 'on';
-        const blocked = row === CHECKBOX_ROW && !checked && !canTurnOnImproveAiModel(state);
-        const note = row === 'log' ? 'saved on this computer for Report' : blocked ? 'needs a Phantom sign-in' : '';
+        const note = row === 'log' ? 'saved on this computer for Report' : '';
         value = (
           <Text>
             <Text bold color={checked ? 'accent' : 'muted'}>{checked ? '[✓] On' : '[ ] Off'}</Text>
-            {note ? <Text color={blocked ? 'warn' : 'muted'}>{`   ${note}`}</Text> : null}
+            {note ? <Text color="muted">{`   ${note}`}</Text> : null}
           </Text>
         );
       } else {
@@ -227,8 +223,7 @@ export function RoutingTab({ state, width }: { state: WorkspaceState; width: num
               }
               if (row === 'log' || row === CHECKBOX_ROW) {
                 const checked = rowValue(state, row) === 'on';
-                const blocked = row === CHECKBOX_ROW && !checked && !canTurnOnImproveAiModel(state);
-                const note = row === 'log' ? 'saved locally for Report' : blocked ? 'needs a Phantom sign-in' : '';
+                const note = row === 'log' ? 'saved locally for Report' : '';
                 return (
                   <Text key={row} {...rowStyle(on)}>
                     {marker(on)}
@@ -238,7 +233,7 @@ export function RoutingTab({ state, width }: { state: WorkspaceState; width: num
                     <Text bold={on} color={on ? 'accentBright' : checked ? 'text' : 'muted'}>
                       {ROW_NAMES[row]}
                     </Text>
-                    {note ? <Text color={blocked ? 'warn' : 'muted'}>{`  ${note}`}</Text> : null}
+                    {note ? <Text color="muted">{`  ${note}`}</Text> : null}
                   </Text>
                 );
               }

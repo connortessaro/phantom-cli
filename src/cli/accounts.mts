@@ -1,9 +1,8 @@
 import { existsSync } from 'node:fs';
 import type { Env } from '../core/state.mts';
-import { keyPath, phantomProviderCredential } from '../agents/phantom-key.mts';
 import { readSession } from '../chatgpt/session.mts';
 import { loadCatalog } from '../catalog/catalog.mts';
-import { BUILT_IN_NAMES, CHATGPT_PLAN, PHANTOM_AI, howToConnect, providerHost, providerLabel, providerNamed } from '../local/accounts.mts';
+import { BUILT_IN_NAMES, CHATGPT_PLAN, howToConnect, providerHost, providerLabel, providerNamed } from '../local/accounts.mts';
 import { NOTHING_SAVED, TIERS, TIER_NAME, hasTiers, isPlanAccount, localConfigPath, readLocalSettings, type Account, type KeySource, type LocalConfig, type LocalSettings, type Tier } from '../local/config.mts';
 import { keyRow, shown } from '../local/keys.mts';
 import { readRequests } from '../local/report.mts';
@@ -49,12 +48,6 @@ export function readAccounts(env: Env, config: LocalSettings | null, now = Date.
     const tiers = tiersOf(settings, name);
     const requests = logged ? recent.filter((r) => r.account === name).length : null;
     const head = { name, kind: account.provider, label: providerLabel(catalog, account.provider), tiers, usedBy: usedBy(settings, name), requests, source: null, host: null, problem: null };
-    if (account.provider === PHANTOM_AI.provider) {
-      const signedIn = Boolean(phantomProviderCredential(env));
-      const hasKey = existsSync(keyPath(env));
-      const state: AccountState = signedIn ? { ready: true, word: 'signed in' } : { ready: false, word: 'not signed in' };
-      return { ...head, state, from: signedIn ? 'browser sign-in' : null, hasKey };
-    }
     if (isPlanAccount(account)) {
       const state: AccountState =
         session.kind === 'signed-out' ? { ready: false, word: 'not signed in' } : session.kind === 'plan-off' ? { ready: false, word: 'plan use off' } : { ready: true, word: 'signed in' };
@@ -70,7 +63,6 @@ export const cut = (text: string, width: number) => (text.length <= width ? text
 
 export function accountStillNeeds(a: AccountView): string | null {
   if (a.state.ready) return null;
-  if (a.kind === PHANTOM_AI.provider) return 'needs sign-in';
   if (a.kind !== CHATGPT_PLAN.provider) return 'needs a key';
   return a.state.word === 'plan use off' ? 'needs plan use allowed' : 'needs sign-in';
 }
@@ -82,7 +74,7 @@ export function routingNeeds(accounts: AccountView[]): string[] {
   });
 }
 
-const ALWAYS_LISTED = ['chatgpt', 'zai', 'gateway', 'phantom'];
+const ALWAYS_LISTED = ['chatgpt', 'zai', 'gateway'];
 
 export const OFFERED_KEY_ACCOUNTS = ['zai', 'zai-api', 'gateway', 'openrouter', 'anthropic', 'openai', 'deepseek'];
 
@@ -123,13 +115,8 @@ function readProviders(env: Env, config: LocalSettings, now: number): Provider[]
   for (const name of ALWAYS_LISTED) {
     const provider = BUILT_IN_NAMES[name];
     if (Object.values(config.accounts).some((a) => a.provider === provider)) continue;
-    let listedAs = name;
-    if (provider === PHANTOM_AI.provider) {
-      for (let suffix = 2; Object.hasOwn(accounts, listedAs); suffix++) listedAs = `${name}-${suffix}`;
-    } else if (Object.hasOwn(accounts, name)) {
-      continue;
-    }
-    accounts[listedAs] = provider === CHATGPT_PLAN.provider ? { provider, signIn: { plan: 'chatgpt' } } : provider === PHANTOM_AI.provider ? { provider, signIn: { plan: 'phantom' } } : { provider, signIn: shellSource(env, provider, accounts), host: providerHost(loadCatalog(env), provider) };
+    if (Object.hasOwn(accounts, name)) continue;
+    accounts[name] = provider === CHATGPT_PLAN.provider ? { provider, signIn: { plan: 'chatgpt' } } : { provider, signIn: shellSource(env, provider, accounts), host: providerHost(loadCatalog(env), provider) };
   }
   Object.assign(accounts, foundInShell(env, accounts));
   return readAccounts(env, { ...config, accounts }, now)

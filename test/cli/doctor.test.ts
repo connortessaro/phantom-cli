@@ -4,7 +4,9 @@ import path from 'node:path';
 import { nodeCheck } from '../../src/cli/doctor.mts';
 import { PLAN_SCOPE, saveCredentials, type Credentials } from '../../src/chatgpt/session.mts';
 import { localConfigPath, writeLocalConfig, type LocalConfig } from '../../src/local/config.mts';
-import { savePhantomSignIn } from '../../src/agents/phantom-key.mts';
+import { keyPath } from '../../src/agents/phantom-key.mts';
+import { keychain } from '../../src/core/secrets.mts';
+import { saveMadeKey } from '../helpers/old-keys.ts';
 import { STARTER } from '../helpers/fixtures.ts';
 import { BASE, calls, json, stubFetch } from '../helpers/fetch.ts';
 import { cleanDirs, cli, tenv, type Env } from '../helpers/env.ts';
@@ -30,9 +32,17 @@ function serverUp() {
   });
 }
 
-function healthyEnv(extra: Env = {}): Env {
-  const env = tenv({ AI_GATEWAY_API_KEY: GATEWAY_KEY, PHANTOM_API_KEY: 'sk-phantom-doctor-test', ...extra });
+const PHANTOM_KEY = 'sk-phantom-doctor-test';
+
+function noPhantomKeyEnv(extra: Env = {}): Env {
+  const env = tenv({ AI_GATEWAY_API_KEY: GATEWAY_KEY, ...extra });
   writeLocalConfig(env, STARTER);
+  return env;
+}
+
+function healthyEnv(extra: Env = {}): Env {
+  const env = noPhantomKeyEnv(extra);
+  saveMadeKey(env, PHANTOM_KEY);
   return env;
 }
 
@@ -82,12 +92,13 @@ describe('phantom doctor', () => {
     expect(r.report.checks.map((c) => c.id)).toEqual(['runtime', 'state-folder', 'local-json', 'key:gateway', 'agents', 'phantom-key', 'server']);
     expect(r.report.checks.filter((c) => c.state !== 'ok')).toEqual([]);
     expect(r.out + r.err).not.toContain(GATEWAY_KEY);
-    expect(r.out + r.err).not.toContain('sk-phantom-doctor-test');
+    expect(r.out + r.err).not.toContain(PHANTOM_KEY);
   });
 
   it('prints one line per check at a terminal, passing or not', async () => {
     serverUp();
-    const env = healthyEnv({ AI_GATEWAY_API_KEY: undefined, PHANTOM_API_KEY: undefined });
+    const env = noPhantomKeyEnv({ AI_GATEWAY_API_KEY: undefined });
+    installed.bins = new Set();
     const jsonRun = await doctor(env);
     expect(new Set(jsonRun.report.checks.map((c) => c.state))).toEqual(new Set(['ok', 'warn', 'fail']));
     const tableRun = await cli(['doctor', '--table'], env);
@@ -99,14 +110,12 @@ describe('phantom doctor', () => {
 
   it('says what a problem means for routing, and puts the command that fixes it on its own line under it', async () => {
     serverUp();
-    const env = healthyEnv({ AI_GATEWAY_API_KEY: undefined, PHANTOM_API_KEY: undefined });
+    const env = noPhantomKeyEnv({ AI_GATEWAY_API_KEY: undefined });
     const lines = (await cli(['doctor', '--table'], env)).out.split('\n');
     const gateway = lines.findIndex((line) => line.startsWith('  ✗ Vercel AI Gateway'));
     expect(lines[gateway]).toMatch(/no key: .* · used by Standard and Frontier$/);
     expect(lines[gateway + 1]).toMatch(/^ {4} +phantom settings key set gateway$/);
-    const signIn = lines.findIndex((line) => line.startsWith('  ! Sign-in'));
-    expect(lines[signIn]).toContain('every step goes to Frontier');
-    expect(lines[signIn + 1].trim()).toBe('phantom login');
+    expect(lines.find((line) => line.startsWith('  ✓ Phantom key'))).toMatch(/none yet, made on first use$/);
     expect(lines.find((line) => line.startsWith('  ✓ Agents'))).toContain('pi, OpenCode, Claude Code, Codex');
     const healthy = (await cli(['doctor', '--table'], healthyEnv())).out.trimEnd().split('\n');
     expect(healthy.at(-1)).toBe('  No problems.');
@@ -174,9 +183,10 @@ describe('phantom doctor', () => {
 
   it('passes the state folder check before phantom has saved anything', async () => {
     serverUp();
-    const r = await doctor(tenv({ PHANTOM_API_KEY: 'sk-phantom-doctor-test' }));
+    const r = await doctor(tenv());
     expect(r.state('state-folder')).toBe('ok');
     expect(r.state('local-json')).toBe('warn');
+    expect(r.state('phantom-key')).toBe('ok');
     expect(r.code).toBe(0);
   });
 
@@ -265,11 +275,27 @@ describe('phantom doctor', () => {
     expect(r.code).toBe(0);
   });
 
-  it('warns when there is no Phantom key', async () => {
+  it('passes with no Phantom key yet, since phantom makes one on first use', async () => {
     serverUp();
-    const r = await doctor(healthyEnv({ PHANTOM_API_KEY: undefined }));
-    expect(r.state('phantom-key')).toBe('warn');
+    const r = await doctor(noPhantomKeyEnv());
+    expect(r.state('phantom-key')).toBe('ok');
+    expect(r.report.checks.find((c) => c.id === 'phantom-key')!.message).toContain('phantom makes one, with no account, the first time it asks Phantom AI for a tier');
     expect(r.code).toBe(0);
+  });
+
+  it('says a saved Phantom key is saved without printing it, and only warns when it cannot be read', async () => {
+    serverUp();
+    const env = healthyEnv();
+    const saved = await doctor(env);
+    expect(saved.state('phantom-key')).toBe('ok');
+    expect(saved.out).not.toContain(PHANTOM_KEY);
+    writeFileSync(keyPath(env), 'pai-keychain:gone\n', { mode: 0o600 });
+    const getItem = vi.spyOn(keychain, 'get').mockReturnValue(null);
+    const unreadable = await doctor(env);
+    getItem.mockRestore();
+    expect(unreadable.state('phantom-key')).toBe('warn');
+    expect(unreadable.report.checks.find((c) => c.id === 'phantom-key')!.message).toMatch(/could not be read.*phantom makes a new key when it next asks Phantom AI for a tier\./s);
+    expect(unreadable.code).toBe(0);
   });
 
   it('only warns when offline, and still prints every other check', async () => {
@@ -282,23 +308,6 @@ describe('phantom doctor', () => {
     expect(r.state('key:gateway')).toBe('ok');
   });
 
-  it('fails a tier on Phantom AI without phantom login, and says PHANTOM_API_KEY does not sign it in', async () => {
-    serverUp();
-    const env = healthyEnv({ PHANTOM_KEYCHAIN: '0' });
-    writeLocalConfig(env, { ...STARTER, accounts: { ...STARTER.accounts, phantom: { provider: 'phantom', signIn: { plan: 'phantom' } } }, tiers: { ...STARTER.tiers, standard: { account: 'phantom', model: 'phantom:free' } } });
-    const r = await doctor(env);
-    expect(r.code).toBe(1);
-    expect(r.state('phantom-ai')).toBe('fail');
-    expect(r.report.checks.find((c) => c.id === 'phantom-ai')!.message).toContain('PHANTOM_API_KEY picks tiers but does not sign in this account');
-    const table = (await cli(['doctor', '--table'], env)).out;
-    expect(table).toMatch(/✗ Phantom AI +not signed in: PHANTOM_API_KEY picks tiers but does not sign in this account · used by Standard\n +phantom login\n/);
-    expect(table).not.toContain('sk-phantom-doctor-test');
-    savePhantomSignIn(env, 'sk-phantom-saved-placeholder', env.PHANTOM_BASE_URL);
-    const signedIn = await doctor(env);
-    expect(signedIn.state('phantom-ai')).toBe('ok');
-    expect(signedIn.code).toBe(0);
-  });
-
   it('only warns when Phantom AI is down', async () => {
     stubFetch((url) => (url.endsWith('/api/health') ? json({ status: 'degraded', error: 'The database did not answer.' }, 503) : json({ commit: null })));
     const r = await doctor(healthyEnv());
@@ -308,7 +317,7 @@ describe('phantom doctor', () => {
 
   it('fails on a PHANTOM_BASE_URL phantom refuses to send keys to', async () => {
     const fetched = serverUp();
-    const r = await doctor(healthyEnv({ PHANTOM_BASE_URL: 'http://localhost:3000/v1' }));
+    const r = await doctor(noPhantomKeyEnv({ PHANTOM_BASE_URL: 'http://localhost:3000/v1' }));
     expect(r.code).toBe(1);
     expect(r.state('server')).toBe('fail');
     expect(fetched).not.toHaveBeenCalled();

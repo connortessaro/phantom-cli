@@ -46,13 +46,13 @@ export function ResultBox({ result }: { result: CommandResult }) {
 
 const SHORTCUTS: readonly (readonly [keys: string, what: string])[] = [
   ['tab  shift+tab', 'Next and previous tab: Agent, Providers, Settings, Report. ← → switch tabs too, except where they choose an option.'],
-  ['← →', 'Choose the Report range, a button, or a model filter (All, Free, ZDR) when one is highlighted.'],
+  ['← →', 'Choose the Report range or a button when one is highlighted.'],
   ['↑ ↓', 'Move up and down within a tab, a list or a picker.'],
   ['↵  space', 'Open a picker, start an agent, press a button, or change the highlighted setting. ↵ or space cycles Sensitivity.'],
   ['1-4', 'Start that coding agent from the Agent tab.'],
   ['/  a', 'Filter providers. Add a provider.'],
   ['c  k  x', 'On Providers: connect with a key or sign in, use a Keychain item, remove a saved key (it asks first).'],
-  ['m  f', 'Choose models for a provider. Browse Phantom AI free models.'],
+  ['m', 'Choose models for a provider.'],
   ['ctrl+k', 'While typing a key: switch between pasting a key and naming a Keychain item.'],
   ['esc  r  q', 'Esc closes this help, or goes back to Agent. With help closed, r reloads and q quits.'],
 ];
@@ -174,7 +174,7 @@ export function Workspace({ env, runCommand, installed = onPath, initialTab = 'a
       case 'start-oauth': {
         const controller = new AbortController();
         oauthAbort.current = controller;
-        const argv = effect.kind === 'phantom' ? ['login'] : ['settings', 'chatgpt', 'login'];
+        const argv = ['settings', 'chatgpt', 'login'];
         let seen = '';
         const res = await captureCommand(runCommand, argv, {
           signal: controller.signal,
@@ -246,7 +246,7 @@ export function Workspace({ env, runCommand, installed = onPath, initialTab = 'a
   const topPad = state.tab === 'agent' || state.focus.at === 'help' ? 0 : state.size.rows >= 24 ? 1 : 0;
   return (
     <Window env={env} size={state.size}>
-      <TabBar tab={state.tab} keyFound={state.data.phantomKeyFound} width={width} />
+      <TabBar tab={state.tab} width={width} />
       <Box flexDirection="column" flexGrow={1} flexShrink={1} overflowY="hidden" paddingTop={topPad}>
         {state.focus.at === 'help' ? (
           <HelpOverlay />
@@ -254,11 +254,6 @@ export function Workspace({ env, runCommand, installed = onPath, initialTab = 'a
           <Notice title="local.json does not read" color="warn">
             <Text>{state.data.problem}</Text>
             <Text color="muted">Fix or delete it, then press r.</Text>
-          </Notice>
-        ) : state.focus.at === 'sign-in-before-launch' ? (
-          <Notice title={`Sign in to start ${state.focus.name}`} color="accent">
-            <Text>Phantom uses your account to choose a model for each step.</Text>
-            <Text color="muted">Approve the matching code in your browser to continue.</Text>
           </Notice>
         ) : state.tab === 'agent' ? (
           <AgentsTab data={state.data} focused={focusedRow} width={width} rows={state.size.rows} />

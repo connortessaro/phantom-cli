@@ -1,8 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import type { Env } from '../core/state.mts';
-import { die } from '../core/errors.mts';
 import { apiBase } from '../core/request.mts';
-import { phantomKeyNotice, resolveApiKey } from '../agents/phantom-key.mts';
+import { phantomKeySource } from '../agents/phantom-key.mts';
 import { readLocalConfig, type LocalConfig, type Sensitivity, type Tier } from './config.mts';
 import { imageReadersFor } from './models.mts';
 import { askPhantomForTier, phantomPicker, type AskForTier, type Picker, type TierPick } from './decide.mts';
@@ -34,11 +33,7 @@ function accountsToday(env: Env): LocalConfig['accounts'] {
 
 export async function replay(opts: { env: Env; since: Date | null; sensitivity: Sensitivity | null; maxMoveUpTokens: number; warn: (line: string) => void }): Promise<ReplayReport> {
   const { env } = opts;
-  const phantomKey = resolveApiKey(env);
-  if (!phantomKey) die('phantom replay asks Phantom AI for each tier again, so it needs a Phantom key. Run phantom login, or set PHANTOM_API_KEY.', 'replay_no_key');
-  const notice = phantomKeyNotice(env, phantomKey);
-  if (notice) opts.warn(notice);
-  const askPhantom = askPhantomForTier(phantomKey.key, apiBase(env.PHANTOM_BASE_URL));
+  const askPhantom = askPhantomForTier(phantomKeySource(env), apiBase(env.PHANTOM_BASE_URL));
   let firstFailure: unknown = null;
   const askForTier: AskForTier = async (...question) => {
     try {
