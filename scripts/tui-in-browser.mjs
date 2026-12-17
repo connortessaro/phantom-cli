@@ -64,10 +64,14 @@ function copySeedFolder(seedFolder, targetFolder) {
   }
 }
 
-export function createIsolatedFolders(seedStateFolder) {
+function requireSeedFolder(seedStateFolder) {
   if (seedStateFolder && !statSync(seedStateFolder, { throwIfNoEntry: false })?.isDirectory()) {
     throw new Error(`--seed-state-dir must be an existing folder, got "${seedStateFolder}".`);
   }
+}
+
+export function createIsolatedFolders(seedStateFolder) {
+  requireSeedFolder(seedStateFolder);
   const rootDirectory = mkdtempSync(path.join(tmpdir(), "phantom-tui-in-browser-"));
   const homeDirectory = path.join(rootDirectory, "home");
   const stateDirectory = path.join(rootDirectory, "state");
@@ -97,6 +101,7 @@ function runTuiInBrowser() {
     },
   });
   const port = parsePort(values.port);
+  requireSeedFolder(values["seed-state-dir"]);
   const executablePath = process.env.PATH ?? "";
   const ttydPath = findExecutable("ttyd", executablePath);
   if (!ttydPath) throw new Error("ttyd is not installed. Run: brew install ttyd");
