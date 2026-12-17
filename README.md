@@ -12,7 +12,7 @@
 curl -fsSL https://phantom.codes/install | sh
 ```
 
-This installs one file, `phantom`, in `~/.local/bin` on macOS or Linux (arm64 or x64), after checking it against the release's SHA-256 checksum. Set `PHANTOM_INSTALL_DIR` to install somewhere else, or `PHANTOM_VERSION` to pin a release.
+[`install.sh`](install.sh) installs one file, `phantom`, in `~/.local/bin` on macOS or Linux (arm64 or x64), after checking it against the release's SHA-256 checksum. Set `PHANTOM_INSTALL_DIR` to install somewhere else, or `PHANTOM_VERSION` to pin a release.
 
 ## Quick start
 
