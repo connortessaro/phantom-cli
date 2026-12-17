@@ -1,0 +1,103 @@
+import { describe, it, expect } from 'vitest';
+import { agentSession, isHelperAgent } from '../../src/local/agent-headers.mts';
+
+const codexTurn = (metadata: unknown) => ({ 'x-codex-turn-metadata': JSON.stringify(metadata) });
+
+describe('agent headers', () => {
+  const helper = (entries: Record<string, string>) => isHelperAgent(new Headers(entries));
+
+  describe('isHelperAgent: Claude Code', () => {
+    it('reads x-claude-code-agent-id as a helper: Claude Code sends it only from helper agents', () => {
+      expect(helper({ 'x-claude-code-session-id': 'session-1', 'x-claude-code-agent-id': 'agent-1' })).toBe(true);
+    });
+
+    it('reads the main agent, which sends only its session id, as no helper', () => {
+      expect(helper({ 'x-claude-code-session-id': 'session-1' })).toBe(false);
+    });
+
+    it('reads a blank agent id as no helper', () => {
+      expect(helper({ 'x-claude-code-agent-id': '  ' })).toBe(false);
+    });
+  });
+
+  describe('isHelperAgent: Codex', () => {
+    it.each(['collab_spawn', 'thread_spawn', 'review'])('reads the work kind %s as a helper', (kind) => {
+      expect(helper(codexTurn({ subagent_kind: kind }))).toBe(true);
+      expect(helper({ 'x-openai-subagent': kind })).toBe(true);
+    });
+
+    it.each(['compact', 'memory_consolidation'])('reads the upkeep kind %s as no helper: it routes as usual', (kind) => {
+      expect(helper(codexTurn({ subagent_kind: kind }))).toBe(false);
+      expect(helper({ 'x-openai-subagent': kind })).toBe(false);
+    });
+
+    it("lets the turn metadata's kind win over x-openai-subagent", () => {
+      expect(helper({ ...codexTurn({ subagent_kind: 'compact' }), 'x-openai-subagent': 'review' })).toBe(false);
+    });
+
+    it('reads a child thread with no kind as a helper, but only with a parent thread', () => {
+      expect(helper(codexTurn({ thread_source: 'subagent', parent_thread_id: 'thread-0' }))).toBe(true);
+      expect(helper({ ...codexTurn({ thread_source: 'subagent' }), 'x-codex-parent-thread-id': 'thread-0' })).toBe(true);
+      expect(helper(codexTurn({ thread_source: 'subagent' }))).toBe(false);
+      expect(helper(codexTurn({ parent_thread_id: 'thread-0' }))).toBe(false);
+    });
+
+    it('reads turn metadata that is not a JSON object as no helper', () => {
+      expect(helper({ 'x-codex-turn-metadata': '{' })).toBe(false);
+      expect(helper({ 'x-codex-turn-metadata': '"collab_spawn"' })).toBe(false);
+      expect(helper({ 'x-codex-turn-metadata': 'null' })).toBe(false);
+      expect(helper(codexTurn({ subagent_kind: 7 }))).toBe(false);
+    });
+
+    it('reads values in the turn metadata trimmed, and a blank one as missing', () => {
+      expect(helper(codexTurn({ subagent_kind: ' review ' }))).toBe(true);
+      expect(helper(codexTurn({ subagent_kind: ' ', thread_source: 'subagent', parent_thread_id: 'thread-0' }))).toBe(true);
+      expect(helper(codexTurn({ thread_source: 'subagent', parent_thread_id: '  ' }))).toBe(false);
+    });
+  });
+
+  describe('isHelperAgent: OpenCode', () => {
+    it("reads x-opencode-parent-session-id as a helper: OpenCode sends it only from a subagent's child session", () => {
+      expect(helper({ 'x-opencode-session': 'ses_1', 'x-opencode-session-id': 'ses_2', 'x-opencode-parent-session-id': 'ses_1' })).toBe(true);
+    });
+
+    it('reads the main agent, which sends only its session ids, as no helper', () => {
+      expect(helper({ 'x-opencode-session': 'ses_1', 'x-opencode-session-id': 'ses_1', 'x-session-affinity': 'ses_1' })).toBe(false);
+    });
+
+    it('reads a blank parent session as no helper', () => {
+      expect(helper({ 'x-opencode-parent-session-id': ' ' })).toBe(false);
+    });
+  });
+
+  describe('isHelperAgent: anything else', () => {
+    it('reads a request with none of these headers as no helper', () => {
+      expect(helper({})).toBe(false);
+      expect(helper({ 'x-phantom-session': 'refund-bug' })).toBe(false);
+    });
+  });
+
+  describe('agentSession', () => {
+    const session = (entries: Record<string, string>) => agentSession(new Headers(entries));
+
+    it('uses x-phantom-session when the caller names a session', () => {
+      expect(session({ 'x-phantom-session': 'refund-bug', 'x-claude-code-session-id': 'claude-1' })).toBe('refund-bug');
+    });
+
+    it("uses Claude Code's own session id when x-phantom-session is missing or blank", () => {
+      expect(session({ 'x-claude-code-session-id': 'claude-1' })).toBe('claude-1');
+      expect(session({ 'x-phantom-session': ' ', 'x-claude-code-session-id': 'claude-1' })).toBe('claude-1');
+    });
+
+    it("uses OpenCode's x-opencode-session, the session the person started, which its subagents send too", () => {
+      expect(session({ 'x-opencode-session': 'ses_1', 'x-opencode-session-id': 'ses_2' })).toBe('ses_1');
+      expect(session({ 'x-phantom-session': 'refund-bug', 'x-opencode-session': 'ses_1' })).toBe('refund-bug');
+      expect(session({ 'x-opencode-session': ' ' })).toBeNull();
+    });
+
+    it('has no session when no header has a value', () => {
+      expect(session({})).toBeNull();
+      expect(session({ 'x-claude-code-session-id': '  ' })).toBeNull();
+    });
+  });
+});
