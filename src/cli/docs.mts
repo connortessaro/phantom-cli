@@ -1,4 +1,3 @@
-// docs: `phantom docs`: opens Phantom's getting-started page in the browser at a terminal, and prints the link. Without a terminal it only prints the link
 import { openUrl, out, type CommandInput } from '../core/helpers.mts';
 
 export const DOCS_URL = 'https://phantom.codes/start';

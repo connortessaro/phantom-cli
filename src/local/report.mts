@@ -1,4 +1,3 @@
-// docs: `phantom report`: reads requests.jsonl and requests.1.jsonl and sums up what phantom on this computer did, optionally since a time: requests by tier, by account and model with tokens and timings, reasons, tasks that ran on Frontier from the start, moved up to it partway or came back down and failures. Counts the log lines it couldn't read, which `phantom report` (command.mts) says on stderr
 import { existsSync, readFileSync } from 'node:fs';
 import { die } from '../core/errors.mts';
 import type { Env } from '../core/state.mts';

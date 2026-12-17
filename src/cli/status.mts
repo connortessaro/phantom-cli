@@ -1,4 +1,3 @@
-// docs: `phantom status`: asks Phantom AI's /api/health and /api/version (web/app/api/health/route.ts and web/app/api/version/route.ts) at PHANTOM_BASE_URL's site, with no key, and prints one line: up with its commit, or why not. Exits 1 when it is down or can't be reached. `checkService` is the same check `phantom doctor` runs
 import { CliError } from '../core/errors.mts';
 import { out, type CommandInput } from '../core/helpers.mts';
 import { apiBase, apiError, fetchAnswer, type Answer } from '../core/request.mts';

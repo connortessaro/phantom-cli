@@ -1,4 +1,3 @@
-// docs: The usage chart on the settings workspace's Home tab, drawn as plain lines so it is tested without Ink: `hourlyRequests` counts the request log's last day into one column per clock hour, split by tier; `stackColumn` turns a column into whole cells per tier plus an eighth-block cap; `usageChart` draws the legend, the stacked columns across the whole width, a scale on the left and the hours under them, or nothing when fewer than MIN_CHART_ROWS rows are free
 // Ported from ramp-public/ramp-cli (MIT, see cli/THIRD_PARTY_NOTICES.md): src/ramp_cli/router_ui/chart.py and the MIN_CHART_ROWS rule in widgets.py and tabs/home.py
 import { TIERS, TIER_NAME, type Tier } from '../local/config.mts';
 import type { RequestRecord } from '../local/request-log.mts';

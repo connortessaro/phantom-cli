@@ -1,4 +1,3 @@
-// docs: `phantom mcp` run as a real process (src/phantom.mts mcp), spoken to over its stdin and stdout the way an agent does: both the older initialize handshake and the newer server/discover opening get the tool list, stdout carries only protocol messages, and the process exits when the agent closes stdin. With no saved management session it exits 1 without a byte on stdout
 import { spawn } from 'node:child_process';
 import { chmodSync, writeFileSync } from 'node:fs';
 import path from 'node:path';

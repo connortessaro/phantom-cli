@@ -1,4 +1,3 @@
-// docs: `run()`, the CLI's one entry: reads the command line, opens the agent picker for `phantom` alone and the settings workspace for `phantom settings` alone at a terminal (`config` is its older second name, left out of the help), loading Ink only then, prints help, refuses an unknown command or a flag missing from a non-agent command's usage, and hands everything else to the command's handler in commands.mts. A run typed in the shell (not one the picker or the workspace runs for a choice) also sends its command's name while Improve AI model is on (telemetry.mts), and waits for that send before it returns
 import { VERSION } from '../core/version.mts';
 import { nodeTrustWarning } from '../core/node-trust.mts';
 import { die } from '../core/errors.mts';

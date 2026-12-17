@@ -1,4 +1,3 @@
-// docs: Calls to Phantom's server: `apiBase` (the PHANTOM_BASE_URL it is given, https only, or phantom.codes), `request` with a Bearer key and a 30-second deadline, `fetchAnswer`, and the sentences for its error answers and for a network that won't connect
 import { PhantomApiError, die } from './errors.mts';
 
 export const DEFAULT_BASE_URL = 'https://phantom.codes/v1';

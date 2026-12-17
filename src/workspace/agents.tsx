@@ -1,4 +1,3 @@
-// docs: The Agents tab of the settings workspace: pi, OpenCode, Claude Code and Codex, whether each is installed, and that phantom routes them on this computer once local.json is saved. Before that, and when local.json does not read, Enter does not start one. A coding agent found on PATH is listed under them, and Enter leaves it there
 import { Box, Text } from './colors.tsx';
 import type { AgentRow } from './data.mts';
 import { Table } from './parts.tsx';

@@ -1,4 +1,3 @@
-// docs: `phantom --help`: what phantom is for, every command grouped under START, SET UP, CHECK and MORE (cyan at a terminal), the flags, what it saves on this computer (the request log, and traces only while Improve AI model is on), what Improve AI model shares then, and phantom's own environment variables and DO_NOT_TRACK (ENV_VARS). Each command's own usage is in commands.mts
 import { DEFAULT_BASE_URL } from '../core/request.mts';
 import { paint, type Paint } from '../core/style.mts';
 

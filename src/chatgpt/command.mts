@@ -1,4 +1,3 @@
-// docs: `phantom settings chatgpt login` and `logout`: Sign in with ChatGPT in the browser (PKCE and a loopback callback on 127.0.0.1), so a tier on the ChatGPT plan (phantom on this computer) and `phantom codex --server`'s openai/ models run on the user's ChatGPT plan
 import { createServer } from 'node:http';
 import { createHash, randomBytes } from 'node:crypto';
 import type { AddressInfo } from 'node:net';

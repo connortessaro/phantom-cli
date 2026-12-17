@@ -1,4 +1,3 @@
-// docs: `phantom mcp`, which serves the Phantom dashboard's controls to an agent over the Model Context Protocol. The server lives in @phantomcodes/mcp and is loaded only when the command runs, because loading it adds about 40 milliseconds to the start of every other phantom command
 import type { CommandInput } from '../core/helpers.mts';
 import { CliError } from '../core/errors.mts';
 

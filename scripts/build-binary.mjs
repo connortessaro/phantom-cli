@@ -1,4 +1,3 @@
-// docs: Compiles the phantom binary for this computer with bun build --compile. Writes dist-binary/phantom-<system>-<cpu>.
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';

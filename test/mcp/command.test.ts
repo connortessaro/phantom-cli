@@ -1,4 +1,3 @@
-// docs: `phantom mcp` as the CLI runs it: with no saved management session it stops before serving and tells the person to sign in again
 import { afterEach, describe, expect, it } from 'vitest';
 import { cleanDirs, cli, tenv } from '../helpers/env.ts';
 

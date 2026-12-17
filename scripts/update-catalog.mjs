@@ -1,4 +1,3 @@
-// docs: Writes src/catalog/snapshot.mts, the catalog built into the CLI: fetches models.dev's v2 catalog (CATALOG_URL in src/catalog/catalog.mts) with a plain GET, keeps only the providers, models and fields phantom reads (`trimCatalog`), and saves it gzipped, in base64. Prints how many providers fall in each `howToConnect` group (src/local/accounts.mts): a key, the ChatGPT sign-in, a plan phantom can't sign in to yet, no Chat Completions, or a placeholder in the base URL. Refuses a catalog that parses to fewer than MIN_PROVIDERS providers. Each CLI release runs `node scripts/update-catalog.mjs` in cli/ before the version bump
 import { writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -21,10 +20,8 @@ if (providers < MIN_PROVIDERS) {
   console.error(`models.dev's catalog parsed to ${providers} providers, fewer than ${MIN_PROVIDERS}; the snapshot is unchanged.`);
   process.exit(1);
 }
-const day = new Date().toISOString().slice(0, 10);
 const base64 = gzipSync(JSON.stringify(trimmed), { level: 9 }).toString('base64');
 const source = [
-  `// docs: models.dev's catalog as fetched on ${day}, ${providers} providers and ${models} models, trimmed to what phantom reads, gzipped and in base64. scripts/update-catalog.mjs writes this file; never edit it by hand`,
   `export const SNAPSHOT = '${base64}';`,
   '',
 ].join('\n');

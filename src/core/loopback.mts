@@ -1,4 +1,3 @@
-// docs: What phantom's two servers on 127.0.0.1 share (the phantom router in local/server.mts and the agent proxy in agents/proxy.mts): the run token an agent gets, the check that a request is addressed to 127.0.0.1 or localhost on the server's port, comes from no web page and carries that token (as a Bearer token or x-api-key), and reading a request body of at most 32 MB
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import type { IncomingMessage } from 'node:http';
 

@@ -1,4 +1,3 @@
-// docs: The Home tab of the settings workspace: six figures (the Standard and Frontier models, and the last day's requests, tokens, share on Frontier and median latency), each on a card of the surface colour, three across at 120 columns or wider and two across below, with a gap of the ground between cards, and under them the last day's requests per hour stacked by tier (chart.mts) in the rows left, hidden when too few are left
 // Ported from ramp-public/ramp-cli (MIT, see cli/THIRD_PARTY_NOTICES.md): the chart under the figures from src/ramp_cli/router_ui/tabs/home.py
 import { Box, Text, useColorsOn } from './colors.tsx';
 import { MIN_CHART_ROWS, usageChart, type ChartLine, type HourColumn } from './chart.mts';

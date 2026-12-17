@@ -1,4 +1,3 @@
-// docs: What `phantom` alone prints without a terminal (three lines: the agents that route on your own accounts and are on PATH, or that none is, settings, report, under the ghost header when stdout takes colour), and the guess at a mistyped command. Reads no network, so it prints at once, even offline
 import { AGENTS, ROUTES_HERE, onPath } from '../agents/command.mts';
 import { brandHeader } from '../core/brand.mts';
 import type { Env } from '../core/state.mts';

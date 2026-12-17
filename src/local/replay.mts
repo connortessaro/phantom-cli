@@ -1,4 +1,3 @@
-// docs: `phantom replay`: runs the saved traces through this CLI's own tier decision (decide.mts) again, once with the settings each was recorded with (the self-check) and once with changed settings (--sensitivity, --max-move-up-tokens), with no model call. Each replayed pick that isn't a helper's asks Phantom AI for its tier like `phantom pi` does, on the Phantom key: one POST /v1/tier per traced request in each of the two passes, with the trace's messages, which Phantom AI doesn't keep. It stops at the first one Phantom AI doesn't answer. It reads the Gateway's public model list once a run when a task has an image and a tier's Gateway model isn't in models.dev's catalog, to know which models read images, and it reports which requests change tier and the Frontier share before and after
 import { randomBytes } from 'node:crypto';
 import type { Env } from '../core/state.mts';
 import { die } from '../core/errors.mts';

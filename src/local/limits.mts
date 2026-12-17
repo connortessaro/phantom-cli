@@ -1,4 +1,3 @@
-// docs: What phantom on this computer tells the agent when an account answers 429 and phantom won't wait for it: which tier and account hit a limit, when it comes back if the account said so (the reset time in Z.ai's message, a Retry-After, or the ChatGPT plan's usage page, since that plan gives no reset time), and what to do. phantom never moves the tier to another account. It is sent as the error's message, which every agent shows, and as pi's footer notice. Also reads Phantom AI's own error message, which is already in plain words, for that footer
 import { CHATGPT_PLAN } from './accounts.mts';
 import { TIER_NAME, type Tier } from './config.mts';
 import { shown } from './keys.mts';

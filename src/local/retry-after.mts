@@ -1,4 +1,3 @@
-// docs: How phantom on this computer waits when an account asks it to: the answer's `Retry-After` (seconds or a date) as milliseconds, the longest wait it sits through, and a pause that ends early when the agent hangs up
 export const MAX_WAIT_MS = 60_000;
 
 /** An HTTP date as the header's rules allow it (RFC 1123), the only date shape the wait trusts. */

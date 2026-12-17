@@ -1,4 +1,3 @@
-// docs: The request log of phantom on this computer: one JSON line per finished request in <state>/local/requests.jsonl (mode 600), with the run, the phantom version and sensitivity, the tier picked and why, account, model, outcome, the error code, three timings, token counts and the messages' counts (signals), never message text, keys or headers. Past 10 MB the file moves to requests.1.jsonl, replacing the older one
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { appendFile, readFile, rename, stat, unlink } from 'node:fs/promises';

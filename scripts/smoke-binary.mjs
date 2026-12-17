@@ -1,4 +1,3 @@
-// docs: Checks a compiled phantom binary on this computer: its version, that a .env file or a bunfig.toml in the folder it runs in is ignored, and that Phantom's router is not inside it: the file must not hold the add-on's name (`phantom-router.node`) or `connectionrefusederror`, one of the error words in routers/phantom/router/src/tool_signals.rs (ERROR_PATTERNS). That check keeps the router from shipping in the CLI again. Offline. `node scripts/smoke-binary.mjs <file>` smokes that binary, a path relative to the shell's folder; with no file, the one `scripts/build-binary.mjs` wrote, `dist-binary/phantom-<system>-<cpu>`.
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';

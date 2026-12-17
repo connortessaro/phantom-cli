@@ -1,4 +1,3 @@
-// docs: The management session phantom login saves beside the Phantom key: the workspace id and the management token the server returns, with the site that issued them. phantom mcp reads it to manage the workspace the way the dashboard does. It is saved where the key is (the macOS Keychain behind a pointer file, or a mode 600 file) and goes only to the site that issued it. A sign-in from before phantom mcp existed saved none, so it asks for phantom logout and phantom login again
 import path from 'node:path';
 import { existsSync } from 'node:fs';
 import { die } from '../core/errors.mts';

@@ -1,4 +1,3 @@
-// docs: The proxy on 127.0.0.1 between an agent started with --server and Phantom's server: it serves only the run's token (core/loopback.mts), takes a body of up to 32 MB, puts the Phantom key on each request, and for `phantom codex` sends openai/ models to the ChatGPT plan first, telling the user at once (`onPlanSkipped`) each time it skips the plan and Phantom credit pays instead
 import { createServer, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { OVER_BODY_CAP, loopbackRefusal, readCappedBody, type LoopbackRefusal } from '../core/loopback.mts';

@@ -1,4 +1,3 @@
-// docs: Where phantom keeps a saved secret: in the macOS login Keychain behind a pointer file, or, elsewhere or with PHANTOM_KEYCHAIN=0, in the file itself (mode 600, written whole or not at all). A Keychain that refuses a read, a write or a delete stops the command with a message saying how to unlock it, and a file is never left pointing at nothing
 import path from 'node:path';
 import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';

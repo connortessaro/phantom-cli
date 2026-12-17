@@ -1,4 +1,3 @@
-// docs: Translates between the Chat Completions requests phantom on this computer takes and the Responses API the ChatGPT plan speaks: a Chat body to a plan request, the plan's streamed events to Chat chunks or one chat.completion, a plan's whole streamed answer read to its end (readPlan, which the server uses), a plan error to what the router does with that account, and the sentences that tell the person about a refused or missing sign-in. Sends nothing and reads no files
 import { groupLooseTools } from '../agents/proxy.mts';
 
 /**

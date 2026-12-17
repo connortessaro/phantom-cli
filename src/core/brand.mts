@@ -1,4 +1,3 @@
-// docs: The ghost logo (an 11 by 11 pixel map drawn two pixels to a character with half blocks, with a lime edge on its right), the one tagline, and `brandHeader`, which draws the ghost with "phantom", a status at the right and the tagline beside it. Without colour it draws no ghost: "phantom" and the status on one line, the tagline under them
 import type { Paint } from './style.mts';
 
 export const TAGLINE = 'Routes your coding agents to your own accounts.';
