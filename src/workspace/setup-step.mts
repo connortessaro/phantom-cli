@@ -1,4 +1,3 @@
-import { matching } from '../core/pick.mts';
 import type { Env } from '../core/state.mts';
 import { loadCatalog } from '../catalog/catalog.mts';
 import { CHATGPT_PLAN, PHANTOM_AI, howToConnect, providerLabel, providerNamed } from '../local/accounts.mts';
@@ -6,8 +5,9 @@ import { TIERS, TIER_NAME, type Tier } from '../local/config.mts';
 import { OFFERED_KEY_ACCOUNTS, providerName, type Provider } from '../cli/accounts.mts';
 import { isRoutedAgent } from '../agents/found.mts';
 import { onPath, type Agent } from '../agents/command.mts';
-import { readWorkspace, typedTarget, type ModelOptions, type Option, type WorkspaceData } from './data.mts';
-import { FIRST_SCOPE, hasScopes, highlightedIn, inScope, neighbor, type Scope } from './scope.mts';
+import { readWorkspace, type ModelOptions, type Option, type WorkspaceData } from './data.mts';
+import { movePicker, pickerHints, pickerView, type PickerFocus } from './picker.mts';
+import { FIRST_SCOPE } from './scope.mts';
 import { commandLine, resultText, tooSmall, type CommandResult, type Effect, type KeyPress, type NamedKey, type Size } from './step.mts';
 
 export type FoundAccount = { name: string; label: string; detail: string };
@@ -33,7 +33,7 @@ export type SetupFocus =
   | { at: 'nothing' }
   | { at: 'phantom'; choice: PhantomChoice }
   | { at: 'tier'; tier: Tier }
-  | { at: 'dropdown'; tier: Tier; option: string | null; filter: string; scope: Scope }
+  | (PickerFocus & { at: 'dropdown'; tier: Tier })
   | { at: 'agent'; value: string }
   | { at: 'leave'; yes: boolean; back: SetupFocus };
 
@@ -177,10 +177,6 @@ function onPhantom(state: SetupState, focus: Extract<SetupFocus, { at: 'phantom'
 
 export const modelPool = (state: SetupState): Option[] => (state.models.status === 'ready' ? state.models.options : []);
 
-export function modelOptions(state: SetupState, filter: string, scope: Scope = FIRST_SCOPE): Option[] {
-  return matching(modelPool(state).filter((option) => inScope(option, scope)), filter);
-}
-
 function save(state: SetupState): SetupMove {
   const missing = TIERS.filter((tier) => !state.picks[tier]);
   if (missing.length) return stay({ ...state, note: `Choose a model for ${missing.map((tier) => TIER_NAME[tier]).join(' and ')} first.` });
@@ -200,27 +196,12 @@ function onTier(state: SetupState, focus: Extract<SetupFocus, { at: 'tier' }>, p
 }
 
 function onDropdown(state: SetupState, focus: Extract<SetupFocus, { at: 'dropdown' }>, press: KeyPress): SetupMove {
-  const options = modelOptions(state, focus.filter, focus.scope);
-  const index = options.findIndex((o) => o.value === focus.option);
   const choose = (value: string) => at({ ...state, picks: { ...state.picks, [focus.tier]: value }, note: null }, { at: 'tier', tier: focus.tier });
   if (isKey(press, 'escape')) return at(state, { at: 'tier', tier: focus.tier });
   if (isKey(press, 'tab')) return save({ ...state, focus: { at: 'tier', tier: focus.tier } });
   if (isKey(press, 'shift-tab')) return back(state);
-  if (isKey(press, 'left', 'right')) {
-    if (!hasScopes(modelPool(state))) return stay(state);
-    const scope = neighbor(focus.scope, isKey(press, 'left') ? -1 : 1);
-    return at(state, { ...focus, scope, option: highlightedIn(modelOptions(state, focus.filter, scope), focus.option) });
-  }
-  if (isKey(press, 'up')) return options.length ? at(state, { ...focus, option: options[Math.max(0, index - 1)].value }) : stay(state);
-  if (isKey(press, 'down')) return options.length ? at(state, { ...focus, option: options[Math.min(options.length - 1, index + 1)].value }) : stay(state);
-  if (isKey(press, 'enter')) {
-    if (index !== -1) return choose(options[index].value);
-    const target = options.length ? null : typedTarget(focus.filter.trim(), state.data.workspace.providers);
-    return target ? choose(target) : stay(state);
-  }
-  if (!isKey(press, 'backspace') && !('text' in press)) return stay(state);
-  const filter = isKey(press, 'backspace') ? focus.filter.slice(0, -1) : focus.filter + typed(press);
-  return at(state, { ...focus, filter, option: highlightedIn(modelOptions(state, filter, focus.scope), focus.option) });
+  const next = movePicker(focus, press, modelPool(state), state.data.workspace.providers, state.picks[focus.tier]);
+  return next.target ? choose(next.target) : at(state, { ...focus, ...next.focus });
 }
 
 export const agentRows = (data: SetupData): string[] => [...data.agents.map((a) => a.agent), LATER];
@@ -300,7 +281,7 @@ export function setupEffectFailed(state: SetupState, err: unknown): SetupState {
 function withFirstOption(state: SetupState): SetupState {
   const focus = state.focus;
   if (focus.at !== 'dropdown' || focus.option !== null) return state;
-  return { ...state, focus: { ...focus, option: modelOptions(state, focus.filter, focus.scope)[0]?.value ?? null } };
+  return { ...state, focus: { ...focus, option: pickerView(modelPool(state), state.data.workspace.providers, focus).selected } };
 }
 
 export const setupWithModels = (state: SetupState, models: ModelOptions): SetupState => withFirstOption({ ...state, models });
@@ -329,7 +310,7 @@ export function setupHints(state: SetupState): string {
     case 'tier':
       return '↑↓ move  ↵ choose  shift+tab back  tab save routing';
     case 'dropdown':
-      return hasScopes(modelPool(state)) ? 'type to filter  ←→ scope  ↑↓ move  ↵ choose  esc close' : 'type to filter  ↑↓ move  ↵ choose  esc close';
+      return pickerHints(focus, Boolean(pickerView(modelPool(state), state.data.workspace.providers, focus).active?.gateway), 'choose');
     case 'agent':
       return '↑↓ move  ↵ start  esc done';
     case 'leave':

@@ -97,7 +97,7 @@ describe('agents/proxy', () => {
     const down = await realFetch(`${proxy.url}/v1/chat/completions`, { method: 'POST', headers: auth, body: '{}' });
     expect(down.status).toBe(502);
     const { message } = ((await down.json()) as { error: { message: string } }).error;
-    expect(message).toBe('phantom could not reach phantom.test. Check that you are online, then try again.');
+    expect(message).toBe('phantom could not find phantom.test. Check that you are online and that the address is right, then try again.');
   });
 
   it('refuses a body over 32 MB with a 413 and never forwards it', async () => {

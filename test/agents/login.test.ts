@@ -89,7 +89,7 @@ describe('phantom login', () => {
   it('typed at a terminal with no routing yet, offers free models: Enter sets both tiers to them, Esc leaves local.json unwritten', async () => {
     const yes = tenv();
     stubServer([approved]);
-    const r = await finish(cli(['login', '--no-browser', '--table'], yes, { isTTY: true, keys: ['return'] }));
+    const r = await finish(cli(['login', '--no-browser', '--table'], yes, { isTTY: true, keys: ['return', 'escape'] }));
     expect(r.code).toBe(0);
     expect(r.err).toContain('Use free models now?');
     expect(r.out).not.toContain('Choose Phantom AI in phantom settings');
@@ -98,7 +98,7 @@ describe('phantom login', () => {
 
     const later = tenv();
     stubServer([approved]);
-    expect((await finish(cli(['login', '--no-browser', '--table'], later, { isTTY: true, keys: ['escape'] }))).code).toBe(0);
+    expect((await finish(cli(['login', '--no-browser', '--table'], later, { isTTY: true, keys: ['escape', 'escape'] }))).code).toBe(0);
     expect(existsSync(localConfigPath(later))).toBe(false);
 
     const routed = tenv();
@@ -107,6 +107,49 @@ describe('phantom login', () => {
     const kept = await finish(cli(['login', '--no-browser', '--table'], routed, { isTTY: true, keys: ['return'] }));
     expect(kept.err).not.toContain('Use free models now?');
     expect(JSON.parse(readFileSync(localConfigPath(routed), 'utf8')).tiers).toEqual(STARTER.tiers);
+  });
+
+  describe('right after a fresh sign-in at a terminal, the Improve AI model question', () => {
+    const askedWith = async (keys: string[], extra: Record<string, string> = {}) => {
+      const env = tenv(extra);
+      stubServer([approved]);
+      const r = await finish(cli(['login', '--no-browser', '--table'], env, { isTTY: true, keys }));
+      return { env, r, saved: existsSync(localConfigPath(env)) ? JSON.parse(readFileSync(localConfigPath(env), 'utf8')) : null };
+    };
+
+    it('explains what is shared before asking, and Enter turns it on', async () => {
+      const { r, saved } = await askedWith(['escape', 'return']);
+      expect(r.code).toBe(0);
+      const said = r.err.replace(/\s+/g, ' ');
+      expect(said).toContain('Phantom would share the full prompt and answer of every request');
+      expect(said).toContain('Keys and common token patterns are removed on this computer first.');
+      expect(said).toContain('DO_NOT_TRACK=1 stops all sharing.');
+      expect(said.indexOf('DO_NOT_TRACK=1 stops all sharing.')).toBeLessThan(said.indexOf('Turn on Improve AI model?'));
+      expect(saved.improveAiModel).toBe(true);
+      expect(saved.tiers).toBeUndefined();
+    });
+
+    it('Esc leaves it off', async () => {
+      const { saved } = await askedWith(['escape', 'escape']);
+      expect(saved).toBeNull();
+    });
+
+    it('turns on both free models and sharing when both are accepted', async () => {
+      const { saved } = await askedWith(['return', 'return']);
+      expect(saved.improveAiModel).toBe(true);
+      expect(saved.tiers.standard).toEqual({ account: 'phantom', model: 'phantom:free' });
+    });
+
+    it('is never asked when DO_NOT_TRACK is set, because nothing would be shared', async () => {
+      const { r, saved } = await askedWith(['return'], { DO_NOT_TRACK: '1' });
+      expect(r.err).not.toContain('Turn on Improve AI model?');
+      expect(saved.improveAiModel).toBe(false);
+    });
+
+    it('never wraps a line wider than the terminal asked about', async () => {
+      const { r } = await askedWith(['escape', 'escape']);
+      for (const line of r.err.split('\n')) expect(line.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '').length).toBeLessThanOrEqual(120);
+    });
   });
 
   it('shows the link and code, waits for approval, saves the key privately, and prints no key', async () => {

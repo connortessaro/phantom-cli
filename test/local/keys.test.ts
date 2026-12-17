@@ -608,4 +608,24 @@ describe('phantom settings key, for any catalog provider that takes a key', () =
       expect(existsSync(savedKeyFile(env, name)), name).toBe(false);
     }
   });
+
+  it('askKey ignores named keys (f5, end, ctrl-u), refuses multi-line paste, and cancels on ctrl-c', async () => {
+    const { askKey } = await import('../../src/local/keys.mts');
+    const { Cancelled } = await import('../../src/core/pick.mts');
+    const seq = ['a', 'f5', 'end', 'ctrl-u', 'b', 'line1\nline2', 'c', 'return'];
+    let i = 0;
+    const io = {
+      write: () => {},
+      env: kenv(),
+      keys: () => ({ next: async () => seq[i++] ?? 'escape', close: () => {} }),
+    };
+    await expect(askKey(io, 'Key')).resolves.toBe('abc');
+
+    const cancelIo = {
+      write: () => {},
+      env: kenv(),
+      keys: () => ({ next: async () => 'ctrl-c', close: () => {} }),
+    };
+    await expect(askKey(cancelIo, 'Key')).rejects.toBeInstanceOf(Cancelled);
+  });
 });

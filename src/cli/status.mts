@@ -1,6 +1,6 @@
 import { CliError } from '../core/errors.mts';
 import { out, type CommandInput } from '../core/helpers.mts';
-import { apiBase, apiError, fetchAnswer, type Answer } from '../core/request.mts';
+import { apiBase, apiError, explainNetworkError, fetchAnswer, type Answer } from '../core/request.mts';
 
 const STATUS_TIMEOUT_MS = 10_000;
 
@@ -13,14 +13,17 @@ export async function checkService(baseUrl: string | undefined, timeoutMs: numbe
       fetchAnswer(`${url}/api/health`, {}, 'GET /api/health', timeoutMs),
       fetchAnswer(`${url}/api/version`, {}, 'GET /api/version', timeoutMs).catch(() => null),
     ]);
-    if (!health.res.ok) return { up: false, url, reason: downReason(health.res.status, health.answer) };
+    if (!health.res.ok) return { up: false, url, reason: downReason(health.res.status, health.answer, url) };
     return { up: true, url, commit: version?.res.ok ? commitIn(version.answer) : null };
   } catch (err) {
     return { up: false, url, reason: unreachableReason(err, new URL(url).host) };
   }
 }
 
-function downReason(status: number, answer: Answer): string {
+function downReason(status: number, answer: Answer, url: string): string {
+  if (status === 404) {
+    return `Phantom AI did not answer at ${url}/api/health (HTTP 404). Check PHANTOM_BASE_URL.`;
+  }
   const said = answer.kind === 'json' ? apiError(status, answer.json).message : '';
   const detail = said && said !== `HTTP ${status}` ? `: ${said}` : '.';
   return `Phantom AI is down (HTTP ${status})${detail} Wait a few minutes and try again.`;
@@ -28,7 +31,7 @@ function downReason(status: number, answer: Answer): string {
 
 function unreachableReason(err: unknown, host: string): string {
   if (err instanceof CliError) return err.message;
-  return `phantom could not reach ${host} (${err instanceof Error ? err.message : String(err)}). Check that you are online, then try again.`;
+  return explainNetworkError(err, host) ?? `phantom could not reach ${host} (${err instanceof Error ? err.message : String(err)}). Check that you are online, then try again.`;
 }
 
 function commitIn(answer: Answer): string | null {

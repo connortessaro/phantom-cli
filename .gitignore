@@ -2,3 +2,8 @@ node_modules/
 dist/
 dist-binary/
 dist-npm/
+.*.bun-build
+*.tgz
+.DS_Store
+coverage/
+.claude/

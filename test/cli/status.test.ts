@@ -104,6 +104,15 @@ describe('phantom status', () => {
     expect(r.json().reason).toContain('Unable to connect');
   });
 
+  it('says to check PHANTOM_BASE_URL instead of claiming Phantom AI is down when health answers 404', async () => {
+    service(() => new Response('Not Found', { status: 404 }));
+    const r = await cli(['status'], tenv());
+    expect(r.code).toBe(1);
+    expect(r.json().reason).toContain('HTTP 404');
+    expect(r.json().reason).toContain('PHANTOM_BASE_URL');
+    expect(r.json().reason).not.toContain('is down');
+  });
+
   it('refuses a plain http PHANTOM_BASE_URL', async () => {
     const fetched = service(healthy);
     const r = await cli(['status'], tenv({ PHANTOM_BASE_URL: 'http://localhost:3000/v1' }));

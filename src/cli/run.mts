@@ -5,7 +5,7 @@ import { moveOldStateFolder } from '../core/state.mts';
 import { colorOn, fitText, paint } from '../core/style.mts';
 import { handleError, parseFlags, pickIo, type CommandInput, type RunCommand } from '../core/helpers.mts';
 import { closestCommand, startScreen } from './start.mts';
-import { openWorkspace, runPicker } from './app.mts';
+import { openWorkspace } from './app.mts';
 import { COMMANDS, findCommand } from './commands.mts';
 import { helpText } from './help.mts';
 import { sendCliRun } from './telemetry.mts';
@@ -49,7 +49,7 @@ export async function run(
   const own = argv.includes('--') ? argv.slice(0, argv.indexOf('--')) : argv;
   const runCommand: RunCommand = (next, options = {}) => {
     const kept = options.output ? { stdout: options.output, stderr: options.output, columns: undefined } : {};
-    return run(next, env, { ...io, fromMenu: true, ...kept, input: options.input }, node);
+    return run(next, env, { ...io, fromMenu: true, ...kept, input: options.input, signal: options.signal }, node);
   };
   const countRun = (command: string) => (io.fromMenu ? Promise.resolve() : sendCliRun(env, command));
   const pick = pickIo({ io, env });
@@ -60,7 +60,7 @@ export async function run(
     }
     const counted = countRun('picker');
     try {
-      return await runPicker(env, pick, io.stderr, runCommand);
+      return (await openWorkspace(env, runCommand, 'agent')).code;
     } catch (err) {
       return handleError(err, io.stderr, { human: io.isTTY, env });
     } finally {
@@ -68,9 +68,13 @@ export async function run(
     }
   }
   if (own.includes('--help') || own.includes('-h')) {
-    const usage = findCommand(own[0])?.help;
-    io.stdout((usage ?? helpText(paint(env, colorOn(env, io.stdoutIsTTY)))) + '\n');
-    return 0;
+    const first = own[0];
+    const target = first && !first.startsWith('-') ? findCommand(first) : undefined;
+    if (!first || first.startsWith('-') || target) {
+      const usage = target?.help;
+      io.stdout((usage ?? helpText(paint(env, colorOn(env, io.stdoutIsTTY)))) + '\n');
+      return 0;
+    }
   }
 
   let counted: Promise<void> = Promise.resolve();
@@ -86,11 +90,16 @@ export async function run(
       );
     }
     counted = countRun(command.name);
-    if (command.name === 'settings' && own.length === 1 && pick) return (await openWorkspace(env, runCommand)).code;
+    if (command.name === 'settings' && own.length === 1 && pick) return (await openWorkspace(env, runCommand, 'settings')).code;
 
-    const subcommand = argv[1] && !argv[1].startsWith('--') ? argv[1] : undefined;
-    const flags = parseFlags(own.slice(subcommand ? 2 : 1));
+    const subcommand = argv[1] && !argv[1].startsWith('-') ? argv[1] : undefined;
+    const restOwn = own.slice(subcommand ? 2 : 1);
+    const flags = parseFlags(restOwn);
     if (command.handler !== COMMANDS[0].handler) {
+      const shortFlag = restOwn.find((arg) => arg.startsWith('-') && !arg.startsWith('--') && arg.length > 1);
+      if (shortFlag) {
+        die(`Unknown flag ${shortFlag} for phantom ${command.name}. See phantom ${command.name} --help.`, 'unknown_flag');
+      }
       const known = flagsOf(command);
       for (const name of Object.keys(flags)) {
         if (known.has(name)) continue;

@@ -66,16 +66,26 @@ function looseEntries(folder: string): LooseEntry[] {
 function stateFolderCheck(env: Env): Check {
   const folder = stateDir(env);
   if (!existsSync(folder)) return ok('state-folder', `${folder} doesn't exist yet. phantom makes it private to you when it first saves something.`, { name: 'Folder', line: `${folder} is made private when phantom first saves` });
-  const loose = looseEntries(folder);
-  if (loose.length === 0) return ok('state-folder', `${folder} and everything in it is private to you.`, { name: 'Folder', line: `${folder} is private to you` });
-  const named = loose.slice(0, 3).map((entry) => `${entry.name} (${entry.mode.toString(8)})`);
-  const more = loose.length > 3 ? ` and ${loose.length - 3} more` : '';
-  const entries = loose.length === 1 ? 'one entry' : `${loose.length} entries`;
-  return fail('state-folder', `Other users on this computer can open ${entries} in ${folder}: ${named.join(', ')}${more}. Run chmod -R go-rwx "${folder}".`, {
-    name: 'Folder',
-    line: `other users can open ${entries}: ${named.join(', ')}${more}`,
-    fix: `chmod -R go-rwx "${folder}"`,
-  });
+  try {
+    const info = lstatSync(folder);
+    if (!info.isDirectory()) {
+      return fail('state-folder', `${folder} is not a folder.`, { name: 'Folder', line: `${folder} is not a folder` });
+    }
+    const loose = looseEntries(folder);
+    if (loose.length === 0) return ok('state-folder', `${folder} and everything in it is private to you.`, { name: 'Folder', line: `${folder} is private to you` });
+    const named = loose.slice(0, 3).map((entry) => `${entry.name} (${entry.mode.toString(8)})`);
+    const more = loose.length > 3 ? ` and ${loose.length - 3} more` : '';
+    const entries = loose.length === 1 ? 'one entry' : `${loose.length} entries`;
+    return fail('state-folder', `Other users on this computer can open ${entries} in ${folder}: ${named.join(', ')}${more}. Run chmod -R go-rwx "${folder}".`, {
+      name: 'Folder',
+      line: `other users can open ${entries}: ${named.join(', ')}${more}`,
+      fix: `chmod -R go-rwx "${folder}"`,
+    });
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    const why = code === 'EACCES' || code === 'EPERM' ? `Permission denied reading ${folder}` : (err as Error).message;
+    return fail('state-folder', `${why}.`, { name: 'Folder', line: why });
+  }
 }
 
 function localConfigCheck(env: Env): { check: Check; config: LocalConfig | null } {
@@ -185,7 +195,7 @@ async function serverCheck(baseUrl: string | undefined): Promise<Check> {
     const message = (err as Error).message;
     return fail('server', message, { name: 'Server', line: message.replace(/\.$/, '') });
   }
-  if (!service.up) return warn('server', service.reason, { name: 'Server', line: 'unreachable, so every step goes to Frontier', fix: 'phantom status' });
+  if (!service.up) return warn('server', service.reason, { name: 'Server', line: 'unreachable, so each task keeps its tier, or starts on Standard', fix: 'phantom status' });
   const at = `${new URL(service.url).host}${service.commit ? ` (commit ${shortCommit(service.commit)})` : ''}`;
   return ok('server', `Phantom AI answers at ${at}.`, { name: 'Server', line: `answers at ${at}` });
 }

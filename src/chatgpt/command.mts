@@ -14,12 +14,24 @@ const WAIT = 5 * 60_000;
 
 const random = () => randomBytes(32).toString('base64url');
 
-async function listenForCallback(): Promise<{ redirectUri: string; answer: Promise<URLSearchParams>; close(): void }> {
+async function listenForCallback(signal?: AbortSignal): Promise<{ redirectUri: string; answer: Promise<URLSearchParams>; close(): void }> {
   let arrived!: (q: URLSearchParams) => void;
+  let cancel!: (err: Error) => void;
   const answer = new Promise<URLSearchParams>((resolve, reject) => {
     arrived = resolve;
-    setTimeout(() => reject(new Error('No answer from the browser within 5 minutes. Run phantom settings chatgpt login again.')), WAIT).unref();
+    cancel = reject;
+    const timeout = setTimeout(() => reject(new Error('No answer from the browser within 5 minutes. Run phantom settings chatgpt login again.')), WAIT);
+    timeout.unref();
+    if (signal) {
+      const onAbort = () => {
+        clearTimeout(timeout);
+        reject(new Error('Sign-in cancelled.'));
+      };
+      if (signal.aborted) onAbort();
+      else signal.addEventListener('abort', onAbort, { once: true });
+    }
   });
+  void cancel;
   const server = createServer((req, res) => {
     const url = new URL(req.url ?? '/', 'http://127.0.0.1');
     if (url.pathname !== CALLBACK_PATH) {
@@ -46,7 +58,7 @@ async function login(input: CommandInput): Promise<number> {
   const state = random();
   const nonce = random();
   const verifier = random();
-  const callback = await listenForCallback();
+  const callback = await listenForCallback(io.signal);
   const link = `${OPENAI.authorize}?${new URLSearchParams({
     client_id: before?.client_id ?? 'dynamic_agent_client',
     ...(before ? { login_hint: before.email } : { agent_name_hint: APP_NAME }),
@@ -84,7 +96,7 @@ async function login(input: CommandInput): Promise<number> {
     method: 'POST',
     headers: { 'content-type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams({ grant_type: 'authorization_code', client_id: clientId!, code, code_verifier: verifier, redirect_uri: callback.redirectUri, resource: OPENAI.resource }),
-    signal: AbortSignal.timeout(30_000),
+    signal: io.signal ? AbortSignal.any([AbortSignal.timeout(30_000), io.signal]) : AbortSignal.timeout(30_000),
   });
   const tokens = (await exchange.json().catch(() => ({}))) as Partial<TokenAnswer> & { error?: string };
   if (!exchange.ok || !tokens.access_token || !tokens.refresh_token || !tokens.id_token) {

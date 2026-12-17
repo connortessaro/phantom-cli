@@ -130,13 +130,13 @@ describe('phantom alone: which agent?', () => {
 
   it('the report and the help wait for Back, then the home screen comes back where the cursor was', async () => {
     expect((await drive(ready(), ['down', 'r', 'return', 'return'], EVERY_AGENT)).ran).toEqual([['report', '--since', '1d', '--table'], ['opencode']]);
-    expect((await drive(ready(), ['r', 'escape', 'escape'])).exit).toBe(0);
+    expect((await drive(ready(), ['r', 'escape', 'q'])).exit).toBe(0);
     expect((await drive(ready(), ['r'], PI_ONLY, 130)).exit).toBe(130);
     expect((await drive(ready(), ['?', 'return', 'return'])).ran).toEqual([['--help'], ['pi']]);
   });
 
   it('with no agent installed, says so, and s and r still work', async () => {
-    const r = await drive(ready(), ['return', 'r', 'return', 'escape'], []);
+    const r = await drive(ready(), ['return', 'r', 'return', 'q'], []);
     expect(r.ran).toEqual([['report', '--since', '1d', '--table']]);
     expect(r.out).toMatch(/No coding agent phantom can start was found/);
   });
@@ -199,8 +199,9 @@ describe('phantom alone: which agent?', () => {
     expect(screen).not.toContain('✓ ready');
   });
 
-  it('Esc on the home screen quits with 0; Ctrl+C anywhere stops with 130', async () => {
-    expect((await drive(ready(), ['escape'])).exit).toBe(0);
+  it('q on the home screen quits with 0 (Esc stays open); Ctrl+C anywhere stops with 130', async () => {
+    expect((await drive(ready(), ['escape', 'q'])).exit).toBe(0);
+    expect((await drive(ready(), ['q'])).exit).toBe(0);
     expect((await drive(ready(), ['ctrl-c'])).exit).toBe(130);
     expect((await drive(tenv({ NO_COLOR: '1' }), ['ctrl-c'])).exit).toBe(130);
     expect((await drive(withPlans(), ['ctrl-c'])).exit).toBe(130);
@@ -337,12 +338,12 @@ describe('phantom alone: the home screen', () => {
     expect(screen).not.toContain('sk-phantom-planted-placeholder');
   });
 
-  it('draws the ghost only in colour, with the tagline beside it', async () => {
+  it('draws the wordmark only in colour, with the tagline below it', async () => {
     const env = { ...ready(), NO_COLOR: undefined, FORCE_COLOR: '1' };
     const screen = unstyled(firstScreen((await drive(env, ['q'])).out));
-    expect(screen).toContain('▀▀ ▀▀ ▀▀ ▀▀');
-    expect(screen).toMatch(/██ {2}███ {2}██▌ {2}phantom/);
-    expect(firstScreen((await drive(ready(), ['q'])).out)).not.toContain('▀▀ ▀▀ ▀▀ ▀▀');
+    expect(screen).toContain('██████');
+    expect(screen).toContain('Routes your coding agents');
+    expect(firstScreen((await drive(ready(), ['q'])).out)).not.toContain('██████');
   });
 
   it('fits 60 and 80 columns, shortening a long model id from the middle, and keeps every row', async () => {

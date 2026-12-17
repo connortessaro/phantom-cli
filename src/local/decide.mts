@@ -1,10 +1,15 @@
 import { createHmac, randomBytes } from 'node:crypto';
 import { CliError, PhantomApiError } from '../core/errors.mts';
-import { request } from '../core/request.mts';
+import { answerError, apiBase, fetchAnswer } from '../core/request.mts';
 import { agentSession, isHelperAgent } from './agent-headers.mts';
 import type { Sensitivity, Tier } from './config.mts';
+import { retryAfterMs } from './retry-after.mts';
 
-export type TierPick = { tier: Tier; reason: string };
+export type NoTierCause = 'no-phantom-key' | 'key-refused' | 'rate-limited' | 'request-too-large' | 'timed-out' | 'unreachable' | 'server-error' | 'bad-answer' | 'phantom-error';
+
+export type NoTier = { cause: NoTierCause; sentence: string };
+
+export type TierPick = { tier: Tier; reason: string; noTier?: NoTier };
 
 export type ServerTier = { tier: Tier; reason: string };
 
@@ -20,20 +25,94 @@ export const MAX_MOVE_UP_TOKENS = 40_000;
 
 const TIER_TIMEOUT_MS = 5_000;
 
+const TIER_CALL_PAUSE_MS = 30_000;
+
+/** Vercel refuses a request body over 4.5 MB with 413. */
+const MAX_TIER_REQUEST_BYTES = 4_000_000;
+
 const MOVES_UP_AT_ANY_SIZE = new Set(['router:override', 'said-failed', 'agent-failed', 'image']);
 
-const NO_TIER_FROM_SERVER: TierPick = { tier: 'frontier', reason: 'router:unavailable' };
+const UNAVAILABLE = 'router:unavailable';
+
+const NO_PHANTOM_KEY: TierPick = { tier: 'frontier', reason: UNAVAILABLE, noTier: { cause: 'no-phantom-key', sentence: 'There is no Phantom key. Run phantom login, or set PHANTOM_API_KEY.' } };
 
 const MAX_REMEMBERED = 1_000;
 
+class TierCallRefused extends PhantomApiError {
+  readonly retryAfterMs: number | null;
+
+  constructor(refusal: PhantomApiError, message: string, retryAfterMs: number | null) {
+    super(refusal.status, refusal.code, message);
+    this.retryAfterMs = retryAfterMs;
+  }
+}
+
 export function askPhantomForTier(apiKey: string, baseUrl: string): AskForTier {
   return async (messages, session, sensitivity) => {
-    const headers: Record<string, string> = session ? { 'x-phantom-session': session.slice(0, 200) } : {};
-    const answer = await request<unknown>('POST', '/tier', apiKey, { messages, sensitivity }, baseUrl, headers, TIER_TIMEOUT_MS);
-    const { tier, reason } = (answer ?? {}) as { tier?: unknown; reason?: unknown };
+    const { res, answer } = await fetchAnswer(
+      `${apiBase(baseUrl)}/tier`,
+      {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json', ...(session ? { 'x-phantom-session': session.slice(0, 200) } : {}) },
+        body: JSON.stringify(tierRequestBodyUnderCap(messages, sensitivity)),
+      },
+      'POST /tier',
+      TIER_TIMEOUT_MS,
+    );
+    if (!res.ok) {
+      const refusal = answerError(res.status, answer);
+      const keyRefused = res.status === 401 || res.status === 403;
+      const message = keyRefused ? `Phantom AI refused the Phantom key (HTTP ${res.status}). Run phantom doctor to check it, then phantom login.` : refusal.message;
+      throw new TierCallRefused(refusal, message, res.status === 429 ? retryAfterMs(res.headers.get('retry-after')) : null);
+    }
+    const { tier, reason } = (answer.json ?? {}) as { tier?: unknown; reason?: unknown };
     if ((tier === 'standard' || tier === 'frontier') && typeof reason === 'string' && reason) return { tier, reason };
     throw new CliError('Phantom AI answered without a tier.', 'tier_answer_invalid');
   };
+}
+
+const BINARY_PART_TYPES = new Set(['image_url', 'input_image', 'image', 'input_audio', 'file', 'input_file']);
+
+const jsonBytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
+
+function tierRequestBodyUnderCap(messages: unknown[], sensitivity: Sensitivity): { messages: unknown[]; sensitivity: Sensitivity } {
+  const whole = { messages, sensitivity };
+  if (jsonBytes(whole) <= MAX_TIER_REQUEST_BYTES) return whole;
+  const withoutBinary = messages.map(withoutBinaryPayloads);
+  const sizes = withoutBinary.map(jsonBytes);
+  let bytes = jsonBytes({ messages: [], sensitivity }) + sizes.reduce((sum, size) => sum + size + 1, 0);
+  let start = 0;
+  while (bytes > MAX_TIER_REQUEST_BYTES && start < withoutBinary.length - 1) bytes -= sizes[start++] + 1;
+  return { messages: withoutBinary.slice(start), sensitivity };
+}
+
+function withoutBinaryPayloads(message: unknown): unknown {
+  const strip = (parts: unknown): unknown =>
+    Array.isArray(parts)
+      ? parts.map((part) => {
+          if (!part || typeof part !== 'object') return part;
+          const { type, content } = part as { type?: unknown; content?: unknown };
+          if (typeof type === 'string' && BINARY_PART_TYPES.has(type)) return { type };
+          return Array.isArray(content) ? { ...part, content: strip(content) } : part;
+        })
+      : parts;
+  if (!message || typeof message !== 'object' || !Array.isArray((message as { content?: unknown }).content)) return message;
+  return { ...message, content: strip((message as { content: unknown[] }).content) };
+}
+
+function noTierFrom(err: unknown): NoTier {
+  if (err instanceof PhantomApiError) return { cause: causeOfStatus(err.status), sentence: err.message };
+  if (err instanceof CliError) return { cause: CAUSE_OF_CLI_CODE[err.code] ?? 'phantom-error', sentence: err.message };
+  return { cause: 'phantom-error', sentence: `(${err instanceof Error ? err.name : 'Error'})` };
+}
+
+const CAUSE_OF_CLI_CODE: Record<string, NoTierCause> = { request_timeout: 'timed-out', network_error: 'unreachable', tier_answer_invalid: 'bad-answer' };
+
+function causeOfStatus(status: number): NoTierCause {
+  if (status === 401 || status === 403) return 'key-refused';
+  if (status === 413) return 'request-too-large';
+  if (status === 429) return 'rate-limited';
+  return status >= 500 ? 'server-error' : 'bad-answer';
 }
 
 function remember(memory: Map<string, Tier>, convo: string, tier: Tier): void {
@@ -59,21 +138,28 @@ export function phantomPicker(opts: {
     opts.warn(line);
   };
 
-  async function firstPick(headers: Headers, messages: unknown): Promise<TierPick> {
+  let tierCallsPaused: { until: number; noTier: NoTier } | null = null;
+
+  async function firstPick(headers: Headers, messages: unknown, convo: string | null): Promise<TierPick> {
     if (isHelperAgent(headers)) return { tier: 'standard', reason: 'helper' };
-    if (!opts.askForTier) return NO_TIER_FROM_SERVER;
+    if (!opts.askForTier) return NO_PHANTOM_KEY;
+    const keptOrStandard = (noTier: NoTier): TierPick => ({ tier: (convo && lastTier.get(convo)) || 'standard', reason: UNAVAILABLE, noTier });
+    if (tierCallsPaused && Date.now() < tierCallsPaused.until) return keptOrStandard(tierCallsPaused.noTier);
     try {
       return await opts.askForTier(Array.isArray(messages) ? messages : [], agentSession(headers), sensitivity);
     } catch (err) {
-      warnOnce(`phantom could not get a tier from Phantom AI, so it picked Frontier. ${plainProblem(err)}`);
-      return NO_TIER_FROM_SERVER;
+      const noTier = noTierFrom(err);
+      const pauseMs = err instanceof TierCallRefused && err.retryAfterMs !== null && err.retryAfterMs > 0 ? err.retryAfterMs : TIER_CALL_PAUSE_MS;
+      tierCallsPaused = { until: Date.now() + pauseMs, noTier };
+      warnOnce(`phantom could not get a tier from Phantom AI, so each task kept the tier it had, or used Standard. ${noTier.sentence}`);
+      return keptOrStandard(noTier);
     }
   }
 
   return async (headers, messages) => {
     const convo = conversationId(headers, messages);
     const hasImages = taskHasImages(messages);
-    let pick = await firstPick(headers, messages);
+    let pick = await firstPick(headers, messages, convo);
     if (opts.imageReaders && hasImages) pick = pickForImages(pick, await opts.imageReaders());
     const onFrontier = convo !== null && lastTier.get(convo) === 'frontier';
     const waitsOnSize = pick.tier === 'frontier' && !onFrontier && !MOVES_UP_AT_ANY_SIZE.has(pick.reason);
@@ -81,11 +167,6 @@ export function phantomPicker(opts: {
     if (convo) remember(lastTier, convo, pick.tier);
     return pick;
   };
-}
-
-function plainProblem(err: unknown): string {
-  if (err instanceof CliError || err instanceof PhantomApiError) return err.message;
-  return `(${err instanceof Error ? err.name : 'Error'})`;
 }
 
 function pickForImages(pick: TierPick, readers: ImageReaders): TierPick {
@@ -187,14 +268,19 @@ export type Signals = {
   tool_calls: number;
   tool_errors_last_turn: number;
   images: number;
+  tool_schemas: number;
+  tool_schema_bytes: number;
   tokens_est: number;
 };
 
 const TOOL_ERROR = /\b(errors?|failed|exceptions?|traceback)\b|exit code [1-9]/i;
 
-export function signalsOf(messages: unknown): Signals {
-  const tokens_est = messageTokens(messages);
-  if (!Array.isArray(messages)) return { messages: 0, user_turns: 0, tool_calls: 0, tool_errors_last_turn: 0, images: 0, tokens_est };
+export function signalsOf(messages: unknown, tools?: unknown): Signals {
+  const tool_schemas = Array.isArray(tools) ? tools.length : 0;
+  const toolSchemasJson = tool_schemas ? JSON.stringify(tools) : '';
+  const tool_schema_bytes = Buffer.byteLength(toolSchemasJson);
+  const tokens_est = messageTokens(messages) + Math.ceil(toolSchemasJson.length / 4);
+  if (!Array.isArray(messages)) return { messages: 0, user_turns: 0, tool_calls: 0, tool_errors_last_turn: 0, images: 0, tool_schemas, tool_schema_bytes, tokens_est };
   const all = messages as Array<{ role?: unknown; content?: unknown; tool_calls?: unknown } | null>;
   const lastTurn = all.slice(all.findLastIndex((m) => m?.role === 'assistant') + 1);
   return {
@@ -203,6 +289,8 @@ export function signalsOf(messages: unknown): Signals {
     tool_calls: all.reduce((sum, m) => sum + (m?.role === 'assistant' && Array.isArray(m.tool_calls) ? m.tool_calls.length : 0), 0),
     tool_errors_last_turn: lastTurn.filter((m) => m?.role === 'tool' && TOOL_ERROR.test(typeof m.content === 'string' ? m.content : JSON.stringify(m.content ?? ''))).length,
     images: imageParts(all).size,
+    tool_schemas,
+    tool_schema_bytes,
     tokens_est,
   };
 }

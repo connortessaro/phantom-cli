@@ -1,17 +1,21 @@
 import { createContext, useContext, type ComponentProps } from 'react';
 import { Box as InkBox, Text as InkText } from 'ink';
 
-export type Role = 'background' | 'surface' | 'raised' | 'selected' | 'line' | 'text' | 'muted' | 'accent' | 'onAccent' | 'good' | 'warn' | 'bad' | 'frontier' | 'command';
+export type Role = 'background' | 'surface' | 'raised' | 'selected' | 'line' | 'hairline' | 'text' | 'muted' | 'accent' | 'accentBright' | 'accentDim' | 'accentDeep' | 'onAccent' | 'good' | 'warn' | 'bad' | 'frontier' | 'command';
 
 const PHANTOM_COLORS: Record<Role, string> = {
   background: '#111216',
   surface: '#1a1b20',
   raised: '#33343c',
-  selected: '#1c2a25',
+  selected: '#17382c',
   line: '#5f616b',
+  hairline: '#2a2c34',
   text: '#ededf0',
   muted: '#8e909a',
   accent: '#3ee6a8',
+  accentBright: '#a6ffdf',
+  accentDim: '#1f9a72',
+  accentDeep: '#14362b',
   onAccent: '#08080a',
   good: '#5ac992',
   warn: '#e0b450',
@@ -20,19 +24,21 @@ const PHANTOM_COLORS: Record<Role, string> = {
   command: '#6fd8ff',
 };
 
-const DIM_WITHOUT_COLORS: Role[] = ['muted', 'line'];
+const DIM_WITHOUT_COLORS: Role[] = ['muted', 'line', 'hairline', 'accentDeep'];
+
+export type ExactColor = `#${string}`;
 
 export const ColorsOn = createContext(true);
 const InsideText = createContext(false);
 
 export const useColorsOn = () => useContext(ColorsOn);
 
-function useColorOf(): (role: Role | undefined) => string | undefined {
+function useColorOf(): (role: Role | ExactColor | undefined) => string | undefined {
   const colorsOn = useContext(ColorsOn);
-  return (role) => (colorsOn && role ? PHANTOM_COLORS[role] : undefined);
+  return (role) => (colorsOn && role ? (role.startsWith('#') ? role : PHANTOM_COLORS[role as Role]) : undefined);
 }
 
-type TextProps = Omit<ComponentProps<typeof InkText>, 'color' | 'backgroundColor' | 'dimColor'> & { color?: Role; backgroundColor?: Role };
+type TextProps = Omit<ComponentProps<typeof InkText>, 'color' | 'backgroundColor' | 'dimColor'> & { color?: Role | ExactColor; backgroundColor?: Role };
 
 export function Text({ color, backgroundColor, ...rest }: TextProps) {
   const colorsOn = useContext(ColorsOn);
@@ -41,7 +47,7 @@ export function Text({ color, backgroundColor, ...rest }: TextProps) {
   const role = color ?? (insideText ? undefined : 'text');
   return (
     <InsideText.Provider value={true}>
-      <InkText {...rest} color={colorOf(role)} backgroundColor={colorOf(backgroundColor)} dimColor={!colorsOn && role !== undefined && DIM_WITHOUT_COLORS.includes(role)} />
+      <InkText {...rest} color={colorOf(role)} backgroundColor={colorOf(backgroundColor)} dimColor={!colorsOn && role !== undefined && DIM_WITHOUT_COLORS.includes(role as Role)} />
     </InsideText.Provider>
   );
 }
@@ -57,7 +63,7 @@ export function Box({ backgroundColor, borderColor, ...rest }: BoxProps) {
       {...rest}
       backgroundColor={colorOf(backgroundColor)}
       borderColor={colorOf(borderColor)}
-      borderBackgroundColor={bordered ? colorOf('background') : undefined}
+      borderBackgroundColor={bordered ? colorOf(backgroundColor ?? 'background') : undefined}
       borderDimColor={!colorsOn && borderColor !== undefined && DIM_WITHOUT_COLORS.includes(borderColor)}
     />
   );

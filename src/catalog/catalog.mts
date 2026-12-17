@@ -171,6 +171,12 @@ function withImageTests(providerId: string, model: CatalogModel): CatalogModel {
   return Object.hasOwn(tested, model.id) ? { ...model, readsImages: tested[model.id] } : model;
 }
 
+// Z.ai's docs and its zai-sdk read the key from ZAI_API_KEY (https://docs.z.ai/guides/develop/python/introduction); models.dev lists only ZHIPU_API_KEY.
+const EXTRA_KEY_ENV: Record<string, string[]> = {
+  zai: ['ZAI_API_KEY'],
+  'zai-coding-plan': ['ZAI_API_KEY'],
+};
+
 function parseProvider(raw: unknown): CatalogProvider {
   const provider = object(raw);
   const id = text(provider.id);
@@ -180,7 +186,7 @@ function parseProvider(raw: unknown): CatalogProvider {
   return {
     id,
     name: text(provider.name),
-    keyEnv: orElse(provider.env, texts, []),
+    keyEnv: [...orElse(provider.env, texts, []), ...(Object.hasOwn(EXTRA_KEY_ENV, id) ? EXTRA_KEY_ENV[id] : [])],
     models: Object.fromEntries(models.map((model) => [model.id, model])),
   };
 }

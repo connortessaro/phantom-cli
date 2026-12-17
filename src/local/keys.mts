@@ -8,6 +8,7 @@ import { keychainOn, readSecret, removeSecret, writeSecret } from '../core/secre
 import { stateDir, type Env } from '../core/state.mts';
 import { colorOn, paint } from '../core/style.mts';
 import { loadCatalog } from '../catalog/catalog.mts';
+import { replaceSecrets } from './redact.mts';
 import { PHANTOM_AI, hostOf, howToConnect, notYetProblem, providerHost, providerHosts, providerLabel, providerNamed } from './accounts.mts';
 import { isAccountName, isPlanAccount, readLocalSettings, savedOrNothing, writeLocalConfig, type KeyAccount, type KeySource, type LocalSettings } from './config.mts';
 
@@ -64,10 +65,17 @@ export function describeSource(source: KeySource | null): string {
 
 const keychainItemName = (item: { service: string; account?: string }) => `Keychain item "${shown(item.service)}"${item.account ? ` (account ${shown(item.account)})` : ''}`;
 
+const SHORTEST_SECRET_SHOWING_ITS_START = 16;
+const maskedForPrinting = (secret: string) => (secret.length >= SHORTEST_SECRET_SHOWING_ITS_START ? `${secret.slice(0, 4)}****` : '****');
+const countOf = (pattern: RegExp, text: string) => text.match(pattern)?.length ?? 0;
+
 export function shown(name: string): string {
-  const masked = name.replace(/sk-phantom-[A-Za-z0-9_-]+/g, 'sk-phantom-****').replace(/sk-ant-[A-Za-z0-9_-]+/g, 'sk-ant-****');
+  const masked = replaceSecrets(name.replace(/sk-phantom-[A-Za-z0-9_-]+/g, 'sk-phantom-****').replace(/sk-ant-[A-Za-z0-9_-]+/g, 'sk-ant-****'), maskedForPrinting);
   const randomLooking = (part: string) => part.length >= 12 && /[0-9]/.test(part) && /[A-Za-z]/.test(part);
-  return masked.replace(/[A-Za-z0-9._-]{24,}/g, (word) => (word.split(/[-.]/).some(randomLooking) ? `${word.slice(0, 4)}****` : word));
+  const randomLookingBase64 = (word: string) => /[+/=]/.test(word) && countOf(/[0-9]/g, word) >= 2 && countOf(/[A-Z]/g, word) >= 2 && /[a-z]/.test(word);
+  return masked
+    .replace(/[A-Za-z0-9+/]{24,}={0,2}/g, (word) => (randomLookingBase64(word) ? maskedForPrinting(word) : word))
+    .replace(/[A-Za-z0-9._-]{24,}/g, (word) => (word.split(/[-.]/).some(randomLooking) ? maskedForPrinting(word) : word));
 }
 
 export function missingText(account: KeyAccount, lookup: KeyNotFound): string {
@@ -114,7 +122,7 @@ export function noKeyText(name: string, account: KeyAccount, lookup: KeyNotFound
   return `No key for ${shown(name)}: ${missingText(account, lookup)}. Run ${fixCommand(name)}`;
 }
 
-const MOVE_KEYS = new Set(['up', 'down', 'left', 'right', 'tab', 'shift-tab', 'home', 'pageup', 'pagedown', 'insert']);
+const NAMED_KEY = /^(f\d+|(ctrl|shift|meta|alt)-.+|up|down|left|right|tab|shift-tab|home|end|pageup|pagedown|insert|escape|return|enter|backspace|delete)$/i;
 
 export async function askKey(io: PickIo, question: string): Promise<string | null> {
   const p = paint(io.env, colorOn(io.env, true));
@@ -135,13 +143,22 @@ export async function askKey(io: PickIo, question: string): Promise<string | nul
       if (key === 'return') {
         if (text.trim()) return text.trim();
         draw('nothing typed yet');
-      } else if (key === 'escape' || key === 'end') return null;
+      } else if (key === 'escape') return null;
       else if (key === 'ctrl-c') throw new Cancelled();
-      else {
-        if (key === 'backspace' || key === 'delete') text = text.slice(0, -1);
-        else if (key === 'space') text += ' ';
-        else if (!MOVE_KEYS.has(key)) text += key;
+      else if (key === 'backspace' || key === 'delete') {
+        text = text.slice(0, -1);
         draw();
+      } else if (key === 'space') {
+        text += ' ';
+        draw();
+      } else {
+        const clean = key.replace(/[\r\n]+$/, '');
+        if (/[\r\n]/.test(clean)) {
+          draw('a key is one line');
+        } else if (clean.length > 0 && !NAMED_KEY.test(clean) && !/[\x00-\x1f\x7f]/.test(clean)) {
+          text += clean;
+          draw();
+        }
       }
     }
   } finally {

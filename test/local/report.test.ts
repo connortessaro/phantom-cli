@@ -158,6 +158,31 @@ describe('phantom report', () => {
     expect((await cli(['report', '--json'], env)).err).toBe('');
   });
 
+  it('counts router:unavailable by its cause, and explains it in plain words, whichever tier the request went to', () => {
+    const records = [
+      record({ id: 'r_1', reason: 'router:unavailable', because: 'timed-out' }),
+      record({ id: 'r_2', reason: 'router:unavailable', because: 'timed-out', picked: 'frontier', account: 'gw', model: SONNET }),
+      record({ id: 'r_3', reason: 'router:unavailable', because: 'key-refused' }),
+      record({ id: 'r_4', reason: 'router:unavailable' }),
+      record({ id: 'r_6', reason: 'router:unavailable', because: 'zai:429' }),
+      record({ id: 'r_5' }),
+    ];
+    const report = summarize(records, null);
+    expect(report.reasons).toEqual([
+      {
+        reason: 'router:unavailable',
+        requests: 5,
+        because: [
+          { cause: 'not-saved', requests: 2 },
+          { cause: 'timed-out', requests: 2 },
+          { cause: 'key-refused', requests: 1 },
+        ],
+      },
+      { reason: 'router:auto', requests: 1 },
+    ]);
+    expect(reportText(report)).toContain('  router:unavailable: 5, no tier from Phantom AI: 2 cause not saved, 2 no answer within 5 seconds, 1 Phantom key refused');
+  });
+
   it('sums up 50,000 requests in well under a second', () => {
     const records = Array.from({ length: 50_000 }, (_, n) =>
       record({ at: new Date(Date.UTC(2026, 10, 1) + n * 1000).toISOString(), conversation: `c_${Math.floor(n / 5)}`, ...(n % 2 ? { account: 'gw', model: SONNET } : {}) }),

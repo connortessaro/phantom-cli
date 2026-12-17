@@ -82,11 +82,10 @@ export const COMMANDS: readonly CommandDefinition[] = [
                                     Claude Code's Anthropic Messages requests from
                                     the account and model local.json names for
                                     each tier, not from a Claude Pro or Max
-                                    sign-in. Tool search is off for the run, so
-                                    every tool goes with each request. --server
-                                    sends it through Phantom's server instead, on
-                                    PHANTOM_API_KEY (or --key, a key an older
-                                    phantom saved by name). For one answer:
+                                    sign-in. --server sends it through Phantom's
+                                    server instead, on PHANTOM_API_KEY (or --key,
+                                    a key an older phantom saved by name). For
+                                    one answer:
                                     phantom claude -- -p "<prompt>"`,
   },
   {
@@ -148,15 +147,19 @@ export const COMMANDS: readonly CommandDefinition[] = [
                                     Frontier and how long it stays (default
                                     balanced; strict moves up soonest), from
                                     the next phantom pi
+  settings --log on|off             save each request in local/requests.jsonl
+                                    on this computer (on by default; Report
+                                    reads it)
   settings --improve-ai-model on|off
                                     share the full prompt and answer of every
-                                    request, with secrets removed on this
-                                    computer, and each command's name, this
-                                    CLI's version and your system with Phantom
-                                    AI, which keeps them for 90 days to improve
-                                    its routing and models (off by default, and
-                                    needs phantom login). Traces are also saved
-                                    in local/traces beside local.json. Never
+                                    request, with keys and common token
+                                    patterns removed on this computer, and
+                                    each command's name, this CLI's version and
+                                    your system with Phantom AI, which keeps
+                                    them for 90 days to improve its routing and
+                                    models (off by default, and needs phantom
+                                    login). Traces are also saved in
+                                    local/traces beside local.json. Never
                                     shared for phantom:zdr or ZDR models.
                                     DO_NOT_TRACK=1 stops all sharing whatever
                                     this says

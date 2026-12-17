@@ -4,7 +4,7 @@ import { savePhantomSignIn } from '../../src/agents/phantom-key.mts';
 import type { RunCommand } from '../../src/core/helpers.mts';
 import { writeLocalConfig } from '../../src/local/config.mts';
 import type { Effect, KeyPress, NamedKey } from '../../src/workspace/step.mts';
-import { modelOptions, readSetup, setupCommandDone, setupHints, setupOutcome, setupStep, setupWithModels, startSetup, type SetupState } from '../../src/workspace/setup-step.mts';
+import { readSetup, setupCommandDone, setupHints, setupOutcome, setupStep, setupWithModels, startSetup, type SetupState } from '../../src/workspace/setup-step.mts';
 import { Setup } from '../../src/workspace/setup.tsx';
 import type { WorkspaceEnd } from '../../src/workspace/workspace.tsx';
 import { cleanDirs, tenv, type Env } from '../helpers/env.ts';
@@ -251,35 +251,17 @@ describe('the setup wizard: the Phantom AI scopes of the Tiers list', () => {
   };
   const phantomTiers = (models: typeof PHANTOM_MODELS = PHANTOM_MODELS) => setupWithModels(press(opened(signedIn()), ['tab', 'enter']).state, models);
 
-  it('opens on phantom, and → and ← walk phantom, phantom:free and phantom:zdr with what each one lists', () => {
-    const open = phantomTiers();
-    expect(open.focus).toEqual({ at: 'dropdown', tier: 'standard', option: 'phantom:phantom', filter: '', scope: 'phantom' });
-    expect(modelOptions(open, '', 'phantom').map((o) => o.label)).toEqual(['phantom', 'phantom:free', 'phantom:zdr', 'meta/muse-ember-1.1', 'claude-haiku-5-5']);
-    const free = press(open, ['right']).state;
-    expect(free.focus).toMatchObject({ scope: 'phantom:free', option: 'phantom:phantom:free' });
-    const zdr = press(open, ['left']).state;
-    expect(zdr.focus).toMatchObject({ scope: 'phantom:zdr', option: 'phantom:phantom:private' });
-    expect(modelOptions(zdr, '', 'phantom:zdr').map((o) => o.label)).toEqual(['phantom:zdr', 'meta/muse-ember-1.1']);
-  });
-
-  it('picks from a scope, and Tab saves both tiers as account:model with the router ids', () => {
-    const keys: Press[] = ['right', 'right', 'enter', 'down', 'enter', 'enter', 'tab'];
-    const { state, effects } = press(phantomTiers(), keys);
-    expect(state.picks).toEqual({ standard: 'phantom:phantom:private', frontier: 'phantom:phantom' });
-    expect(effects).toEqual([{ type: 'run', argv: ['settings', '--standard', 'phantom:phantom:private', '--frontier', 'phantom:phantom'] }]);
-  });
-
-  it('takes a typed phantom name when no list could be read, and not a name Phantom AI does not have', () => {
+  it.each(['phantom', 'phantom:free', 'phantom:zdr', 'phantom:phantom:private'])('cannot select the router alias %s via manual entry', alias => {
     const unread = phantomTiers({ ...PHANTOM_MODELS, options: [] });
-    expect(press(unread, [{ text: 'phantom:zdr' }, 'enter']).state.picks.standard).toBe('phantom:phantom:private');
-    expect(press(unread, [{ text: 'phantom' }, 'enter']).state.picks.standard).toBe('phantom:phantom');
-    expect(press(unread, [{ text: 'phantom:nope' }, 'enter']).state.picks.standard).toBeNull();
+    expect(press(unread, [{ text: alias }, 'enter']).state.picks.standard).toBeNull();
   });
 
-  it('names ← → scope in the key line only while the list has a Phantom AI model', () => {
-    expect(setupHints(phantomTiers())).toBe('type to filter  ←→ scope  ↑↓ move  ↵ choose  esc close');
-    const plain = press(onTiers(), ['enter']).state;
-    expect(setupHints(plain)).toBe('type to filter  ↑↓ move  ↵ choose  esc close');
-    expect(press(plain, ['right']).state.focus).toMatchObject({ scope: 'phantom' });
+  it('an empty Free filter cannot commit a model', () => {
+    expect(press(phantomTiers(), ['right', 'enter']).state.picks.standard).toBeNull();
+  });
+
+  it('Tab saves the concrete models chosen from each provider', () => {
+    const keys: Press[] = ['right', 'right', 'enter', 'down', 'enter', 'left', 'down', 'right', 'enter', 'tab'];
+    expect(press(phantomTiers(), keys).effects).toEqual([{ type: 'run', argv: ['settings', '--standard', 'phantom:meta/muse-ember-1.1', '--frontier', 'anthropic:claude-haiku-5-5'] }]);
   });
 });

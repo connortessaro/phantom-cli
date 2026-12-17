@@ -21,21 +21,81 @@ export function answerError(status: number, answer: Answer): PhantomApiError {
   if (status === 502 || status === 503 || status === 504) {
     return new PhantomApiError(status, String(status), `Phantom AI is not answering right now (HTTP ${status}). Wait a minute and try again.`);
   }
+  if (status === 413) return new PhantomApiError(status, String(status), `Phantom AI refused the request as too large (HTTP ${status}).`);
+  if (status === 429) return new PhantomApiError(status, String(status), `Phantom AI is getting too many requests from this network (HTTP ${status}). Wait a minute and try again.`);
   const what = answer.kind === 'empty' ? 'an empty answer' : 'an error page instead of data';
   return new PhantomApiError(status, String(status), `Phantom AI sent ${what} (HTTP ${status}). Check PHANTOM_BASE_URL, and try again in a minute.`);
 }
 
-const UNREACHABLE = new Set(['ENOTFOUND', 'EAI_AGAIN', 'ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT', 'ENETUNREACH', 'EHOSTUNREACH', 'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_SOCKET']);
+type NetworkFailure = 'dns' | 'refused' | 'unreachable' | 'closed' | 'certificate' | 'timeout' | 'aborted';
 
-export function explainNetworkError(err: unknown, host = 'Phantom AI'): string | null {
-  if (!(err instanceof TypeError) || err.message !== 'fetch failed') return null;
-  const cause = (err.cause ?? {}) as { code?: string; message?: string };
-  const code = cause.code ?? '';
-  if (/CERT|SELF_SIGNED|UNABLE_TO_VERIFY/.test(code)) {
-    return `phantom could not make a secure connection to ${host} (${code}). A work network or a VPN can cause this. Try another network.`;
+const FAILURE_BY_CODE: Readonly<Record<string, NetworkFailure>> = {
+  ENOTFOUND: 'dns',
+  EAI_AGAIN: 'dns',
+  ECONNREFUSED: 'refused',
+  ConnectionRefused: 'refused',
+  ENETUNREACH: 'unreachable',
+  EHOSTUNREACH: 'unreachable',
+  FailedToOpenSocket: 'unreachable',
+  ECONNRESET: 'closed',
+  ConnectionClosed: 'closed',
+  UND_ERR_SOCKET: 'closed',
+  ETIMEDOUT: 'timeout',
+  UND_ERR_CONNECT_TIMEOUT: 'timeout',
+  TimeoutError: 'timeout',
+  AbortError: 'aborted',
+};
+
+const CERTIFICATE_CODE = /CERT|SELF_SIGNED|UNABLE_TO_VERIFY|UNABLE_TO_GET_ISSUER|TLS/;
+
+function failureOf(code: string): NetworkFailure | null {
+  return FAILURE_BY_CODE[code] ?? (CERTIFICATE_CODE.test(code) ? 'certificate' : null);
+}
+
+function certificateProblem(code: string): string {
+  if (code === 'CERT_HAS_EXPIRED') return 'its certificate has expired';
+  if (code === 'ERR_TLS_CERT_ALTNAME_INVALID') return 'its certificate is for a different name';
+  if (/SELF_SIGNED|UNABLE_TO_VERIFY|UNABLE_TO_GET_ISSUER/.test(code)) return 'its certificate is not signed by an authority this computer trusts';
+  return `its certificate failed a check (${code})`;
+}
+
+function fetchFailure(err: unknown): { code: string; reason: string } | null {
+  if (err instanceof DOMException) return failureOf(err.name) ? { code: err.name, reason: err.message } : null;
+  if (!(err instanceof TypeError)) return null;
+  if (err.message === 'fetch failed') {
+    const cause = (err.cause ?? {}) as { code?: string; message?: string };
+    return { code: cause.code ?? '', reason: cause.message ?? '' };
   }
-  if (UNREACHABLE.has(code) || !cause.message) return `phantom could not reach ${host}. Check that you are online, then try again.`;
-  return `phantom could not reach ${host} (${cause.message}). Check that you are online, then try again.`;
+  const bunCode = (err as { code?: unknown }).code;
+  return typeof bunCode === 'string' && failureOf(bunCode) ? { code: bunCode, reason: err.message } : null;
+}
+
+export function explainNetworkError(err: unknown, host: string): string | null {
+  const failure = fetchFailure(err);
+  if (!failure) return null;
+  const kind = failureOf(failure.code);
+  switch (kind) {
+    case 'dns':
+      return `phantom could not find ${host}. Check that you are online and that the address is right, then try again.`;
+    case 'refused':
+      return `phantom could not connect to ${host}. Check that you are online and that the address is right, then try again.`;
+    case 'closed':
+      return `The connection to ${host} closed before it answered. Check that you are online, then try again.`;
+    case 'certificate':
+      return `phantom could not make a secure connection to ${host}, because ${certificateProblem(failure.code)}. A work network, a VPN or a wrong address can cause this. Try another network, or check the address.`;
+    case 'timeout':
+      return `${host} did not answer in time. Check that you are online, then try again.`;
+    case 'aborted':
+      return `The request to ${host} stopped before it finished. Try again.`;
+    case 'unreachable':
+      return `phantom could not reach ${host}. Check that you are online, then try again.`;
+    case null:
+      return `phantom could not reach ${host}${failure.reason ? ` (${failure.reason})` : ''}. Check that you are online, then try again.`;
+    default: {
+      const unhandled: never = kind;
+      return unhandled;
+    }
+  }
 }
 
 export function fetchAnswer(url: string, init: RequestInit, label: string, timeoutMs?: number): Promise<{ res: Response; answer: Answer }>;

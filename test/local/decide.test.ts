@@ -1,4 +1,5 @@
 import { describe, it, expect, afterEach, vi } from 'vitest';
+import { CliError } from '../../src/core/errors.mts';
 import { cleanDirs } from '../helpers/env.ts';
 import { calls, json, stubFetch } from '../helpers/fetch.ts';
 import { IMAGE_NOTE, askPhantomForTier, phantomPicker, conversationId, signalsOf, withTaskImagesAsNotes, type AskForTier, type ServerTier } from '../../src/local/decide.mts';
@@ -81,35 +82,41 @@ describe("local/decide: phantom asks Phantom's server for the tier", () => {
     expect(fetched).not.toHaveBeenCalled();
   });
 
-  it('waits 5 seconds at most: a server that does not answer in time means Frontier, and one warning however many requests', async () => {
+  it('waits 5 seconds at most: a server that does not answer in time means Standard, and the next request does not wait again', async () => {
     vi.useFakeTimers();
     try {
-      stubFetch((_url, init) => new Promise((_resolve, reject) => init.signal?.addEventListener('abort', () => reject(init.signal?.reason))));
+      const fetched = stubFetch((_url, init) => new Promise((_resolve, reject) => init.signal?.addEventListener('abort', () => reject(init.signal?.reason))));
       const { pick, warnings } = picker(askPhantomForTier('sk-phantom-test', SERVER));
       const first = pick(none, [user('hi')]);
       await vi.advanceTimersByTimeAsync(4_999);
       expect(warnings).toEqual([]);
       await vi.advanceTimersByTimeAsync(1);
-      expect(await first).toEqual({ tier: 'frontier', reason: 'router:unavailable' });
-      const second = pick(none, [user('again')]);
-      await vi.advanceTimersByTimeAsync(5_000);
-      expect(await second).toEqual({ tier: 'frontier', reason: 'router:unavailable' });
-      expect(warnings).toEqual(['phantom could not get a tier from Phantom AI, so it picked Frontier. Phantom AI did not answer POST /tier within 5 seconds. Check your connection and try again.']);
+      const timedOut = { cause: 'timed-out', sentence: 'Phantom AI did not answer POST /tier within 5 seconds. Check your connection and try again.' };
+      expect(await first).toEqual({ tier: 'standard', reason: 'router:unavailable', noTier: timedOut });
+      expect(await pick(none, [user('again')])).toEqual({ tier: 'standard', reason: 'router:unavailable', noTier: timedOut });
+      expect(fetched).toHaveBeenCalledTimes(1);
+      expect(warnings).toEqual([`phantom could not get a tier from Phantom AI, so each task kept the tier it had, or used Standard. ${timedOut.sentence}`]);
     } finally {
       vi.useRealTimers();
     }
   });
 
   it.each([
-    ['offline', () => Promise.reject(Object.assign(new TypeError('fetch failed'), { cause: { code: 'ENOTFOUND' } })), /could not reach phantom\.test/],
-    ['a key Phantom AI refuses', () => json({ error: 'invalid_key' }, 401), /does not accept this key/],
-    ['a server error', () => new Response('<html>down</html>', { status: 503 }), /not answering right now \(HTTP 503\)/],
-    ['an answer with no tier', () => json({ tier: 'medium', reason: 'router:dimensions' }), /answered without a tier/],
-  ])('%s: Frontier, and one warning in plain words', async (_name, answer, words) => {
-    stubFetch(answer);
+    ['offline', () => Promise.reject(Object.assign(new TypeError('fetch failed'), { cause: { code: 'ENOTFOUND' } })), 'unreachable', /could not find phantom\.test\. Check that you are online/, /key/i],
+    ['a key Phantom AI refuses', () => json({ error: 'invalid_key' }, 401), 'key-refused', /Phantom AI refused the Phantom key \(HTTP 401\)\. Run phantom doctor to check it, then phantom login\./, /online|network|connection/i],
+    ['a key Phantom AI forbids', () => json({ error: { code: 'forbidden', message: 'no' } }, 403), 'key-refused', /refused the Phantom key \(HTTP 403\)/, /online|network|connection/i],
+    ['a server error', () => new Response('<html>down</html>', { status: 503 }), 'server-error', /not answering right now \(HTTP 503\)/, /key/i],
+    ['too many requests', () => new Response('Too Many Requests', { status: 429, headers: { 'content-type': 'text/plain' } }), 'rate-limited', /too many requests from this network \(HTTP 429\)/, /PHANTOM_BASE_URL|key/i],
+    ['a request too large', () => new Response('Request Entity Too Large', { status: 413 }), 'request-too-large', /too large \(HTTP 413\)/, /PHANTOM_BASE_URL|key/i],
+    ['an answer with no tier', () => json({ tier: 'medium', reason: 'router:dimensions' }), 'bad-answer', /answered without a tier/, /key/i],
+  ])('%s: Standard, the cause in plain words, one warning, and no second call while it waits', async (_name, answer, cause, words, notWords) => {
+    const fetched = stubFetch(answer);
     const { pick, warnings } = picker(askPhantomForTier('sk-phantom-test', SERVER));
-    expect(await pick(none, [user('hi')])).toEqual({ tier: 'frontier', reason: 'router:unavailable' });
-    expect(await pick(none, [user('again')])).toEqual({ tier: 'frontier', reason: 'router:unavailable' });
+    const first = await pick(none, [user('hi')]);
+    expect(first).toEqual({ tier: 'standard', reason: 'router:unavailable', noTier: { cause, sentence: expect.stringMatching(words) } });
+    expect(first.noTier?.sentence).not.toMatch(notWords);
+    expect(await pick(none, [user('again')])).toEqual(first);
+    expect(fetched).toHaveBeenCalledTimes(1);
     expect(warnings).toHaveLength(1);
     expect(warnings[0]).toMatch(words);
     expect(warnings[0]).not.toContain('sk-phantom-test');
@@ -120,15 +127,103 @@ describe("local/decide: phantom asks Phantom's server for the tier", () => {
       throw new RangeError('secret prompt text');
     };
     const { pick, warnings } = picker(ask);
-    expect(await pick(none, [user('hi')])).toEqual({ tier: 'frontier', reason: 'router:unavailable' });
-    expect(warnings).toEqual(['phantom could not get a tier from Phantom AI, so it picked Frontier. (RangeError)']);
+    expect(await pick(none, [user('hi')])).toEqual({ tier: 'standard', reason: 'router:unavailable', noTier: { cause: 'phantom-error', sentence: '(RangeError)' } });
+    expect(warnings).toEqual(['phantom could not get a tier from Phantom AI, so each task kept the tier it had, or used Standard. (RangeError)']);
+  });
+
+  it('a task that already moved up to Frontier stays there when the tier call fails mid-task; a new task starts on Standard', async () => {
+    let down = false;
+    const ask: AskForTier = async (messages) => {
+      if (down) throw new CliError('phantom could not reach phantom.test. Check that you are online, then try again.', 'network_error');
+      return recoveryRule(messages as Message[], null, 'balanced');
+    };
+    const { pick } = picker(ask);
+    expect(await pick(none, toolError)).toEqual(RECOVERY);
+    down = true;
+    const unreachable = { cause: 'unreachable', sentence: expect.stringMatching(/could not reach/) };
+    expect(await pick(none, [...toolError, call('b'), result('b', 'ok')])).toEqual({ tier: 'frontier', reason: 'router:unavailable', noTier: unreachable });
+    expect(await pick(none, [...toolError, agent('done'), user('Now add a test')])).toEqual({ tier: 'standard', reason: 'router:unavailable', noTier: unreachable });
+  });
+
+  it('after a failure, skips the tier call for 30 seconds, then asks again', async () => {
+    vi.useFakeTimers();
+    try {
+      let answer = () => new Response('<html>down</html>', { status: 503 });
+      const fetched = stubFetch(() => answer());
+      const { pick } = picker(askPhantomForTier('sk-phantom-test', SERVER));
+      expect((await pick(none, [user('hi')])).reason).toBe('router:unavailable');
+      answer = () => json({ tier: 'frontier', reason: 'router:override' });
+      await vi.advanceTimersByTimeAsync(29_999);
+      expect((await pick(none, [user('during the pause')])).reason).toBe('router:unavailable');
+      expect(fetched).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(await pick(none, [user('after the pause')])).toEqual({ tier: 'frontier', reason: 'router:override' });
+      expect(fetched).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('a 429 with Retry-After: skips the tier call for as long as it says', async () => {
+    vi.useFakeTimers();
+    try {
+      const fetched = stubFetch(() => new Response('Too Many Requests', { status: 429, headers: { 'retry-after': '120' } }));
+      const { pick } = picker(askPhantomForTier('sk-phantom-test', SERVER));
+      await pick(none, [user('hi')]);
+      await vi.advanceTimersByTimeAsync(119_999);
+      await pick(none, [user('still waiting')]);
+      expect(fetched).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(1);
+      await pick(none, [user('asks again')]);
+      expect(fetched).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('no Phantom key: Frontier without asking, and a helper still stays on Standard', async () => {
     const { pick, warnings } = picker(null);
-    expect(await pick(none, [user('hi')])).toEqual({ tier: 'frontier', reason: 'router:unavailable' });
+    expect(await pick(none, [user('hi')])).toEqual({ tier: 'frontier', reason: 'router:unavailable', noTier: { cause: 'no-phantom-key', sentence: 'There is no Phantom key. Run phantom login, or set PHANTOM_API_KEY.' } });
     expect(await pick(new Headers({ 'x-claude-code-agent-id': 'explore-1' }), [user('hi')])).toEqual({ tier: 'standard', reason: 'helper' });
     expect(warnings).toEqual([]);
+  });
+
+  describe('a conversation too large for one tier request (Vercel refuses a body over 4.5 MB)', () => {
+    const image = (bytes: number) => ({ type: 'image_url', image_url: { url: 'data:image/png;base64,' + 'A'.repeat(bytes) } });
+    const sentBody = (fetched: ReturnType<typeof stubFetch>, index: number) => String((fetched.mock.calls[index][1] as RequestInit).body);
+
+    it('a conversation under 4 MB goes as it came, images and all', async () => {
+      const fetched = stubFetch(() => json({ tier: 'standard', reason: 'router:fall_open' }));
+      const messages = [user([{ type: 'text', text: 'see' }, image(1_000_000)]), call('a'), result('a', 'ok')];
+      await picker(askPhantomForTier('sk-phantom-test', SERVER)).pick(none, messages);
+      expect(JSON.parse(sentBody(fetched, 0)).messages).toEqual(messages);
+    });
+
+    it("over 4 MB: drops images' bytes first, keeping a part of the same type where each was", async () => {
+      const fetched = stubFetch(() => json({ tier: 'standard', reason: 'router:fall_open' }));
+      const messages = [user('x'.repeat(1_500_000)), agent('ok'), user([{ type: 'text', text: 'see' }, image(3_000_000)]), call('a'), { role: 'tool', tool_call_id: 'a', content: [{ type: 'text', text: 'shot' }, image(500)] }];
+      await picker(askPhantomForTier('sk-phantom-test', SERVER)).pick(none, messages);
+      const body = sentBody(fetched, 0);
+      expect(Buffer.byteLength(body)).toBeLessThan(4_000_000);
+      expect(JSON.parse(body).messages).toEqual([
+        messages[0],
+        messages[1],
+        user([{ type: 'text', text: 'see' }, { type: 'image_url' }]),
+        messages[3],
+        { role: 'tool', tool_call_id: 'a', content: [{ type: 'text', text: 'shot' }, { type: 'image_url' }] },
+      ]);
+    });
+
+    it('still over 4 MB without images: drops the oldest messages, keeping the newest ones the router decides on', async () => {
+      const fetched = stubFetch(() => json({ tier: 'frontier', reason: 'router:override' }));
+      const messages = [user('x'.repeat(2_500_000)), agent('y'.repeat(1_000_000)), user('z'.repeat(1_000_000)), call('a'), result('a', 'fatal: out of memory')];
+      const { pick, warnings } = picker(askPhantomForTier('sk-phantom-test', SERVER));
+      expect(await pick(none, messages)).toEqual({ tier: 'frontier', reason: 'router:override' });
+      const body = sentBody(fetched, 0);
+      expect(Buffer.byteLength(body)).toBeLessThan(4_000_000);
+      expect(JSON.parse(body).messages).toEqual(messages.slice(1));
+      expect(warnings).toEqual([]);
+    });
   });
 
   it('asks with the sensitivity setting, balanced unless set', async () => {
@@ -324,9 +419,22 @@ describe('local/decide: the signals saved with each request', () => {
       result('c', 'a.txt'),
     ];
     const signals = signalsOf(messages);
-    expect(signals).toEqual({ messages: 8, user_turns: 2, tool_calls: 3, tool_errors_last_turn: 1, images: 1, tokens_est: expect.any(Number) });
+    expect(signals).toEqual({ messages: 8, user_turns: 2, tool_calls: 3, tool_errors_last_turn: 1, images: 1, tool_schemas: 0, tool_schema_bytes: 0, tokens_est: expect.any(Number) });
     expect(signals.tokens_est).toBeGreaterThan(1_600);
     expect(JSON.stringify(signals)).not.toContain('PLANTED');
+  });
+
+  it("counts the tool schemas a request carries and adds them to its estimated tokens, keeping none of their text", () => {
+    const tools = Array.from({ length: 650 }, (_, index) => ({ type: 'function', function: { name: `PLANTED_tool_${index}`, description: 'd'.repeat(1_800), parameters: { type: 'object', properties: {} } } }));
+    const toolBytes = Buffer.byteLength(JSON.stringify(tools));
+    const messages = [{ role: 'system', content: 'be brief' }, user('ok')];
+    const withoutTools = signalsOf(messages);
+    const withTools = signalsOf(messages, tools);
+    expect(withTools.tool_schemas).toBe(650);
+    expect(withTools.tool_schema_bytes).toBe(toolBytes);
+    expect(withTools.tokens_est).toBe(withoutTools.tokens_est + Math.ceil(toolBytes / 4));
+    expect(withTools.tokens_est).toBeGreaterThan(300_000);
+    expect(JSON.stringify(withTools)).not.toContain('PLANTED');
   });
 
   it('a tool error before the latest assistant message is not in the last turn', () => {
@@ -340,7 +448,7 @@ describe('local/decide: the signals saved with each request', () => {
   });
 
   it('counts nothing in messages that are not a list', () => {
-    expect(signalsOf('not a list')).toEqual({ messages: 0, user_turns: 0, tool_calls: 0, tool_errors_last_turn: 0, images: 0, tokens_est: expect.any(Number) });
+    expect(signalsOf('not a list', 'not a list')).toEqual({ messages: 0, user_turns: 0, tool_calls: 0, tool_errors_last_turn: 0, images: 0, tool_schemas: 0, tool_schema_bytes: 0, tokens_est: expect.any(Number) });
   });
 });
 
