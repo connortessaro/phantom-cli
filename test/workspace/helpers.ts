@@ -1,6 +1,7 @@
 import { writeLocalConfig, type LocalConfig } from '../../src/local/config.mts';
 import { readWorkspace } from '../../src/workspace/data.mts';
-import { startState, step, type Effect, type KeyPress, type NamedKey, type WorkspaceState } from '../../src/workspace/step.mts';
+import type { Effect, KeyPress, NamedKey, WorkspaceState } from '../../src/workspace/state.mts';
+import { startState, step } from '../../src/workspace/step.mts';
 import { tenv, type Env } from '../helpers/env.ts';
 
 export const PLANS: LocalConfig = {
@@ -8,8 +9,8 @@ export const PLANS: LocalConfig = {
   sensitivity: 'balanced',
   improveAiModel: false,
   accounts: {
-    zai: { provider: 'zai-coding-plan', signIn: { from: 'env', name: 'ZAI_API_KEY' } },
-    gateway: { provider: 'vercel', signIn: { from: 'env', name: 'AI_GATEWAY_API_KEY' } },
+    zai: { provider: 'zai-coding-plan', signIn: { from: 'env', name: 'ZAI_API_KEY' }, host: null },
+    gateway: { provider: 'vercel', signIn: { from: 'env', name: 'AI_GATEWAY_API_KEY' }, host: null },
   },
   tiers: {
     standard: { account: 'zai', model: 'glm-5.4' },

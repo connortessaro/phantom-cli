@@ -6,14 +6,23 @@ import { colorOn, fitText, paint } from '../core/style.mts';
 import { handleError, parseFlags, pickIo, type CommandInput, type RunCommand } from '../core/helpers.mts';
 import { closestCommand, startScreen } from './start.mts';
 import { openWorkspace } from './app.mts';
-import { COMMANDS, findCommand } from './commands.mts';
+import { COMMANDS, findCommand, type CommandDefinition } from './commands.mts';
 import { helpText } from './help.mts';
 import { sendCliRun } from './telemetry.mts';
 
 const EVERY_COMMAND_FLAGS = ['table', 'json', 'help'];
 
-function flagsOf(command: (typeof COMMANDS)[number]): Set<string> {
-  return new Set([...[...command.help.matchAll(/--([a-z][a-z0-9-]*)/g)].map((m) => m[1]), ...EVERY_COMMAND_FLAGS]);
+function refuseUnknownFlags(command: CommandDefinition, names: readonly string[], restOwn: string[], flags: CommandInput['flags']): void {
+  const shortFlag = restOwn.find((arg) => arg.startsWith('-') && !arg.startsWith('--') && arg.length > 1);
+  if (shortFlag) {
+    die(`Unknown flag ${shortFlag} for phantom ${command.name}. See phantom ${command.name} --help.`, 'unknown_flag');
+  }
+  const known = [...names, ...EVERY_COMMAND_FLAGS];
+  for (const name of Object.keys(flags)) {
+    if (known.includes(name)) continue;
+    const guess = closestCommand(name, known);
+    die(`Unknown flag --${name} for phantom ${command.name}.${guess ? ` Did you mean --${guess}?` : ''} See phantom ${command.name} --help.`, 'unknown_flag');
+  }
 }
 
 export async function run(
@@ -95,18 +104,7 @@ export async function run(
     const subcommand = argv[1] && !argv[1].startsWith('-') ? argv[1] : undefined;
     const restOwn = own.slice(subcommand ? 2 : 1);
     const flags = parseFlags(restOwn);
-    if (command.handler !== COMMANDS[0].handler) {
-      const shortFlag = restOwn.find((arg) => arg.startsWith('-') && !arg.startsWith('--') && arg.length > 1);
-      if (shortFlag) {
-        die(`Unknown flag ${shortFlag} for phantom ${command.name}. See phantom ${command.name} --help.`, 'unknown_flag');
-      }
-      const known = flagsOf(command);
-      for (const name of Object.keys(flags)) {
-        if (known.has(name)) continue;
-        const guess = closestCommand(name, [...known]);
-        die(`Unknown flag --${name} for phantom ${command.name}.${guess ? ` Did you mean --${guess}?` : ''} See phantom ${command.name} --help.`, 'unknown_flag');
-      }
-    }
+    if (command.flags.kind === 'checked') refuseUnknownFlags(command, command.flags.names, restOwn, flags);
     const table = Boolean(flags['table']) || (Boolean(io.stdoutIsTTY) && !flags['json']);
     return await command.handler({ argv, env, io, subcommand, flags, table, baseUrl: env.PHANTOM_BASE_URL });
   } catch (err) {

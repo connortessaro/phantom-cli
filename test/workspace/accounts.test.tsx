@@ -43,7 +43,7 @@ describe('where a key comes from', () => {
 describe('accounts found in the shell', () => {
   it('lists an offered account whose provider variable is set, read from that variable and sent only to its host', () => {
     const anthropic = account(tenv({ ANTHROPIC_API_KEY: 'planted-anthropic-placeholder' }), 'anthropic');
-    expect(anthropic).toMatchObject({ inFile: false, state: { ready: true, word: 'key found' }, source: { from: 'env', name: 'ANTHROPIC_API_KEY' }, host: 'https://api.anthropic.com' });
+    expect(anthropic).toMatchObject({ inFile: false, state: { ready: true, kind: 'key-found' }, source: { from: 'env', name: 'ANTHROPIC_API_KEY' }, host: 'https://api.anthropic.com' });
     expect(JSON.stringify(anthropic)).not.toContain('planted-anthropic-placeholder');
   });
 

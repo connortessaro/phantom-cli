@@ -3,7 +3,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { writeLocalConfig } from '../../src/local/config.mts';
 import { requestLogPaths, type RequestRecord } from '../../src/local/request-log.mts';
-import { homeFigures, loadModelOptions, readWorkspace, savedRows, sortOptionsForTier, targetLabel, typedTarget } from '../../src/workspace/data.mts';
+import { homeFigures, loadModelOptions, readWorkspace, savedRows, sortOptionsForTier, targetLabel, typedTarget, type HomeFigures } from '../../src/workspace/data.mts';
 import { GATEWAY_LIST } from '../helpers/gateway-models.ts';
 import { json, stubFetch } from '../helpers/fetch.ts';
 import { ZAI_PLAN, modelsDevCatalog, saveCatalog } from '../helpers/catalog.ts';
@@ -44,7 +44,7 @@ function record(hoursAgo: number, extra: Partial<RequestRecord> = {}): RequestRe
   };
 }
 
-const figure = (figures: ReturnType<typeof homeFigures>, label: string) => figures.find((f) => f.label === label)!;
+const figure = (figures: HomeFigures, label: string) => figures.stats.find((f) => f.label === label)!;
 
 describe('the Home figures', () => {
   it('count only the last 24 hours: requests, tokens in and out, the share on Frontier and the median time', () => {
@@ -66,8 +66,10 @@ describe('the Home figures', () => {
   it("name each tier's model and provider, and show dashes with no requests", () => {
     const env = plansEnv();
     const figures = homeFigures(PLANS, readWorkspace(env, INSTALLED).providers, [], NOW);
-    expect(figure(figures, 'Standard')).toMatchObject({ value: 'glm-5.4', detail: 'Z.AI Coding Plan' });
-    expect(figure(figures, 'Frontier')).toMatchObject({ value: 'anthropic/claude-sonnet-5.5', detail: 'Vercel AI Gateway' });
+    expect(figures.tiers).toEqual({
+      standard: { label: 'Standard', value: 'glm-5.4', detail: 'Z.AI Coding Plan' },
+      frontier: { label: 'Frontier', value: 'anthropic/claude-sonnet-5.5', detail: 'Vercel AI Gateway' },
+    });
     expect(figure(figures, 'Requests').value).toBe('0');
     expect(figure(figures, 'Tokens').value).toBe('–');
     expect(figure(figures, 'On Frontier').value).toBe('–');

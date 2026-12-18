@@ -46,7 +46,7 @@ Build succeeds | standard | dimensions | hold 0
 - **AGENT**: start an agent, and see both tiers and the last 24 hours of requests.
 - **PROVIDERS**: connect and remove accounts. `✓` means PHANTOM found that account's key on this computer.
 - **SETTINGS**: the model for each tier, **Sensitivity** (how soon a task moves up to Frontier: balanced, conservative or strict), the local request log, and Improve AI model.
-- **REPORT**: requests per hour, the split between tiers, and tokens and latency for each model, over 24 hours, 7 days or 30 days.
+- **REPORT**: requests per hour over 24 hours, or per day over 7 or 30 days, with the split between tiers and the tokens and latency for each model.
 
 `phantom settings` opens the workspace on SETTINGS.
 

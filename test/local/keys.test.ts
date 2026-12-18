@@ -26,7 +26,8 @@ vi.mock('node:child_process', async (importOriginal) => {
 
 import type { CliError } from '../../src/core/errors.mts';
 import { startRouter } from '../../src/local/command.mts';
-import { keyRowText, noKeyText, shown } from '../../src/local/keys.mts';
+import { keyRowText, noKeyText } from '../../src/local/keys.mts';
+import { shown } from '../../src/local/redact.mts';
 import { keychain } from '../../src/core/secrets.mts';
 import { localConfigPath, tiersSaved, writeLocalConfig } from '../../src/local/config.mts';
 import { readSettings } from '../../src/cli/accounts.mts';
@@ -48,7 +49,10 @@ let saved: Map<string, string>;
 beforeEach(() => {
   saved = new Map();
   vi.spyOn(keychain, 'get').mockImplementation((id) => saved.get(id) ?? null);
-  vi.spyOn(keychain, 'set').mockImplementation((id, _label, value) => void saved.set(id, value) || true);
+  vi.spyOn(keychain, 'set').mockImplementation((id, _label, value) => {
+    saved.set(id, value);
+    return true;
+  });
   vi.spyOn(keychain, 'delete').mockImplementation((id) => saved.delete(id) || true);
   security.calls = [];
   security.items = new Map([['strix-llm-api-key/tessaro', ZAI_KEY]]);
@@ -94,8 +98,8 @@ describe('shown: a typed name, safe to print', () => {
 
   it('masks a key pasted as an account name in the key line and the no-key sentence', () => {
     const named = 'Zx9planted0account0name0key0';
-    const zai = { kind: 'zai-coding-plan', key: { from: 'env', name: 'ZAI_API_KEY' } } as const;
-    const line = keyRowText({ account: named, kind: 'zai-coding-plan', label: 'Z.AI Coding Plan', source: zai.key, found: true });
+    const zai = { provider: 'zai-coding-plan', signIn: { from: 'env', name: 'ZAI_API_KEY' }, host: null } as const;
+    const line = keyRowText({ account: named, kind: 'zai-coding-plan', label: 'Z.AI Coding Plan', source: zai.signIn, host: null, found: true });
     expect(line).toMatch(/^Zx9p\*\*\*\* /);
     expect(line).not.toContain(named);
     expect(noKeyText(named, zai, { found: false, missing: 'env-unset' })).not.toContain(named);
@@ -152,7 +156,8 @@ describe('phantom settings key set', () => {
     const elsewhere = JSON.stringify({ ...STARTER_FILE, log: false });
     vi.mocked(keychain.set).mockImplementation((id, _label, value) => {
       writeFileSync(localConfigPath(env), elsewhere);
-      return void saved.set(id, value) || true;
+      saved.set(id, value);
+      return true;
     });
     const r = await withStdin(GATEWAY_KEY, () => cli(['settings', 'key', 'set', 'gateway', '--stdin'], env));
     expect(r.code).toBe(1);
@@ -257,7 +262,7 @@ describe('phantom settings key set', () => {
   it('an account in local.json named like a key is masked in what set, use-keychain and rm print', async () => {
     const env = kenv();
     const pasted = 'vck_live_4f9a0c1b2d3e4f5a6b7c8d9e';
-    writeLocalConfig(env, { ...STARTER, accounts: { ...STARTER.accounts, [pasted]: { provider: 'vercel', signIn: null }, plan: { provider: 'openai-chatgpt', signIn: { plan: 'chatgpt' } } } });
+    writeLocalConfig(env, { ...STARTER, accounts: { ...STARTER.accounts, [pasted]: { provider: 'vercel', signIn: null, host: null }, plan: { provider: 'openai-chatgpt', signIn: { plan: 'chatgpt' } } } });
     const runs = [
       await withStdin(GATEWAY_KEY, () => cli(['settings', 'key', 'set', pasted, '--stdin', '--table'], env)),
       await cli(['settings', 'key', 'use-keychain', pasted, '--service', 'strix-llm-api-key', '--table'], env),
@@ -361,7 +366,7 @@ describe('phantom settings key use-keychain', () => {
     const r = await cli(['settings', 'key', 'use-keychain', 'zai', '--service', 'strix-llm-api-key', '--keychain-account', 'tessaro'], env);
     expect(r.error()).toMatchObject({ code: 'local_keychain_unreadable' });
 
-    writeLocalConfig(env, { ...STARTER, accounts: { ...STARTER.accounts, zai: { provider: 'zai-coding-plan', signIn: { from: 'keychain', service: 'strix-llm-api-key', account: 'tessaro' } } } });
+    writeLocalConfig(env, { ...STARTER, accounts: { ...STARTER.accounts, zai: { provider: 'zai-coding-plan', signIn: { from: 'keychain', service: 'strix-llm-api-key', account: 'tessaro' }, host: null } } });
     const show = await cli(['settings', 'show', '--json'], env);
     expect(show.json().keys).toContainEqual(expect.objectContaining({ account: 'zai', found: false, problem: expect.stringMatching(/could not be read/) }));
     expect(r.out + r.err + show.out).not.toContain(ZAI_KEY);

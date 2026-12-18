@@ -1,6 +1,6 @@
 import { emitKeypressEvents } from 'node:readline';
 import type { Env } from './state.mts';
-import { colorOn, paint, type Paint } from './style.mts';
+import { colorOn, cut, paint, type Paint } from './style.mts';
 
 export type Choice<T> = { label: string; hint?: string; value: T };
 
@@ -11,7 +11,7 @@ export type PickIo = { write: (s: string) => void; env: Env; keys?: () => KeySou
 
 const fitHint = (hint: string, used: number, columns?: number) => {
   const room = (columns ?? process.stderr.columns ?? 100) - used - 1;
-  return hint.length <= room ? hint : room > 3 ? hint.slice(0, room - 1) + '…' : '';
+  return hint.length <= room ? hint : room > 3 ? cut(hint, room) : '';
 };
 
 export class Cancelled extends Error {
@@ -119,23 +119,6 @@ export async function choose<T>(io: PickIo, question: string, choices: Choice<T>
     }
   } finally {
     io.write('\n\x1b[?25h');
-    keys.close();
-  }
-}
-
-export async function confirm(io: PickIo, question: string, yes: string, no: string): Promise<boolean> {
-  const p = paint(io.env, colorOn(io.env, true));
-  const keys = (io.keys ?? keyboard)();
-  io.write(`  ${p.bold(question)}   ${p.bold(p.white('↵'))} ${p.muted(yes)}   ${p.bold(p.white('esc'))} ${p.muted(no)}`);
-  try {
-    for (;;) {
-      const key = await keys.next();
-      if (key === 'return') return true;
-      if (key === 'escape' || key === 'q' || key === 'n') return false;
-      if (key === 'ctrl-c') throw new Cancelled();
-    }
-  } finally {
-    io.write('\n');
     keys.close();
   }
 }

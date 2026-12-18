@@ -6,12 +6,12 @@ import { VERSION } from '../core/version.mts';
 import { OVER_BODY_CAP, loopbackRefusal, readCappedBody, type LoopbackRefusal } from '../core/loopback.mts';
 import type { Session } from '../chatgpt/session.mts';
 import { CHATGPT_PLAN } from './accounts.mts';
-import { shown } from './keys.mts';
+import { shown } from './redact.mts';
 import { chatToPlanRequest, chunksToCompletion, classifyPlanError, readPlan, sessionProblem, signInAdvice, type ChatChunk } from './chatgpt-plan.mts';
 import { readChatAnswer, type AgentFormat, type AgentRequest, type Json } from './chat-answer.mts';
 import { ANTHROPIC_MESSAGES } from './anthropic-messages.mts';
 import { RESPONSES } from './responses-api.mts';
-import { TIER_NAME, type LocalConfig, type Target, type Tier } from './config.mts';
+import { TIER_NAME, formatTarget, type LocalConfig, type Target, type Tier } from './config.mts';
 import { conversationId, signalsOf, taskHasImages, withTaskImagesAsNotes, type Picker, type ReadsImages, type TierPick } from './decide.mts';
 import type { Outcome, RequestRecord } from './request-log.mts';
 import { MAX_WAIT_MS, pause, retryAfterMs } from './retry-after.mts';
@@ -44,8 +44,6 @@ type Attempt =
   | { kind: 'reply'; status: number; body: string; headers?: Record<string, string>; retry?: true; outcome: Outcome; logStatus: number | null; code?: string; tokens?: RequestRecord['tokens']; advice?: string };
 
 export const LOCAL_MODEL = 'phantom';
-
-export const endpointKey = (target: Target) => `${target.account}:${target.model}`;
 
 /** Answer headers that describe the upstream's connection or encoding, not the answer. fetch has already decoded the body. */
 const HOP_BACK = new Set(['connection', 'keep-alive', 'transfer-encoding', 'content-encoding', 'content-length']);
@@ -271,7 +269,7 @@ export async function startLocalServer(opts: LocalServerOptions): Promise<LocalS
   async function tryKeyAccount(target: Target, raw: string, accept: string | undefined, signal: AbortSignal): Promise<Attempt> {
     let answer: Response;
     try {
-      answer = await fetch(endpoints[endpointKey(target)], {
+      answer = await fetch(endpoints[formatTarget(target)], {
         method: 'POST',
         headers: { 'content-type': 'application/json', accept: accept ?? 'application/json', 'user-agent': `phantom-local/${VERSION}`, authorization: `Bearer ${keys[target.account]}` },
         body: withModel(raw, target.model),

@@ -107,7 +107,7 @@ describe('local/models: a catalog provider', () => {
     const env = tenv();
     const responsesOnly = { api: { responses: { base_url: 'https://api.deepseek.com' } }, recommended_api: 'responses' };
     saveCatalog(env, modelsDevCatalog(modelsDevProvider('deepseek', [modelsDevModel('deepseek-v4-flash'), modelsDevModel('deepseek-reasoner-only', responsesOnly)])));
-    const list = await listModels('deepseek', { provider: 'deepseek', signIn: { from: 'saved' } }, env);
+    const list = await listModels('deepseek', { provider: 'deepseek', signIn: { from: 'saved' }, host: null }, env);
     expect(list).toMatchObject({ account: 'deepseek', kind: 'deepseek', source: 'catalog' });
     expect('models' in list && list.models.map((m) => [m.id, m.hidden ?? false])).toEqual([
       ['deepseek-v4-flash', false],

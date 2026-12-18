@@ -1,6 +1,6 @@
 import { findModel, type ApiName, type Catalog } from '../catalog/catalog.mts';
 import { OPENAI } from '../chatgpt/session.mts';
-import { shown } from './keys.mts';
+import { shown } from './redact.mts';
 
 /** The ChatGPT plan: https://developers.openai.com/siwc/token-sharing-open-source/models-and-inference */
 export const CHATGPT_PLAN = { provider: 'openai-chatgpt', label: 'ChatGPT plan', responsesUrl: OPENAI.responses };
@@ -138,13 +138,6 @@ export function chatCompletionsUrl(catalog: Catalog, provider: string, model: st
   if (baseUrl.includes('${')) return { code: 'local_provider_address', why: `${label}'s base URL holds ${placeholderIn(baseUrl)}, which phantom can't fill in yet` };
   if (!sendsKeySafely(baseUrl)) return { code: 'local_provider_address', why: `${label}'s base URL ${baseUrl} is neither https nor on this computer, so phantom won't send it a key` };
   return { url: `${baseUrl}/chat/completions` };
-}
-
-export function splitTarget(value: string): { name: string; model: string } | null {
-  const colon = value.indexOf(':');
-  if (colon === -1) return { name: value, model: '' };
-  if (colon === 0 || colon === value.length - 1) return null;
-  return { name: value.slice(0, colon), model: value.slice(colon + 1) };
 }
 
 export function modelProblem(model: string): string | null {

@@ -1,24 +1,29 @@
 import type { Env } from '../core/state.mts';
 import { keychainOn } from '../core/secrets.mts';
-import { AGENTS, ROUTES_HERE, onPath } from '../agents/command.mts';
+import { AGENTS, ROUTES_HERE, onPath, type Agent } from '../agents/command.mts';
 import { agentsLookedUp } from '../agents/found.mts';
 import { readLastAgentRun } from '../agents/last-run.mts';
 import { findModel, loadCatalog, type Catalog } from '../catalog/catalog.mts';
-import { providerHost, howToConnect, modelProblem, splitTarget, CHATGPT_PLAN, BUILT_IN_NAMES } from '../local/accounts.mts';
-import { NOTHING_SAVED, SENSITIVITIES, TIER_NAME, type LocalSettings, type Target, type Tier } from '../local/config.mts';
+import { providerHost, howToConnect, modelProblem, CHATGPT_PLAN, BUILT_IN_NAMES } from '../local/accounts.mts';
+import { NOTHING_SAVED, TIER_NAME, formatTarget, parseTarget, type LocalSettings, type Tier } from '../local/config.mts';
 import { listModels } from '../local/models.mts';
 import { readRequests, summarize, type Report } from '../local/report.mts';
 import type { RequestRecord } from '../local/request-log.mts';
 import { doNotTrack, improveAiModelAsk } from '../local/improve-ai-model.mts';
 import { tracesFolder } from '../local/traces.mts';
-import { shown } from '../local/keys.mts';
+import { shown } from '../local/redact.mts';
 import { dailyRequests, hourlyRequests, type HourColumn } from './chart.mts';
 import { compactCount, reportTableLines } from './report-table.mts';
 import { providerName, readSettings, type Provider } from '../cli/accounts.mts';
 
 export type Figure = { label: string; value: string; detail: string };
+export type HomeFigures = { tiers: Record<Tier, Figure>; stats: Figure[] };
 
-export type AgentRow = { agent: string; name: string; installed: boolean; routesHere: boolean; starts: boolean };
+/** A coding agent on the Agent tab: one PHANTOM starts and routes, or one it only found on PATH. */
+export type AgentRow =
+  | { starts: true; agent: Agent; name: string; installed: boolean; routesHere: boolean }
+  | { starts: false; agent: string; name: string; installed: true; routesHere: false };
+export type StartableAgentRow = Extract<AgentRow, { starts: true }>;
 
 export type UsageDays = '1' | '7' | '30';
 export const USAGE_DAYS: readonly UsageDays[] = ['1', '7', '30'];
@@ -26,7 +31,6 @@ export const USAGE_DAYS: readonly UsageDays[] = ['1', '7', '30'];
 export const TIER_ROWS = ['standard', 'frontier', 'sensitivity', 'improve-ai-model'] as const;
 export type TierRow = (typeof TIER_ROWS)[number];
 export const CHECKBOX_ROW = 'improve-ai-model';
-export type DropdownRow = Exclude<TierRow, typeof CHECKBOX_ROW>;
 
 export const TIER_ROW_NAMES: Record<TierRow, string> = {
   standard: 'Standard',
@@ -55,8 +59,7 @@ export type WorkspaceData = {
   keychain: boolean;
   providers: Provider[];
   connectable: ConnectableProvider[];
-  figures: Figure[];
-  hours: HourColumn[];
+  figures: HomeFigures;
   charts: Record<UsageDays, HourColumn[]>;
   agents: AgentRow[];
   lastRun: { agent: string; ago: string } | null;
@@ -67,35 +70,37 @@ export type WorkspaceData = {
 
 const DAY = 86_400_000;
 
-const flagValue = (target: Target) => `${target.account}:${target.model}`;
-
 export function savedRows(config: LocalSettings): Record<TierRow, string> {
   return {
-    standard: config.tiers ? flagValue(config.tiers.standard) : '',
-    frontier: config.tiers ? flagValue(config.tiers.frontier) : '',
+    standard: config.tiers ? formatTarget(config.tiers.standard) : '',
+    frontier: config.tiers ? formatTarget(config.tiers.frontier) : '',
     sensitivity: config.sensitivity,
     'improve-ai-model': config.improveAiModel ? 'on' : 'off',
   };
 }
 
-export const sensitivityOptions = (): Option[] => SENSITIVITIES.map((s) => ({ value: s, label: s }));
+/** The provider a tier's value (`account:model`, or '' when none is chosen) routes to. */
+export const providerOfTarget = (value: string, providers: Provider[]) => {
+  const account = parseTarget(value)?.account;
+  return providers.find((p) => p.name === account);
+};
 
-export const providerOfTarget = (value: string, providers: Provider[]) => providers.find((p) => p.name === value.slice(0, value.indexOf(':')));
+function accountLabel(account: string, providers: Provider[]): string {
+  const provider = providers.find((p) => p.name === account);
+  return provider ? providerName(provider, providers) : shown(account);
+}
 
+/** A tier's value in words, `glm-5.4 · Z.AI Coding Plan`, or `not chosen` for ''. */
 export function targetLabel(value: string, providers: Provider[]): string {
-  const colon = value.indexOf(':');
-  const account = value.slice(0, colon);
-  const provider = providerOfTarget(value, providers);
-  const model = value.slice(colon + 1);
-  return `${model} · ${provider ? providerName(provider, providers) : shown(account)}`;
+  const target = parseTarget(value);
+  return target ? `${target.model} · ${accountLabel(target.account, providers)}` : 'not chosen';
 }
 
 export function typedTarget(text: string, providers: Provider[]): string | null {
-  const split = splitTarget(text);
-  const provider = split && providers.find((p) => p.state.ready && p.name === split.name);
-  if (!split || !provider) return null;
-  const model = split.model;
-  return model && !modelProblem(model) ? `${provider.name}:${model}` : null;
+  const target = parseTarget(text);
+  const ready = target && providers.some((p) => p.state.ready && p.name === target.account);
+  if (!target || !ready) return null;
+  return target.model && !modelProblem(target.model) ? formatTarget(target) : null;
 }
 
 function median(values: number[]): number | null {
@@ -104,25 +109,26 @@ function median(values: number[]): number | null {
   return sorted[Math.ceil(sorted.length / 2) - 1];
 }
 
-export function homeFigures(config: LocalSettings, providers: Provider[], records: RequestRecord[], now: number): Figure[] {
+export function homeFigures(config: LocalSettings, providers: Provider[], records: RequestRecord[], now: number): HomeFigures {
   const today = records.filter((r) => now - Date.parse(r.at) < DAY);
   const tierFigure = (tier: Tier): Figure => {
     if (!config.tiers) return { label: TIER_NAME[tier], value: '–', detail: 'not chosen' };
-    const [model, provider] = targetLabel(flagValue(config.tiers[tier]), providers).split(' · ');
-    return { label: TIER_NAME[tier], value: model, detail: provider };
+    const { account, model } = config.tiers[tier];
+    return { label: TIER_NAME[tier], value: model, detail: accountLabel(account, providers) };
   };
   const measured = today.flatMap(r => r.tokens ? [r.tokens] : []);
   const tokens = measured.reduce((sum, t) => sum + t.in + t.out, 0);
   const frontier = today.filter((r) => r.picked === 'frontier').length;
   const middle = median(today.map((r) => r.ms.total));
-  return [
-    tierFigure('standard'),
-    tierFigure('frontier'),
-    { label: 'Requests', value: String(today.length), detail: 'last 24 hours' },
-    { label: 'Tokens', value: measured.length ? compactCount(tokens) : '–', detail: measured.length < today.length ? `${measured.length}/${today.length} measured` : 'in and out, last 24 hours' },
-    { label: 'On Frontier', value: today.length ? `${Math.round((100 * frontier) / today.length)}%` : '–', detail: 'of requests, last 24 hours' },
-    { label: 'Latency', value: middle === null ? '–' : `${(middle / 1000).toFixed(1)} s`, detail: 'median, last 24 hours' },
-  ];
+  return {
+    tiers: { standard: tierFigure('standard'), frontier: tierFigure('frontier') },
+    stats: [
+      { label: 'Requests', value: String(today.length), detail: 'last 24 hours' },
+      { label: 'Tokens', value: measured.length ? compactCount(tokens) : '–', detail: measured.length < today.length ? `${measured.length}/${today.length} measured` : 'in and out, last 24 hours' },
+      { label: 'On Frontier', value: today.length ? `${Math.round((100 * frontier) / today.length)}%` : '–', detail: 'of requests, last 24 hours' },
+      { label: 'Latency', value: middle === null ? '–' : `${(middle / 1000).toFixed(1)} s`, detail: 'median, last 24 hours' },
+    ],
+  };
 }
 
 export const reportLines = (report: Report, width: number) => reportTableLines(report, width);
@@ -186,15 +192,14 @@ export function readWorkspace(env: Env, installed: (bin: string) => boolean = on
     providers: settings.providers,
     connectable: connectableProviders(env, settings.providers),
     figures: homeFigures(config, settings.providers, records, now),
-    hours: hourlyRequests(records, now),
     charts: {
       '1': hourlyRequests(records, now),
       '7': dailyRequests(records, 7, now),
       '30': dailyRequests(records, 30, now),
     },
     agents: [
-      ...ROUTES_HERE.map((agent) => ({ agent, name: AGENTS[agent].name, installed: installed(AGENTS[agent].bin), routesHere: settings.config !== null, starts: true })),
-      ...agentsLookedUp(installed).found.map((agent) => ({ agent: agent.id, name: agent.name, installed: true, routesHere: false, starts: false })),
+      ...ROUTES_HERE.map((agent): AgentRow => ({ agent, name: AGENTS[agent].name, installed: installed(AGENTS[agent].bin), routesHere: settings.config !== null, starts: true })),
+      ...agentsLookedUp(installed).found.map((agent): AgentRow => ({ agent: agent.id, name: agent.name, installed: true, routesHere: false, starts: false })),
     ],
     lastRun,
     usage: { '1': report('1'), '7': report('7'), '30': report('30') },
@@ -260,7 +265,7 @@ export async function loadModelOptions(env: Env, providers: Provider[]): Promise
       return;
     }
     const listed = list.models.filter((m) => !m.hidden);
-    options.push(...listed.map((m) => withPrice({ value: `${list.account}:${m.id}`, label: m.id, hint: name }, priceForModel(catalog, list.kind, m.id))));
+    options.push(...listed.map((m) => withPrice({ value: formatTarget({ account: list.account, model: m.id }), label: m.id, hint: name }, priceForModel(catalog, list.kind, m.id))));
   });
   return { status: 'ready', options, problems };
 }

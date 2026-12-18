@@ -1,6 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { REDACTED, redactSecrets } from '../../src/local/redact.mts';
-import { shown } from '../../src/local/keys.mts';
+import { REDACTED, redactSecrets, shown } from '../../src/local/redact.mts';
 
 const ALPHANUMERIC = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
 const UPPERCASE_AND_DIGITS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';

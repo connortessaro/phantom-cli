@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { closestCommand, editDistance, startScreen } from '../../src/cli/start.mts';
+import { COMMANDS } from '../../src/cli/commands.mts';
 import { wordmark } from '../../src/core/brand.mts';
 import { handleError } from '../../src/core/helpers.mts';
 import { CliError, PhantomApiError } from '../../src/core/errors.mts';
@@ -29,6 +30,13 @@ describe('cli/start', () => {
     expect(startScreen({}, false, (bin) => bin === 'pi')).toContain('Start an agent: phantom pi\n');
     expect(startScreen({}, false, (bin) => bin === 'pi' || bin === 'codex')).toContain('Start an agent: phantom pi, phantom codex\n');
     expect(startScreen({}, false, () => false)).toContain('Start an agent: none found. Install pi, OpenCode, Claude Code or Codex, then run phantom again.');
+  });
+
+  it('names pi, opencode, claude, codex, settings and report, each a command the CLI has', () => {
+    const named = new Set([...startScreen({}, false, () => true).matchAll(/\bphantom ([a-z]+)/g)].map((m) => m[1]));
+    expect([...named].sort()).toEqual(['claude', 'codex', 'opencode', 'pi', 'report', 'settings']);
+    const names = COMMANDS.map((c) => c.name);
+    for (const word of named) expect(names).toContain(word);
   });
 
   it('prints an error as a sentence for a person and as JSON for a script, with the same exit codes', () => {

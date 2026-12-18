@@ -2,11 +2,11 @@
 
 The PHANTOM CLI (`phantom`) is the Apache-2.0 command line for PHANTOM
 ([LICENSE](LICENSE)). It starts coding agents and routes their requests to the
-user's own accounts with phantom: `phantom` (pi, OpenCode, Settings and Report),
-`phantom pi|opencode|codex|claude`, `phantom settings`, `phantom report`,
-`phantom replay`, `phantom doctor`, `phantom status`, `phantom docs`, and
-`phantom feedback` and `phantom bug`. It needs no PHANTOM account: the first
-time it asks PHANTOM for a tier, it gets a PHANTOM key from
+user's own accounts with phantom: `phantom` (the Agent, Providers, Settings and
+Report tabs), `phantom pi|opencode|codex|claude`, `phantom settings`,
+`phantom report`, `phantom replay`, `phantom doctor`, `phantom status`,
+`phantom docs`, and `phantom feedback` and `phantom bug`. It needs no PHANTOM
+account: the first time it asks PHANTOM for a tier, it gets a PHANTOM key from
 `POST /v1/cli-keys` (`src/agents/phantom-key.mts`).
 Its old name was pai. In everything a person reads, write the product as
 PHANTOM (the PHANTOM key, the PHANTOM team) and the command as `phantom`.
@@ -63,5 +63,5 @@ These are the places a bug counts as a vulnerability:
   agent's environment, arguments or files is a vulnerability.
 - **Keys in output.** No command prints a key: not `settings show`, not the
   screens, not the routing line, not the hidden prompt (dots only). A name the
-  person typed goes through `shown` in `src/local/keys.mts`, which masks a key
+  person typed goes through `shown` in `src/local/redact.mts`, which masks a key
   pasted where a name belongs. A command that prints a key has a bug.

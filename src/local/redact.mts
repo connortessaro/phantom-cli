@@ -75,3 +75,16 @@ function redactedValue(value: unknown, exactValues: RegExp | null): unknown {
 export function redactSecrets<Value>(value: Value, exactSecretValues: readonly string[]): Value {
   return redactedValue(value, exactValuesPattern(exactSecretValues)) as Value;
 }
+
+const SHORTEST_SECRET_SHOWING_ITS_START = 16;
+const maskedForPrinting = (secret: string) => (secret.length >= SHORTEST_SECRET_SHOWING_ITS_START ? `${secret.slice(0, 4)}****` : '****');
+const countOf = (pattern: RegExp, text: string) => text.match(pattern)?.length ?? 0;
+
+export function shown(name: string): string {
+  const masked = replaceSecrets(name.replace(/sk-phantom-[A-Za-z0-9_-]+/g, 'sk-phantom-****').replace(/sk-ant-[A-Za-z0-9_-]+/g, 'sk-ant-****'), maskedForPrinting);
+  const randomLooking = (part: string) => part.length >= 12 && /[0-9]/.test(part) && /[A-Za-z]/.test(part);
+  const randomLookingBase64 = (word: string) => /[+/=]/.test(word) && countOf(/[0-9]/g, word) >= 2 && countOf(/[A-Z]/g, word) >= 2 && /[a-z]/.test(word);
+  return masked
+    .replace(/[A-Za-z0-9+/]{24,}={0,2}/g, (word) => (randomLookingBase64(word) ? maskedForPrinting(word) : word))
+    .replace(/[A-Za-z0-9._-]{24,}/g, (word) => (word.split(/[-.]/).some(randomLooking) ? maskedForPrinting(word) : word));
+}

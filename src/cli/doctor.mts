@@ -11,7 +11,8 @@ import { sessionProblem } from '../local/chatgpt-plan.mts';
 import { phantomKeyState } from '../local/command.mts';
 import { CHATGPT_PLAN, accountLabel } from '../local/accounts.mts';
 import { MOVE_ASIDE, TIERS, TIER_NAME, hasTiers, isPlanAccount, localConfigPath, readLocalSettings, type LocalConfig } from '../local/config.mts';
-import { describeSource, keyRow, keyRowText, shown } from '../local/keys.mts';
+import { describeSource, keyRow, keyRowText } from '../local/keys.mts';
+import { shown } from '../local/redact.mts';
 import { checkService, shortCommit, type ServiceState } from './status.mts';
 
 const SERVER_TIMEOUT_MS = 5_000;

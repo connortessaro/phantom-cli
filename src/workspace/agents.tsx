@@ -1,11 +1,12 @@
 import { accountStillNeeds } from '../cli/accounts.mts';
 import { wordmark } from '../core/brand.mts';
+import { TIERS, type Tier } from '../local/config.mts';
 import { Box, Text, type ExactColor } from './colors.tsx';
 import { providerOfTarget, type WorkspaceData } from './data.mts';
-import { Rule, cut } from './parts.tsx';
-import { orderedStartableAgents } from './step.mts';
-
-type Tier = 'standard' | 'frontier';
+import { cut } from '../core/style.mts';
+import { Rule } from './parts.tsx';
+import { orderedStartableAgents } from './agent-tab.mts';
+import type { TabState } from './state.mts';
 
 const WORDMARK_TOP_RGB = [0xb8, 0xff, 0xe4] as const;
 const WORDMARK_BOTTOM_RGB = [0x1f, 0xc9, 0x8f] as const;
@@ -29,8 +30,7 @@ function Wordmark({ columns, rows }: { columns: number; rows: number }) {
 }
 
 function tierNeeds(data: WorkspaceData, tier: Tier): string | null {
-  const target = data.saved[tier];
-  const provider = target ? providerOfTarget(target, data.providers) : undefined;
+  const provider = providerOfTarget(data.saved[tier], data.providers);
   return provider ? accountStillNeeds(provider) : null;
 }
 
@@ -66,19 +66,18 @@ function tierNote(data: WorkspaceData, tier: Tier): string {
 }
 
 function TierRows({ data, width }: { data: WorkspaceData; width: number }) {
-  const tiers = data.figures.filter((figure) => figure.label === 'Standard' || figure.label === 'Frontier');
-  const longestModel = Math.max(0, ...tiers.map((figure) => figure.value.length));
-  const longestNote = Math.max(0, ...tiers.map((figure) => tierNote(data, figure.label.toLowerCase() as Tier).length));
+  const tiers = TIERS.map((tier) => ({ tier, figure: data.figures.tiers[tier] }));
+  const longestModel = Math.max(0, ...tiers.map(({ figure }) => figure.value.length));
+  const longestNote = Math.max(0, ...tiers.map(({ tier }) => tierNote(data, tier).length));
   const modelWidth = Math.min(longestModel, Math.max(12, width - TIER_DOT_WIDTH - TIER_LABEL_WIDTH - 2 - longestNote));
   const detailRoom = width - TIER_DOT_WIDTH - TIER_LABEL_WIDTH - modelWidth - 2;
   return (
     <Box flexDirection="column" width={width}>
-      {tiers.map((figure) => {
-        const tier = figure.label.toLowerCase() as Tier;
+      {tiers.map(({ tier, figure }) => {
         const note = tierNote(data, tier);
         const detail = cut(figure.detail, Math.max(0, detailRoom - (note ? note.length + 2 : 0)));
         return (
-          <Box key={figure.label} justifyContent="space-between" width={width}>
+          <Box key={tier} justifyContent="space-between" width={width}>
             <Text>
               <Text color={tier === 'standard' ? 'accent' : 'accentBright'}>● </Text>
               <Text color="muted">{figure.label.padEnd(TIER_LABEL_WIDTH)}</Text>
@@ -95,11 +94,10 @@ function TierRows({ data, width }: { data: WorkspaceData; width: number }) {
   );
 }
 
-const STAT_LABELS = ['Requests', 'Tokens', 'On Frontier', 'Latency'];
 const STAT_SEPARATOR = '   │   ';
 
 function StatsLine({ data, width }: { data: WorkspaceData; width: number }) {
-  const all = STAT_LABELS.flatMap((label) => data.figures.filter((figure) => figure.label === label));
+  const all = data.figures.stats;
   const lengthOf = (list: typeof all) => list.reduce((sum, figure) => sum + figure.value.length + 1 + figure.label.length, 0) + STAT_SEPARATOR.length * (list.length - 1);
   const shown = [...all];
   while (shown.length > 1 && lengthOf(shown) > width) shown.pop();
@@ -116,26 +114,26 @@ function StatsLine({ data, width }: { data: WorkspaceData; width: number }) {
   );
 }
 
-function SetupPrompt({ data, focused, hasProvider }: { data: WorkspaceData; focused: string | null; hasProvider: boolean }) {
+function SetupPrompt({ data, focused, hasProvider }: { data: WorkspaceData; focused: boolean; hasProvider: boolean }) {
   return (
     <Box flexDirection="column">
       <Text color={data.problem ? 'warn' : 'muted'} wrap="truncate">
         {data.problem ?? (hasProvider ? 'Pick a model for each tier to start agents.' : 'Connect an account, then pick a model for each tier.')}
       </Text>
-      <Text color="accent" bold>{focused === 'setup-cta' ? '▸ ' : '  '}{hasProvider && !data.problem ? 'Open Settings' : 'Open Providers'}  ↵</Text>
+      <Text color="accent" bold>{focused ? '▸ ' : '  '}{hasProvider && !data.problem ? 'Open Settings' : 'Open Providers'}  ↵</Text>
     </Box>
   );
 }
 
-const CHROME_ROWS = 4;
-const BANNER_MARGIN_ROWS = 2;
 const TALLEST_BANNER_ROWS = 10;
 const SPACIOUS_ROWS = 33;
 const SPACIOUS_RESERVED_ROWS = 23;
 const SNUG_RESERVED_ROWS = 18;
 const COMPACT_ROWS = 22;
 
-export function AgentsTab({ data, focused, width, rows }: { data: WorkspaceData; focused: string | null; width: number; rows: number }) {
+export function AgentsTab({ state, width }: { state: TabState<'agent'>; width: number }) {
+  const { data, focus } = state;
+  const rows = state.size.rows;
   const spacious = rows >= SPACIOUS_ROWS;
   const compact = rows < COMPACT_ROWS;
   const bannerRows = Math.min(Math.round(width / 14), TALLEST_BANNER_ROWS, rows - (spacious ? SPACIOUS_RESERVED_ROWS : SNUG_RESERVED_ROWS));
@@ -152,12 +150,12 @@ export function AgentsTab({ data, focused, width, rows }: { data: WorkspaceData;
       </Box>
       <Rule width={width} label="AGENTS" />
       <Box marginX={2} marginTop={spacious ? 1 : 0}>
-        <AgentLauncher data={data} focused={focused} width={contentWidth} setup={setup} />
+        <AgentLauncher data={data} focused={focus.at === 'agent' ? focus.agent : null} width={contentWidth} setup={setup} />
       </Box>
       <Box marginTop={gap} flexDirection="column">
         <Rule width={width} label="ROUTING" />
         <Box flexDirection="column" paddingX={2} marginTop={spacious && !setup ? 1 : 0}>
-          {setup ? <SetupPrompt data={data} focused={focused} hasProvider={hasProvider} /> : <TierRows data={data} width={contentWidth} />}
+          {setup ? <SetupPrompt data={data} focused={focus.at === 'set-up'} hasProvider={hasProvider} /> : <TierRows data={data} width={contentWidth} />}
         </Box>
       </Box>
       {showsActivity ? (

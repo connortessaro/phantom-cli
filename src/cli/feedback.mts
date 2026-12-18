@@ -5,7 +5,7 @@ import { Cancelled, choose, type PickIo } from '../core/pick.mts';
 import { answerError, apiBase, fetchAnswer } from '../core/request.mts';
 import { colorOn, paint } from '../core/style.mts';
 import { VERSION } from '../core/version.mts';
-import { shown } from '../local/keys.mts';
+import { shown } from '../local/redact.mts';
 
 const FEEDBACK_TYPES = [
   { value: 'bug', label: 'Report a bug' },

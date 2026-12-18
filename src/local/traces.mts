@@ -4,7 +4,7 @@ import { createReadStream, existsSync, readdirSync, statSync } from 'node:fs';
 import { appendFile, stat, unlink } from 'node:fs/promises';
 import { makePrivateFolder, stateDir, type Env } from '../core/state.mts';
 import { SENSITIVITIES, type LocalConfig, type Sensitivity, type Tier } from './config.mts';
-import { shown } from './keys.mts';
+import { shown } from './redact.mts';
 import { withCurrentNames, type Outcome, type RequestRecord } from './request-log.mts';
 
 type ToolCall = { id: string; type: string; function: { name: string; arguments: string } };

@@ -16,7 +16,8 @@ import { TIERS, TIER_NAME, isPlanAccount, localConfigPath, readLocalSettings, ti
 import { accountLabel } from '../local/accounts.mts';
 import { colorOn, cutMiddle, paint, paintCommands, type Paint } from '../core/style.mts';
 import type { RequestRecord } from '../local/request-log.mts';
-import { fixCommand, shown } from '../local/keys.mts';
+import { fixCommand } from '../local/keys.mts';
+import { shown } from '../local/redact.mts';
 import { LOCAL_MODEL } from '../local/server.mts';
 import { codexLocalModelCatalog } from './codex-catalog.mts';
 import { lastAgentRunPath, rememberAgentRun } from './last-run.mts';
@@ -35,7 +36,12 @@ function claudeModelName(model: string): string {
 type AgentSpec = {
   name: string;
   bin: string;
-  prefix: string;
+  /** Where to get the agent, for the message when it isn't on the PATH; null when phantom knows no link. */
+  install: string | null;
+  /** Its lines in phantom --help. */
+  help: string;
+  /** Checks before the agent starts, and stops with the reason when the run could go around phantom. */
+  preflight?(args: string[], env: Env): Promise<void>;
   launch(
     proxy: string,
     args: string[],
@@ -155,7 +161,16 @@ export const AGENTS: Record<Agent, AgentSpec> = {
   claude: {
     name: 'Claude Code',
     bin: 'claude',
-    prefix: '/claude-code',
+    install: 'https://code.claude.com/docs/en/setup',
+    help: `  claude [-- <claude arguments>]
+                                    start Claude Code, the same way phantom pi
+                                    starts pi: with routing set up (phantom
+                                    settings), phantom on this computer answers
+                                    Claude Code's Anthropic Messages requests from
+                                    the account and model local.json names for
+                                    each tier, not from a Claude Pro or Max
+                                    sign-in. For one answer:
+                                    phantom claude -- -p "<prompt>"`,
     launch(proxy, args, env, _tmp, token) {
       const start = LOCAL_MODEL;
       // --settings outranks settings.json, so an env block or apiKeyHelper
@@ -183,7 +198,15 @@ export const AGENTS: Record<Agent, AgentSpec> = {
   codex: {
     name: 'Codex',
     bin: 'codex',
-    prefix: '/codex',
+    install: 'npm install -g @openai/codex',
+    help: `  codex [-- <codex arguments>]
+                                    start Codex, the same way phantom pi starts
+                                    pi: with routing set up (phantom settings),
+                                    phantom on this computer answers Codex's
+                                    Responses requests from the account and model
+                                    local.json names for each tier. Codex gets a
+                                    provider for this run only. For one answer:
+                                    phantom codex -- exec "<prompt>"`,
     launch(proxy, args, env, tmp, token) {
       const base = `${proxy}/v1`;
       const localModelCatalog = path.join(tmp, 'codex-models.json');
@@ -208,7 +231,18 @@ export const AGENTS: Record<Agent, AgentSpec> = {
   pi: {
     name: 'pi',
     bin: 'pi',
-    prefix: '/coding-agent',
+    install: null,
+    help: `  pi [-- <pi arguments>]
+                                    start pi. With routing set up (phantom
+                                    settings), phantom on this computer asks
+                                    PHANTOM for each request's tier, with this
+                                    computer's PHANTOM key (made the first time,
+                                    with no account), and sends the request to
+                                    the account and model local.json names for
+                                    that tier. phantom/phantom joins your pi model
+                                    scope for the run. Ctrl+S in /scoped-models
+                                    saves it into pi's settings.json; remove it
+                                    there for plain pi`,
     launch(proxy, args, env, tmp, token) {
       const start = LOCAL_MODEL;
       const file = path.join(tmp, 'phantom-provider.ts');
@@ -241,7 +275,34 @@ export const AGENTS: Record<Agent, AgentSpec> = {
   opencode: {
     name: 'OpenCode',
     bin: 'opencode',
-    prefix: '/coding-agent',
+    install: 'https://opencode.ai/docs/',
+    help: `  opencode [-- <opencode arguments>]
+                                    start OpenCode, the same way phantom pi starts
+                                    pi: with routing set up (phantom settings),
+                                    phantom on this computer sends each request to
+                                    the account and model local.json names for its
+                                    tier. OpenCode gets a provider for this run
+                                    only, and your OpenCode config file is left as
+                                    it is. phantom stops before starting it when
+                                    your OpenCode settings (in this folder, a
+                                    folder you name, or the folder of a session
+                                    named with -s) would let it call another
+                                    provider, even one with no key yet, or would
+                                    change the run's provider. Not covered:
+                                    OpenCode plugins run their own code and can
+                                    make their own calls, and config you change
+                                    during the run (opencode reload) isn't
+                                    checked. A later plain opencode -c, outside
+                                    phantom, continues on your own default model.
+                                    For one answer:
+                                    phantom opencode -- run "<prompt>"`,
+    async preflight(args, env) {
+      const run = AGENTS.opencode.launch('http://127.0.0.1:9', args, env, '', 'not-a-token');
+      const problem = await openCodeRoutingProblem(run.env, args, process.cwd()).catch((err: NodeJS.ErrnoException) => {
+        throw err.code === 'ENOENT' ? new Error(notInstalled(AGENTS.opencode)) : err;
+      });
+      if (problem) die(problem, 'opencode_config');
+    },
     launch(proxy, args, env, _tmp, token) {
       const start = LOCAL_MODEL;
       // OpenCode 2.4.3 reads a whole config from OPENCODE_CONFIG_CONTENT and merges it over the user's
@@ -308,11 +369,11 @@ function piExtension(provider: object): string {
   ].join('\n');
 }
 
-function waitFor(bin: string, args: string[], env: Env): Promise<number> {
+function waitFor(spec: AgentSpec, args: string[], env: Env): Promise<number> {
   const pipeOut = !process.stdout.isTTY;
   const pipeErr = !process.stderr.isTTY;
   return new Promise((resolve, reject) => {
-    const child = spawn(bin, args, {
+    const child = spawn(spec.bin, args, {
       stdio: ['inherit', pipeOut ? 'pipe' : 'inherit', pipeErr ? 'pipe' : 'inherit'],
       env: env as NodeJS.ProcessEnv,
     });
@@ -357,7 +418,7 @@ function waitFor(bin: string, args: string[], env: Env): Promise<number> {
     };
     child.on('error', (err: NodeJS.ErrnoException) => {
       done();
-      reject(err.code === 'ENOENT' ? new Error(notInstalled(bin)) : err);
+      reject(err.code === 'ENOENT' ? new Error(notInstalled(spec)) : err);
     });
     child.on(hasRealPipes ? 'close' : 'exit', (code: number | null, signal: NodeJS.Signals | null) => {
       done();
@@ -389,7 +450,7 @@ function saveLastAgentRun(name: Agent, { env, io }: CommandInput, say: (line: st
 async function routeOnThisComputer(name: Agent, agentArgs: string[], input: CommandInput): Promise<number> {
   const { env, io } = input;
   const spec = AGENTS[name];
-  await stopIfOpenCodeCouldSkipPhantom(name, agentArgs, env);
+  await spec.preflight?.(agentArgs, env);
   const p = paint(env, colorOn(env, io.isTTY));
   const warning = (line: string) => `  ${p.yellow('!')} ${paintCommands(p, line.replace(/^phantom: /, ''))}`;
   const token = runToken();
@@ -419,7 +480,7 @@ async function routeOnThisComputer(name: Agent, agentArgs: string[], input: Comm
     if (launched.warning) io.stderr(warning(launched.warning) + '\n');
     saveLastAgentRun(name, input, warning);
     const startedAt = Date.now();
-    const code = await waitFor(spec.bin, launched.args, launched.env);
+    const code = await waitFor(spec, launched.args, launched.env);
     await router.close();
     const summary = runSummary(p, name, records, Date.now() - startedAt, router.config, labelOf, router.logFile, router.tracesFolder, io.isTTY ? io.columns : undefined);
     io.stderr([...summary, ...[...afterRun, ...largeToolSchemasNotice(name, records)].map(warning)].join('\n') + '\n');
@@ -521,21 +582,7 @@ function runSummary(p: Paint, name: Agent, records: RequestRecord[], ms: number,
   ];
 }
 
-async function stopIfOpenCodeCouldSkipPhantom(name: Agent, agentArgs: string[], env: Env): Promise<void> {
-  if (name !== 'opencode') return;
-  const run = AGENTS.opencode.launch('http://127.0.0.1:9', agentArgs, env, '', 'not-a-token');
-  const problem = await openCodeRoutingProblem(run.env, agentArgs, process.cwd()).catch((err: NodeJS.ErrnoException) => {
-    throw err.code === 'ENOENT' ? new Error(notInstalled('opencode')) : err;
-  });
-  if (problem) die(problem, 'opencode_config');
-}
-const INSTALL: Record<string, string> = {
-  claude: 'Claude Code: https://code.claude.com/docs/en/setup',
-  codex: 'Codex: npm install -g @openai/codex',
-  opencode: 'OpenCode: https://opencode.ai/docs/',
-};
-
-function notInstalled(bin: string): string {
-  const how = INSTALL[bin];
-  return `phantom can't find ${bin} on this computer: it isn't installed, or isn't on your PATH.${how ? ` Install ${how}, then run this again.` : ' Install it, then run this again.'}`;
+function notInstalled(spec: AgentSpec): string {
+  const install = spec.install === null ? 'Install it' : `Install ${spec.name}: ${spec.install}`;
+  return `phantom can't find ${spec.bin} on this computer: it isn't installed, or isn't on your PATH. ${install}, then run this again.`;
 }

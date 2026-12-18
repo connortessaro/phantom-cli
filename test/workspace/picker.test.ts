@@ -6,7 +6,7 @@ const catalog = Array.from({ length: 12 }, (_, index) => ({
   value: 'gw:model-' + index,
 }));
 
-const START: PickerFocus = { option: null, filter: '', account: undefined };
+const START: PickerFocus = { option: null, filter: '', column: 'models' };
 
 describe('searching the model picker', () => {
   it.each(Array.from({ length: catalog.length + 1 }, (_, size) => size))('shows exactly the models whose name holds the search, for a catalog of size %i', (size) => {
@@ -43,6 +43,11 @@ describe('the provider list counts what the filter shows', () => {
     expect(view.models).toEqual(view.accounts[0].models);
   });
 
+  it('groups a model under the account before the first colon, and leaves out an option that names no account', () => {
+    const options = [{ label: 'openai/gpt-5.5:thinking', value: 'gw:openai/gpt-5.5:thinking' }, { label: 'stray', value: 'stray' }];
+    expect(pickerView(options, [], START).accounts.map((group) => [group.account, group.models.map((model) => model.value)])).toEqual([['gw', ['gw:openai/gpt-5.5:thinking']]]);
+  });
+
   it('a group with matches comes before a group with none', () => {
     const options = [{ label: 'a-model', value: 'alpha:a-model' }, { label: 'z-model', value: 'zeta:z-model' }];
     expect(pickerView(options, [], { ...START, filter: 'z-' }).accounts.map((group) => group.account)).toEqual(['zeta', 'alpha']);
@@ -60,6 +65,6 @@ describe('highlightedIn', () => {
 describe('pickerHints', () => {
   it('names the keys for the models list and for the provider list', () => {
     expect(pickerHints(START, 'save')).toBe('← providers  ↑↓ move  ↵ save  esc close');
-    expect(pickerHints({ ...START, browsingProviders: true }, 'save')).toBe('↑↓ provider  → models  esc close');
+    expect(pickerHints({ ...START, column: 'providers' }, 'save')).toBe('↑↓ provider  → models  esc close');
   });
 });
