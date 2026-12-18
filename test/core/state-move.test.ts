@@ -1,6 +1,6 @@
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import path from 'node:path';
-import { spawn, spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, renameSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
@@ -78,7 +78,7 @@ function whatPhantomReads(home: string) {
   vi.stubEnv('HOME', home);
   const env = { PHANTOM_KEYCHAIN: '0' };
   return {
-    key: resolveKey(env, 'zai', { provider: 'zai-coding-plan', signIn: { from: 'saved' } }),
+    key: resolveKey(env, 'zai', { provider: 'zai-coding-plan', signIn: { from: 'saved' }, host: null }),
     accounts: Object.keys(readLocalConfig(env).accounts),
     signedIn: readSaved(env)?.email,
   };
@@ -577,7 +577,7 @@ describe('what phantom reads after the move', () => {
     keychainItems.set('old-folder-item', 'value from the Keychain');
     moveOldStateFolder({}, config);
     vi.stubEnv('HOME', home);
-    expect(resolveKey({ PHANTOM_KEYCHAIN: '1' }, 'zai', { provider: 'zai-coding-plan', signIn: { from: 'saved' } })).toEqual({ found: true, key: 'value from the Keychain' });
+    expect(resolveKey({ PHANTOM_KEYCHAIN: '1' }, 'zai', { provider: 'zai-coding-plan', signIn: { from: 'saved' }, host: null })).toEqual({ found: true, key: 'value from the Keychain' });
   });
 });
 

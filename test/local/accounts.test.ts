@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { loadCatalog, parseCatalog } from '../../src/catalog/catalog.mts';
-import { chatCompletionsUrl, howToConnect, modelProblem, splitTarget } from '../../src/local/accounts.mts';
+import { chatCompletionsUrl, howToConnect, modelProblem } from '../../src/local/accounts.mts';
 import { PROVIDER_GROUPS } from '../helpers/catalog.ts';
 import { tenv } from '../helpers/env.ts';
 
@@ -68,14 +68,6 @@ describe('chatCompletionsUrl: where the relay sends a target', () => {
 });
 
 describe('typed targets', () => {
-  it('an account:model splits at its first colon, a bare name has no model, and a colon at either end is no target', () => {
-    expect(splitTarget('zai:glm-5.4')).toEqual({ name: 'zai', model: 'glm-5.4' });
-    expect(splitTarget('gateway:openai/gpt-5.5:thinking')).toEqual({ name: 'gateway', model: 'openai/gpt-5.5:thinking' });
-    expect(splitTarget('zai')).toEqual({ name: 'zai', model: '' });
-    expect(splitTarget(':glm-5.4')).toBeNull();
-    expect(splitTarget('zai:')).toBeNull();
-  });
-
   it('a model id is anything but a key pasted where the model belongs, and phantom is no longer an account', () => {
     expect(modelProblem('glm-5.4')).toBeNull();
     expect(modelProblem('phantom:zdr')).toBeNull();

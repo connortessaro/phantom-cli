@@ -3,7 +3,9 @@ import { usageChart } from './chart.mts';
 import { USAGE_DAYS, type UsageDays } from './data.mts';
 import { ChartBlock } from './parts.tsx';
 import { compactCount, type ReportLine } from './report-table.mts';
-import { reportLayout, reportRows, reportWidth, usageReport, type WorkspaceState } from './step.mts';
+import { reportLayout, reportRows, reportWidth } from './layout.mts';
+import { usageReport } from './report-tab.mts';
+import type { TabState } from './state.mts';
 
 const DAY_LABELS: Record<UsageDays, string> = {
   '1': '24 hours',
@@ -32,11 +34,11 @@ function ReportLineText({ line }: { line: ReportLine }) {
   );
 }
 
-export function UsageTab({ state }: { state: WorkspaceState }) {
+export function UsageTab({ state }: { state: TabState<'report'> }) {
   const focus = state.focus;
   const rangeFocused = focus.at === 'range';
-  const scrolling = focus.at === 'report';
-  const top = focus.at === 'report' ? focus.top : 0;
+  const scrolling = focus.at === 'lines';
+  const top = focus.at === 'lines' ? focus.top : 0;
   const width = state.size.columns;
   const innerWidth = reportWidth(state.size);
   const layout = reportLayout(state.size);

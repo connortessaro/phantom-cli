@@ -72,9 +72,9 @@ describe.each(['claude', 'codex', 'pi', 'opencode'] as const)('phantom %s child 
     expect(env.PATH).toBe('/usr/bin');
   });
 
-  it.each(['phantom-server', 'this-computer'] as const)('drops a PHANTOM key under any variable name when routing on %s', (routesOn) => {
+  it('drops a PHANTOM key under any variable name', () => {
     const planted = { PHANTOM_ADMIN_API_KEY: 'sk-phantom-planted-admin-key', SOME_TOOL_AUTH: 'Bearer sk-phantom-planted-bearer-key' };
-    const { env } = AGENTS[name].launch('http://127.0.0.1:1', [], { ...shell, PHANTOM_STATE_DIR: tmp(), ...planted }, tmp(), 'run-token', routesOn);
+    const { env } = AGENTS[name].launch('http://127.0.0.1:1', [], { ...shell, PHANTOM_STATE_DIR: tmp(), ...planted }, tmp(), 'run-token');
     expect(env.PHANTOM_ADMIN_API_KEY).toBeUndefined();
     expect(env.SOME_TOOL_AUTH).toBeUndefined();
     expect(JSON.stringify(env)).not.toContain('sk-phantom-');
@@ -90,7 +90,7 @@ describe.each(['claude', 'codex', 'pi', 'opencode'] as const)('phantom %s child 
         tiers: { standard: { account: 'zai', model: 'glm-5.4' }, frontier: { account: 'zai', model: 'glm-5.4' } },
       }),
     );
-    const { env } = AGENTS[name].launch('http://127.0.0.1:1', [], { ...shell, PHANTOM_STATE_DIR: state, ZAI_API_KEY: 'planted-zai-key' }, tmp(), 'run-token', 'this-computer');
+    const { env } = AGENTS[name].launch('http://127.0.0.1:1', [], { ...shell, PHANTOM_STATE_DIR: state, ZAI_API_KEY: 'planted-zai-key' }, tmp(), 'run-token');
     expect(env.ZAI_API_KEY).toBeUndefined();
     expect(JSON.stringify(env)).not.toContain('planted-zai-key');
   });

@@ -24,6 +24,20 @@ export const isPlanAccount = (account: Account): account is PlanAccount => accou
 
 export type Target = { account: string; model: string };
 
+/** A target as one word, `zai:glm-5.4`: what --standard and --frontier take and what the TUI keeps for a tier. */
+export const formatTarget = (target: Target): string => `${target.account}:${target.model}`;
+
+/**
+ * The account and model in `account:model`, split at the first colon: an account name has
+ * none, and a model id may (`gateway:openai/gpt-5.5:thinking`). Null without a colon or
+ * without an account. The model may be empty; a caller that needs one checks it.
+ */
+export function parseTarget(text: string): Target | null {
+  const colon = text.indexOf(':');
+  if (colon <= 0) return null;
+  return { account: text.slice(0, colon), model: text.slice(colon + 1) };
+}
+
 export type LocalConfig = {
   log: boolean;
   sensitivity: Sensitivity;

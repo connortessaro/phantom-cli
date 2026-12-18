@@ -9,7 +9,7 @@ import { out, type CommandInput } from '../core/helpers.mts';
 import type { Env } from '../core/state.mts';
 import { CHATGPT_PLAN, NOTICES, chatCompletionsUrl, hostOf, providerLabel, type ConnectProblem } from './accounts.mts';
 import { sessionProblem } from './chatgpt-plan.mts';
-import { SENSITIVITIES, TIERS, accountsInUse, describeTier, isPlanAccount, localConfigPath, readLocalConfig, readLocalSettings, writeLocalConfig, type LocalConfig, type LocalSettings, type Sensitivity, type Target } from './config.mts';
+import { SENSITIVITIES, TIERS, accountsInUse, describeTier, formatTarget, isPlanAccount, localConfigPath, readLocalConfig, readLocalSettings, writeLocalConfig, type LocalConfig, type LocalSettings, type Sensitivity, type Target } from './config.mts';
 import { MAX_MOVE_UP_TOKENS, askPhantomForTier, phantomPicker } from './decide.mts';
 import { replay, replayText } from './replay.mts';
 import { keyRow, keyRowText, keysCommand, noKeyText, resolveKey } from './keys.mts';
@@ -18,7 +18,7 @@ import { imageReaderFor, imageReadersFor, listModels, type ModelList } from './m
 import { SETTING_FLAGS, configFromFlags } from './tiers.mts';
 import { parseSince, readRequestLog, reportText, summarize } from './report.mts';
 import { requestLog, requestLogPaths, type RequestRecord } from './request-log.mts';
-import { endpointKey, startLocalServer } from './server.mts';
+import { startLocalServer } from './server.mts';
 import { doNotTrack, readSharingStartedAt, recordSharingStarted, sharedTracesCommand } from './improve-ai-model.mts';
 import { secretValuesToScrub, traceUploader, type TraceUploader } from './trace-upload.mts';
 import { traceLog, tracesFolder, tracesSize } from './traces.mts';
@@ -269,7 +269,7 @@ function sharingUploader(env: Env, config: LocalConfig, opts: { phantomKey: Phan
 }
 
 function keyTargetEndpoints(env: Env, config: LocalConfig, catalog: Catalog, notify: (line: string) => void): Record<string, string> {
-  const targets = [...new Map(TIERS.map((t): [string, Target] => [endpointKey(config.tiers[t]), config.tiers[t]])).values()];
+  const targets = [...new Map(TIERS.map((t): [string, Target] => [formatTarget(config.tiers[t]), config.tiers[t]])).values()];
   const endpoints: Record<string, string> = {};
   const problems: { code: ConnectProblem['code'] | 'local_provider_host_changed'; why: string }[] = [];
   const newPins: Record<string, string> = {};
@@ -288,7 +288,7 @@ function keyTargetEndpoints(env: Env, config: LocalConfig, catalog: Catalog, not
       problems.push({ code: 'local_provider_host_changed', why: hostChangedText(target, providerLabel(catalog, account.provider), pinned, host) });
       continue;
     }
-    endpoints[endpointKey(target)] = found.url;
+    endpoints[formatTarget(target)] = found.url;
   }
   if (problems.length) {
     const howToFix = problems.some((p) => p.code !== 'local_provider_host_changed') ? '\nRun phantom settings to choose another account or model for that tier.' : '';

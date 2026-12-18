@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'no
 import { tenv, cleanDirs } from '../helpers/env.ts';
 import { stateDir } from '../../src/core/state.mts';
 import { requestLog, requestLogPaths, type RequestRecord } from '../../src/local/request-log.mts';
+import { requestRecord } from '../helpers/request-record.ts';
 
 afterEach(cleanDirs);
 
@@ -22,18 +23,9 @@ vi.mock('node:fs/promises', async (importOriginal) => {
   };
 });
 
-const record = (n: number): RequestRecord => ({
+const record = (n: number): RequestRecord => requestRecord({
   at: `2026-11-28T10:00:0${n % 10}.000Z`,
   id: `r_0000000${n % 10}`,
-  conversation: 'c_aaaa0001',
-  messages: 3,
-  stream: false,
-  picked: 'standard',
-  reason: 'router:auto',
-  account: 'zai',
-  model: 'glm-5.4',
-  status: 200,
-  outcome: 'ok',
   ms: { decide: 4, first_byte: 120, total: 900 },
   tokens: { in: 100, out: 10 },
 });

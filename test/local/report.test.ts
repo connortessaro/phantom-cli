@@ -2,34 +2,18 @@ import { describe, it, expect, afterEach } from 'vitest';
 import path from 'node:path';
 import { copyFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { tenv, cli, cleanDirs } from '../helpers/env.ts';
-import { requestLogPaths, type RequestRecord } from '../../src/local/request-log.mts';
+import { requestLogPaths } from '../../src/local/request-log.mts';
 import { parseSince, readRequests, reportText, summarize } from '../../src/local/report.mts';
 import type { Env } from '../../src/core/state.mts';
 import { localConfigPath } from '../../src/local/config.mts';
 import { tracesFolder } from '../../src/local/traces.mts';
-import { STARTER, STARTER_FILE } from '../helpers/fixtures.ts';
+import { STARTER_FILE } from '../helpers/fixtures.ts';
+import { requestRecord } from '../helpers/request-record.ts';
 
 afterEach(cleanDirs);
 
 const FIXTURES = path.join(import.meta.dirname, 'fixtures');
 const SONNET = 'anthropic/claude-sonnet-5.5';
-
-const record = (fields: Partial<RequestRecord> = {}): RequestRecord => ({
-  at: '2026-11-28T10:00:00.000Z',
-  id: 'r_00000001',
-  conversation: 'c_aaaa0001',
-  messages: 3,
-  stream: false,
-  picked: 'standard',
-  reason: 'router:auto',
-  account: 'zai',
-  model: 'glm-5.4',
-  status: 200,
-  outcome: 'ok',
-  ms: { decide: 3, first_byte: 100, total: 900 },
-  tokens: { in: 1, out: 1 },
-  ...fields,
-});
 
 function withFixture(): Env {
   const env = tenv();
@@ -121,8 +105,8 @@ describe('phantom report', () => {
 
   it('--since keeps a request saved at exactly that time, and drops one a millisecond earlier', () => {
     const since = new Date('2026-11-28T10:00:00.000Z');
-    expect(summarize([record({ at: '2026-11-28T10:00:00.000Z' })], since).requests).toBe(1);
-    expect(summarize([record({ at: '2026-11-28T09:59:59.999Z' })], since).requests).toBe(0);
+    expect(summarize([requestRecord({ at: '2026-11-28T10:00:00.000Z' })], since).requests).toBe(1);
+    expect(summarize([requestRecord({ at: '2026-11-28T09:59:59.999Z' })], since).requests).toBe(0);
   });
 
   it('skips a line that is not a whole record', () => {
@@ -130,18 +114,18 @@ describe('phantom report', () => {
     const { current } = requestLogPaths(env);
     mkdirSync(path.dirname(current), { recursive: true });
     const lines = ['null', '[]', '42', '"text"', '{"at":"2026-11-28T10:00:00.000Z"}', '{"ms":{"total":5}}', '{"at":5,"ms":{"total":5}}', '{"at":"2026-11-28T10:00:00.000Z","ms":{"total":"5"}}'];
-    writeFileSync(current, [JSON.stringify(record()), ...lines, ''].join('\n'));
-    expect(readRequests(env)).toEqual([record()]);
+    writeFileSync(current, [JSON.stringify(requestRecord()), ...lines, ''].join('\n'));
+    expect(readRequests(env)).toEqual([requestRecord()]);
   });
 
   it('skips a line with a time and a total but a field the report reads missing or of the wrong kind', async () => {
     const env = tenv();
     const { current } = requestLogPaths(env);
     mkdirSync(path.dirname(current), { recursive: true });
-    const { account: _account, ...noAccount } = record();
-    const bad = [record({ picked: 'banana' as never }), record({ model: 7 as never }), noAccount, record({ at: 'not a time' }), record({ outcome: null as never })];
-    writeFileSync(current, [record(), ...bad].map((r) => JSON.stringify(r)).join('\n') + '\n');
-    expect(readRequests(env)).toEqual([record()]);
+    const { account: _account, ...noAccount } = requestRecord();
+    const bad = [requestRecord({ picked: 'banana' as never }), requestRecord({ model: 7 as never }), noAccount, requestRecord({ at: 'not a time' }), requestRecord({ outcome: null as never })];
+    writeFileSync(current, [requestRecord(), ...bad].map((r) => JSON.stringify(r)).join('\n') + '\n');
+    expect(readRequests(env)).toEqual([requestRecord()]);
     const r = await cli(['report', '--json'], env);
     const report = JSON.parse(r.out);
     expect(report.requests).toBe(1);
@@ -154,18 +138,18 @@ describe('phantom report', () => {
     const env = tenv();
     const { current } = requestLogPaths(env);
     mkdirSync(path.dirname(current), { recursive: true });
-    writeFileSync(current, JSON.stringify(record()) + '\n');
+    writeFileSync(current, JSON.stringify(requestRecord()) + '\n');
     expect((await cli(['report', '--json'], env)).err).toBe('');
   });
 
   it('counts router:unavailable by its cause, and explains it in plain words, whichever tier the request went to', () => {
     const records = [
-      record({ id: 'r_1', reason: 'router:unavailable', because: 'timed-out' }),
-      record({ id: 'r_2', reason: 'router:unavailable', because: 'timed-out', picked: 'frontier', account: 'gw', model: SONNET }),
-      record({ id: 'r_3', reason: 'router:unavailable', because: 'key-refused' }),
-      record({ id: 'r_4', reason: 'router:unavailable' }),
-      record({ id: 'r_6', reason: 'router:unavailable', because: 'zai:429' }),
-      record({ id: 'r_5' }),
+      requestRecord({ id: 'r_1', reason: 'router:unavailable', because: 'timed-out' }),
+      requestRecord({ id: 'r_2', reason: 'router:unavailable', because: 'timed-out', picked: 'frontier', account: 'gw', model: SONNET }),
+      requestRecord({ id: 'r_3', reason: 'router:unavailable', because: 'key-refused' }),
+      requestRecord({ id: 'r_4', reason: 'router:unavailable' }),
+      requestRecord({ id: 'r_6', reason: 'router:unavailable', because: 'zai:429' }),
+      requestRecord({ id: 'r_5' }),
     ];
     const report = summarize(records, null);
     expect(report.reasons).toEqual([
@@ -185,7 +169,7 @@ describe('phantom report', () => {
 
   it('sums up 50,000 requests in well under a second', () => {
     const records = Array.from({ length: 50_000 }, (_, n) =>
-      record({ at: new Date(Date.UTC(2026, 10, 1) + n * 1000).toISOString(), conversation: `c_${Math.floor(n / 5)}`, ...(n % 2 ? { account: 'gw', model: SONNET } : {}) }),
+      requestRecord({ at: new Date(Date.UTC(2026, 10, 1) + n * 1000).toISOString(), conversation: `c_${Math.floor(n / 5)}`, ...(n % 2 ? { account: 'gw', model: SONNET } : {}) }),
     );
     const start = performance.now();
     const report = summarize(records, null);
@@ -207,8 +191,8 @@ describe('phantom report', () => {
   });
 
   describe('times read month day year', () => {
-    const evening = record({ at: '2026-12-01T19:01:00.000Z' });
-    const nextMorning = record({ at: '2026-12-02T00:40:00.000Z', id: 'r_00000002' });
+    const evening = requestRecord({ at: '2026-12-01T19:01:00.000Z' });
+    const nextMorning = requestRecord({ at: '2026-12-02T00:40:00.000Z', id: 'r_00000002' });
 
     it('the range of the saved requests', () => {
       const [first] = reportText(summarize([evening, nextMorning], null)).split('\n');
@@ -225,7 +209,7 @@ describe('phantom report', () => {
     it('every month has its own short name', () => {
       const names = Array.from({ length: 12 }, (_, month) => {
         const at = new Date(Date.UTC(2026, month, 15, 12, 0)).toISOString();
-        return reportText(summarize([record({ at })], null)).match(/from (\w+) /)![1];
+        return reportText(summarize([requestRecord({ at })], null)).match(/from (\w+) /)![1];
       });
       expect(names).toEqual(['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']);
     });
@@ -233,8 +217,8 @@ describe('phantom report', () => {
 });
 
 it('distinguishes absent usage, measured zero, and partial totals', () => {
-  const missing = record({ tokens: null });
-  const zero = record({ tokens: {in:0,out:0} });
+  const missing = requestRecord({ tokens: null });
+  const zero = requestRecord({ tokens: {in:0,out:0} });
   expect(summarize([missing],null).models[0]).toMatchObject({tokens_in:null,tokens_out:null,measured_requests:0});
   expect(reportText(summarize([missing],null))).toContain('usage unavailable');
   expect(reportText(summarize([zero],null))).toContain('0 tokens in, 0 out');
@@ -242,7 +226,7 @@ it('distinguishes absent usage, measured zero, and partial totals', () => {
 });
 
 it('counts requests inside the window and uses earlier steps of active tasks', () => {
-  const history = [record(),record({conversation:'other'}),record({at:'2026-11-28T10:01:00Z',picked:'frontier'}),record({at:'2026-11-28T10:02:00Z'})];
+  const history = [requestRecord(),requestRecord({conversation:'other'}),requestRecord({at:'2026-11-28T10:01:00Z',picked:'frontier'}),requestRecord({at:'2026-11-28T10:02:00Z'})];
   expect(summarize(history,new Date('2026-11-28T10:00:30Z'))).toMatchObject({
     requests:2,tiers:{standard:1,frontier:1},conversations:{count:1,started_on_frontier:0,moved_up:1,came_back_down:1}
   });

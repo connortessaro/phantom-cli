@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { run } from '../../src/cli/run.mts';
-import { RUN_TOKEN, asAgent } from '../helpers/record-line.ts';
+import { RUN_TOKEN } from '../helpers/record-line.ts';
 import { EventEmitter } from 'node:events';
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tracesFolder } from '../../src/local/traces.mts';
@@ -491,7 +491,8 @@ describe('agents/command', () => {
         expect(provider.apiKey).toBe('$PHANTOM_AGENT_TOKEN');
         const send = (headers: Record<string, string>) =>
           realFetch(`${provider.baseUrl}/chat/completions`, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(BODY) });
-        for (const headers of [{ 'x-claude-code-agent-id': 'helper-1' }, {}]) {
+        const helperThenMain: Record<string, string>[] = [{ 'x-claude-code-agent-id': 'helper-1' }, {}];
+        for (const headers of helperThenMain) {
           const r = await send({ authorization: `Bearer ${env.PHANTOM_AGENT_TOKEN}`, ...headers });
           statuses.push(r.status);
           await r.text();
@@ -561,7 +562,8 @@ describe('agents/command', () => {
         relay = relayOf(env);
         const base = config.providers[relay].settings.baseURL;
         // OpenCode 2.4.3 names the parent session only on a subagent's requests (seen with its explore agent).
-        for (const headers of [{ 'x-opencode-session': 'ses_1', 'x-opencode-parent-session-id': 'ses_1' }, { 'x-opencode-session': 'ses_1' }]) {
+        const subagentThenMain: Record<string, string>[] = [{ 'x-opencode-session': 'ses_1', 'x-opencode-parent-session-id': 'ses_1' }, { 'x-opencode-session': 'ses_1' }];
+        for (const headers of subagentThenMain) {
           const r = await realFetch(`${base}/chat/completions`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${env.PHANTOM_AGENT_TOKEN}`, ...headers }, body: JSON.stringify(BODY) });
           statuses.push(r.status);
           await r.text();
@@ -624,7 +626,8 @@ describe('agents/command', () => {
       const answers: Array<{ status: number; body: Record<string, unknown> }> = [];
       agent.behave = async ({ args, env }) => {
         const base = JSON.parse(args[1]).env.ANTHROPIC_BASE_URL;
-        for (const headers of [{ 'x-claude-code-agent-id': 'helper-1' }, {}]) {
+        const helperThenMain: Record<string, string>[] = [{ 'x-claude-code-agent-id': 'helper-1' }, {}];
+        for (const headers of helperThenMain) {
           const r = await realFetch(`${base}/v1/messages`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-api-key': env.ANTHROPIC_API_KEY!, ...headers }, body: JSON.stringify(MESSAGES) });
           answers.push({ status: r.status, body: await r.json() });
         }
@@ -682,7 +685,8 @@ describe('agents/command', () => {
       let modelCatalog: { models: Array<Record<string, unknown>> } | undefined;
       agent.behave = async ({ env, args }) => {
         modelCatalog = JSON.parse(readFileSync(JSON.parse(args.find((a) => a.startsWith('model_catalog_json='))!.split('=')[1]), 'utf8'));
-        for (const headers of [{ 'x-openai-subagent': 'review' }, {}]) {
+        const subagentThenMain: Record<string, string>[] = [{ 'x-openai-subagent': 'review' }, {}];
+        for (const headers of subagentThenMain) {
           const r = await realFetch(`${env.OPENAI_BASE_URL}/responses`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${env.PHANTOM_AGENT_TOKEN}`, ...headers }, body: JSON.stringify(RESPONSES_BODY) });
           answers.push({ status: r.status, text: await r.text() });
         }

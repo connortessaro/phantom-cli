@@ -1,13 +1,16 @@
 import type { ReactNode } from 'react';
 import { Box, Text } from './colors.tsx';
 import { wordWrap } from '../core/wrap.mts';
-import { CONSENT_SIDE_COLUMNS } from './consent.mts';
+import { consentParagraphGap, wrappedConsentParagraphs } from './layout.mts';
 import { accountStillNeeds } from '../cli/accounts.mts';
 import { SENSITIVITIES, type Sensitivity } from '../local/config.mts';
 import { CHECKBOX_ROW, providerOfTarget, targetLabel } from './data.mts';
-import { Buttons, Notice, Rule, cut } from './parts.tsx';
+import { cut } from '../core/style.mts';
+import { Buttons, Notice, ProblemNotice, Rule } from './parts.tsx';
 import { ModelPicker } from './model-picker.tsx';
-import { rowValue, tierOptions, type SettingsRow, type WorkspaceState } from './step.mts';
+import { tierOptions } from './picker.mts';
+import { rowValue } from './settings-tab.mts';
+import type { ModelTierRow, Shared, SettingsRow, TabState } from './state.mts';
 
 export const ROUTING_GROUPS: readonly { label: string; rows: readonly SettingsRow[] }[] = [
   { label: 'ROUTING', rows: ['standard', 'frontier', 'sensitivity'] },
@@ -35,7 +38,7 @@ export const ROW_HELP: Record<Exclude<SettingsRow, 'sensitivity'>, string> = {
   'improve-ai-model': "Improve AI model: share prompts and answers, with keys and token patterns removed, to improve PHANTOM's routing and models.",
 };
 
-function rowHelp(state: WorkspaceState, row: SettingsRow): string {
+function rowHelp(state: Shared, row: SettingsRow): string {
   if (row === 'sensitivity') return SENSITIVITY_HELP[rowValue(state, row) as Sensitivity];
   return ROW_HELP[row];
 }
@@ -47,27 +50,28 @@ const CARD_MAX_WIDTH = 112;
 const SIDE_PANEL_MIN_WIDTH = 130;
 const SIDE_PANEL_CARD_WIDTH = 76;
 
-export function RoutingTab({ state, width }: { state: WorkspaceState; width: number }) {
+export function RoutingTab({ state, width }: { state: TabState<'settings'>; width: number }) {
   const focus = state.focus;
-  const focusedRow = focus.at === 'row' ? (focus.value as SettingsRow) : null;
+  const focusedRow = focus.at === 'setting' ? focus.row : null;
   const valueWidthBeside = (noteWidth: number) => Math.max(8, width - NAME_WIDTH - 10 - noteWidth);
-  if (focus.at === 'dropdown') return <ModelPicker focus={focus} tier={focus.row} size={state.size} providers={state.data.providers} options={tierOptions(state, focus.row, focus.account)} models={state.models} current={rowValue(state, focus.row)} />;
+  if (state.data.problem) return <ProblemNotice problem={state.data.problem} />;
+  if (focus.at === 'model-picker') return <ModelPicker focus={focus} tier={focus.row} size={state.size} providers={state.data.providers} options={tierOptions(state, focus.row, focus.account)} models={state.models} current={rowValue(state, focus.row)} />;
 
-  if (focus.at === 'confirm') {
+  if (focus.at === 'consent') {
     return (
       <Notice title="TURN ON IMPROVE AI MODEL?" color="warn">
-        <Box flexDirection="column" flexShrink={1} overflowY="hidden" gap={state.size.rows >= 22 ? 1 : 0}>
-          {state.data.improveAiModelAsk.map((paragraph) => (
-            <Text key={paragraph}>{wordWrap(paragraph, state.size.columns - CONSENT_SIDE_COLUMNS).join('\n')}</Text>
+        <Box flexDirection="column" flexShrink={1} overflowY="hidden" gap={consentParagraphGap(state.size)}>
+          {wrappedConsentParagraphs(state.data.improveAiModelAsk, state.size.columns).map((lines, k) => (
+            <Text key={state.data.improveAiModelAsk[k]}>{lines.join('\n')}</Text>
           ))}
         </Box>
         <Box flexShrink={0} marginTop={1}>
           <Buttons
             buttons={[
-              { value: 'no', label: 'Cancel' },
-              { value: 'yes', label: 'Turn on' },
+              { value: 'cancel', label: 'Cancel' },
+              { value: 'confirm', label: 'Turn on' },
             ]}
-            focused={focus.yes ? 'yes' : 'no'}
+            focused={focus.highlighted}
           />
         </Box>
       </Notice>
@@ -108,12 +112,12 @@ export function RoutingTab({ state, width }: { state: WorkspaceState; width: num
       } else {
         const pending = Boolean(state.pendingTiers[row]) && !state.data.saved.standard;
         const target = rowValue(state, row);
-        const provider = target ? providerOfTarget(target, state.data.providers) : undefined;
+        const provider = providerOfTarget(target, state.data.providers);
         const stillNeeds = provider ? accountStillNeeds(provider) : null;
         const note = pending ? `pick ${row === 'standard' ? 'Frontier' : 'Standard'} to save` : stillNeeds ? `! ${stillNeeds}` : '';
         value = (
           <Text>
-            <Text bold color={pending ? 'warn' : undefined}>{cut(target ? targetLabel(target, state.data.providers) : 'not chosen', cardWidth - 10 - note.length)}</Text>
+            <Text bold color={pending ? 'warn' : undefined}>{cut(targetLabel(target, state.data.providers), cardWidth - 10 - note.length)}</Text>
             <Text color="accentDim">  ▾</Text>
             {note ? <Text bold color="warn">{`   ${note}`}</Text> : null}
           </Text>
@@ -126,9 +130,7 @@ export function RoutingTab({ state, width }: { state: WorkspaceState; width: num
         </Box>
       );
     };
-    const standardTarget = rowValue(state, 'standard');
-    const frontierTarget = rowValue(state, 'frontier');
-    const labelOf = (target: string) => (target ? targetLabel(target, state.data.providers) : 'not chosen');
+    const labelOf = (row: ModelTierRow) => targetLabel(rowValue(state, row), state.data.providers);
     const sensitivity = rowValue(state, 'sensitivity') as Sensitivity;
     const helpPanel = (
       <Notice title={focusedRow ? ROW_NAMES[focusedRow].toUpperCase() : 'SETTINGS'} color="accent">
@@ -154,12 +156,12 @@ export function RoutingTab({ state, width }: { state: WorkspaceState; width: num
           <Rule width={sidePanelWidth} label="HOW A REQUEST IS ROUTED" indent={0} />
           <Box flexDirection="column" marginTop={1} paddingLeft={2}>
             <Text bold color="accentDim">1  STANDARD</Text>
-            <Text>{`   ${cut(labelOf(standardTarget), sidePanelWidth - 8)}`}</Text>
+            <Text>{`   ${cut(labelOf('standard'), sidePanelWidth - 8)}`}</Text>
             <Text color="muted">{'   everyday work'}</Text>
             <Text color="muted">{'   │'}</Text>
             <Text color="muted">{'   ▼  a hard step or an error'}</Text>
             <Text bold color="accentDim">2  FRONTIER</Text>
-            <Text>{`   ${cut(labelOf(frontierTarget), sidePanelWidth - 8)}`}</Text>
+            <Text>{`   ${cut(labelOf('frontier'), sidePanelWidth - 8)}`}</Text>
             <Text color="muted">{'   hard steps and retries'}</Text>
           </Box>
           <Box marginTop={1} flexDirection="column">
@@ -237,8 +239,8 @@ export function RoutingTab({ state, width }: { state: WorkspaceState; width: num
               }
               const pending = Boolean(state.pendingTiers[row]) && !state.data.saved.standard;
               const target = rowValue(state, row);
-              const label = target ? targetLabel(target, state.data.providers) : 'not chosen';
-              const provider = target ? providerOfTarget(target, state.data.providers) : undefined;
+              const label = targetLabel(target, state.data.providers);
+              const provider = providerOfTarget(target, state.data.providers);
               const stillNeeds = provider ? accountStillNeeds(provider) : null;
               const note = pending ? `pick ${row === 'standard' ? 'Frontier' : 'Standard'} to save` : stillNeeds ? `! ${stillNeeds}` : '';
               return (

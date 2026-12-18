@@ -1,5 +1,5 @@
 import type { CommandInput } from '../core/helpers.mts';
-import { agentCommand } from '../agents/command.mts';
+import { AGENTS, agentCommand, type Agent } from '../agents/command.mts';
 import { CLAIMS } from '../core/claims.mts';
 import { feedbackCommand } from './feedback.mts';
 import { replayCommand, reportCommand, settingsCommand } from '../local/command.mts';
@@ -9,76 +9,27 @@ import { statusCommand } from './status.mts';
 
 const { defaultSetting, retentionDays } = CLAIMS.improveAiModel;
 
+/**
+ * The flags a command takes. phantom refuses any other flag for a checked command, besides
+ * --table, --json and --help, and passes everything after an agent's name to the agent.
+ */
+export type CommandFlags = { kind: 'checked'; names: readonly string[] } | { kind: 'passed-to-agent' };
+
 export type CommandDefinition = {
   name: string;
   otherNames?: readonly string[];
   handler: (input: CommandInput) => Promise<number>;
   help: string;
+  flags: CommandFlags;
 };
 
+const AGENTS_IN_HELP: readonly Agent[] = ['pi', 'opencode', 'codex', 'claude'];
+
 export const COMMANDS: readonly CommandDefinition[] = [
-  {
-    name: 'pi', handler: agentCommand,
-    help: `  pi [-- <pi arguments>]
-                                    start pi. With routing set up (phantom
-                                    settings), phantom on this computer asks
-                                    PHANTOM for each request's tier, with this
-                                    computer's PHANTOM key (made the first time,
-                                    with no account), and sends the request to
-                                    the account and model local.json names for
-                                    that tier. phantom/phantom joins your pi model
-                                    scope for the run. Ctrl+S in /scoped-models
-                                    saves it into pi's settings.json; remove it
-                                    there for plain pi`,
-  },
-  {
-    name: 'opencode', handler: agentCommand,
-    help: `  opencode [-- <opencode arguments>]
-                                    start OpenCode, the same way phantom pi starts
-                                    pi: with routing set up (phantom settings),
-                                    phantom on this computer sends each request to
-                                    the account and model local.json names for its
-                                    tier. OpenCode gets a provider for this run
-                                    only, and your OpenCode config file is left as
-                                    it is. phantom stops before starting it when
-                                    your OpenCode settings (in this folder, a
-                                    folder you name, or the folder of a session
-                                    named with -s) would let it call another
-                                    provider, even one with no key yet, or would
-                                    change the run's provider. Not covered:
-                                    OpenCode plugins run their own code and can
-                                    make their own calls, and config you change
-                                    during the run (opencode reload) isn't
-                                    checked. A later plain opencode -c, outside
-                                    phantom, continues on your own default model.
-                                    For one answer:
-                                    phantom opencode -- run "<prompt>"`,
-  },
-  {
-    name: 'codex', handler: agentCommand,
-    help: `  codex [-- <codex arguments>]
-                                    start Codex, the same way phantom pi starts
-                                    pi: with routing set up (phantom settings),
-                                    phantom on this computer answers Codex's
-                                    Responses requests from the account and model
-                                    local.json names for each tier. Codex gets a
-                                    provider for this run only. For one answer:
-                                    phantom codex -- exec "<prompt>"`,
-  },
-  {
-    name: 'claude', handler: agentCommand,
-    help: `  claude [-- <claude arguments>]
-                                    start Claude Code, the same way phantom pi
-                                    starts pi: with routing set up (phantom
-                                    settings), phantom on this computer answers
-                                    Claude Code's Anthropic Messages requests from
-                                    the account and model local.json names for
-                                    each tier, not from a Claude Pro or Max
-                                    sign-in. For one answer:
-                                    phantom claude -- -p "<prompt>"`,
-  },
+  ...AGENTS_IN_HELP.map((agent): CommandDefinition => ({ name: agent, handler: agentCommand, help: AGENTS[agent].help, flags: { kind: 'passed-to-agent' } })),
   {
     name: 'settings', otherNames: ['config'], handler: settingsCommand,
+    flags: { kind: 'checked', names: ['standard', 'frontier', 'sensitivity', 'log', 'improve-ai-model', 'stdin', 'service', 'keychain-account', 'no-browser'] },
     help: `  settings                          the workspace, at a terminal, open on
                                     Settings (each tier's model, sensitivity,
                                     the request log and Improve AI model); its
@@ -140,6 +91,7 @@ export const COMMANDS: readonly CommandDefinition[] = [
   },
   {
     name: 'report', handler: reportCommand,
+    flags: { kind: 'checked', names: ['since'] },
     help: `  report [--since <when>]           sum up the saved requests: tiers, each account
                                     and model's tokens and times, reasons,
                                     tasks and failures. <when>
@@ -147,6 +99,7 @@ export const COMMANDS: readonly CommandDefinition[] = [
   },
   {
     name: 'replay', handler: replayCommand,
+    flags: { kind: 'checked', names: ['since', 'sensitivity', 'max-move-up-tokens'] },
     help: `  replay [--since <when>] [--sensitivity balanced|conservative|strict]
          [--max-move-up-tokens <n>]
                                     run the saved traces (phantom settings
@@ -163,6 +116,7 @@ export const COMMANDS: readonly CommandDefinition[] = [
   },
   {
     name: 'feedback', handler: feedbackCommand,
+    flags: { kind: 'checked', names: ['type', 'message', 'email', 'include-system', 'yes'] },
     help: `  feedback [--type bug|feature|general] [--message <text>]
            [--email <address>] [--include-system] [--yes]
                                     send private feedback to the PHANTOM team. At
@@ -176,12 +130,14 @@ export const COMMANDS: readonly CommandDefinition[] = [
   },
   {
     name: 'bug', handler: feedbackCommand,
+    flags: { kind: 'checked', names: ['message', 'email', 'include-system', 'yes'] },
     help: `  bug [--message <text>] [--email <address>] [--include-system] [--yes]
                                     phantom feedback with Report a bug already
                                     picked`,
   },
   {
     name: 'doctor', handler: doctorCommand,
+    flags: { kind: 'checked', names: [] },
     help: `  doctor                            check this computer's setup, one line each:
                                     Node, that the state folder is private to
                                     you, local.json, each account's key (never
@@ -194,6 +150,7 @@ export const COMMANDS: readonly CommandDefinition[] = [
   },
   {
     name: 'status', handler: statusCommand,
+    flags: { kind: 'checked', names: [] },
     help: `  status                            ask PHANTOM whether it is up, with no key,
                                     and print one line: up with its commit, or
                                     why not. Exits 1 when it is down or can't
@@ -201,6 +158,7 @@ export const COMMANDS: readonly CommandDefinition[] = [
   },
   {
     name: 'docs', handler: docsCommand,
+    flags: { kind: 'checked', names: [] },
     help: `  docs                              open the CLI's documentation at
                                     phantom.codes/start in the browser. Without
                                     a terminal it only prints the link`,

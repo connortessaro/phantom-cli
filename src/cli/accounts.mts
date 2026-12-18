@@ -71,8 +71,6 @@ export function readAccounts(env: Env, config: LocalSettings | null, now = Date.
   });
 }
 
-export const cut = (text: string, width: number) => (text.length <= width ? text : text.slice(0, Math.max(0, width - 1)) + '…');
-
 export function accountStillNeeds(a: AccountView): string | null {
   switch (a.state.kind) {
     case 'signed-in':

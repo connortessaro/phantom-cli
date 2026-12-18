@@ -1,5 +1,5 @@
 import { describe, it, expect, afterEach } from 'vitest';
-import { RUN_TOKEN, asAgent } from '../helpers/record-line.ts';
+import { RUN_TOKEN } from '../helpers/record-line.ts';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
@@ -381,7 +381,7 @@ describe('catalog: the readers in local/models', () => {
   it("a Z.ai account lists the catalog's zai-coding-plan models, in its order, with names", async () => {
     const env = tenv();
     saveCatalog(env, modelsDevCatalog(ZAI_PLAN));
-    const list = await listModels('zai', { provider: 'zai-coding-plan', signIn: { from: 'env', name: 'ZAI_API_KEY' } }, env);
+    const list = await listModels('zai', { provider: 'zai-coding-plan', signIn: { from: 'env', name: 'ZAI_API_KEY' }, host: null }, env);
     expect(list).toEqual({
       account: 'zai',
       kind: 'zai-coding-plan',
@@ -398,7 +398,7 @@ describe('catalog: the readers in local/models', () => {
     const calls = countFetches();
     const env = tenv();
     saveCatalog(env, modelsDevCatalog(ZAI_PLAN, modelsDevProvider('openai-chatgpt', [modelsDevModel('gpt-sees', IMAGE_INPUT), modelsDevModel('gpt-blind')])));
-    const zai = { provider: 'zai-coding-plan', signIn: { from: 'env' as const, name: 'ZAI_API_KEY' } };
+    const zai = { provider: 'zai-coding-plan', signIn: { from: 'env' as const, name: 'ZAI_API_KEY' }, host: null };
     expect(await readsImages('zai', zai, 'glm-5.4', env)).toBe(false);
     expect(await readsImages('zai', zai, 'glm-5.3-flash', env)).toBe(true);
     expect(await readsImages('zai', zai, 'glm-6', env)).toBe('unknown');

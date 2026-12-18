@@ -1,7 +1,6 @@
 import { loadCatalog } from '../../src/catalog/catalog.mts';
 import { chatCompletionsUrl } from '../../src/local/accounts.mts';
-import { isPlanAccount, TIERS, type LocalConfig } from '../../src/local/config.mts';
-import { endpointKey } from '../../src/local/server.mts';
+import { formatTarget, isPlanAccount, TIERS, type LocalConfig } from '../../src/local/config.mts';
 import type { Env } from './env.ts';
 
 export function endpointsFor(config: LocalConfig, env: Env): Record<string, string> {
@@ -12,7 +11,7 @@ export function endpointsFor(config: LocalConfig, env: Env): Record<string, stri
     const account = config.accounts[target.account];
     if (isPlanAccount(account)) continue;
     const found = chatCompletionsUrl(catalog, account.provider, target.model);
-    if ('url' in found) endpoints[endpointKey(target)] = found.url;
+    if ('url' in found) endpoints[formatTarget(target)] = found.url;
   }
   return endpoints;
 }

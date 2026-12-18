@@ -66,16 +66,16 @@ function errorOf(text: string): { code: string | null; message: string | null } 
   const { code, message } = error as { code?: unknown; message?: unknown };
   return {
     code: typeof code === 'string' || typeof code === 'number' ? String(code) : null,
-    message: typeof message === 'string' && message.trim() ? cut(message) : null,
+    message: typeof message === 'string' && message.trim() ? quotedOnOneLine(message) : null,
   };
 }
 
 function plainText(text: string): string | null {
   const trimmed = text.trim();
-  return trimmed && !trimmed.startsWith('{') ? cut(trimmed) : null;
+  return trimmed && !trimmed.startsWith('{') ? quotedOnOneLine(trimmed) : null;
 }
 
-function cut(text: string): string {
+function quotedOnOneLine(text: string): string {
   const oneLine = text.replace(/\s+/g, ' ').trim();
   return oneLine.length > MOST_QUOTED ? `${oneLine.slice(0, MOST_QUOTED)}...` : oneLine;
 }

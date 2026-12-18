@@ -14,7 +14,7 @@ export function sseEvents(text: string): SseEvent[] {
 
 type Block = { type: string; text?: string; id?: string; name?: string; input?: unknown; json?: string };
 
-export function anthropicMessage(events: SseEvent[]) {
+export function anthropicMessage(events: SseEvent[]): Record<string, unknown> & { content: Block[]; types: unknown[] } {
   let message: Record<string, unknown> = {};
   const blocks: Block[] = [];
   let error: unknown;

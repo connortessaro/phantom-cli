@@ -1,9 +1,10 @@
 import { describe, it, expect, afterEach } from 'vitest';
+import fc from 'fast-check';
 import path from 'node:path';
 import { chmodSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { tenv, cleanDirs } from '../helpers/env.ts';
 import { CliError } from '../../src/core/errors.mts';
-import { accountsInUse, localConfigPath, parseLocalConfig, readLocalConfig, savedOrNothing, writeLocalConfig } from '../../src/local/config.mts';
+import { accountsInUse, formatTarget, isAccountName, localConfigPath, parseLocalConfig, parseTarget, readLocalConfig, savedOrNothing, writeLocalConfig } from '../../src/local/config.mts';
 import { STARTER } from '../helpers/fixtures.ts';
 
 const valid = {
@@ -29,6 +30,41 @@ function refusal(config: unknown): CliError | null {
 const withAccount = (account: object) => ({ ...valid, accounts: { ...valid.accounts, gw: account } });
 
 afterEach(cleanDirs);
+
+describe('account:model', () => {
+  const colonFreeName = fc.string({ unit: 'binary', minLength: 1 }).filter((name) => !name.includes(':'));
+  const anyText = fc.oneof(fc.string({ unit: 'binary' }), fc.string({ unit: fc.constantFrom(':', 'zai', '/', 'glm-5.4', '') }));
+
+  it('splits at the first colon, so a model id may hold colons; no colon or no account is no target, and the model may be empty', () => {
+    expect(parseTarget('zai:glm-5.4')).toEqual({ account: 'zai', model: 'glm-5.4' });
+    expect(parseTarget('gateway:openai/gpt-5.5:thinking')).toEqual({ account: 'gateway', model: 'openai/gpt-5.5:thinking' });
+    expect(parseTarget('zai:')).toEqual({ account: 'zai', model: '' });
+    expect(parseTarget('zai')).toBeNull();
+    expect(parseTarget(':glm-5.4')).toBeNull();
+    expect(parseTarget('')).toBeNull();
+    expect(formatTarget({ account: 'zai', model: 'glm-5.4' })).toBe('zai:glm-5.4');
+  });
+
+  it('an account name never holds a colon, so every saved target reads back from its text', () => {
+    expect(isAccountName('zai')).toBe(true);
+    expect(isAccountName('zai:2')).toBe(false);
+    fc.assert(
+      fc.property(colonFreeName, fc.string({ unit: 'binary' }), (account, model) => {
+        expect(parseTarget(formatTarget({ account, model }))).toEqual({ account, model });
+      }),
+    );
+  });
+
+  it('any text that reads as a target writes back as the same text, and text with no colon or no account reads as none', () => {
+    fc.assert(
+      fc.property(anyText, (text) => {
+        const target = parseTarget(text);
+        if (target) expect(formatTarget(target)).toBe(text);
+        expect(target === null).toBe(!text.includes(':') || text.startsWith(':'));
+      }),
+    );
+  });
+});
 
 describe('local/config', () => {
   it('reads accounts and tiers', () => {

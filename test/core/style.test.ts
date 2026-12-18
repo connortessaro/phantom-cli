@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { colorOn, cutMiddle, paint, paintCommands, unstyled } from '../../src/core/style.mts';
+import { colorOn, cut, cutMiddle, paint, paintCommands, unstyled } from '../../src/core/style.mts';
 
 describe('core/style', () => {
   it('colors only a terminal, and NO_COLOR, TERM=dumb and FORCE_COLOR decide over that', () => {
@@ -29,6 +29,17 @@ describe('core/style', () => {
     expect(on.muted('x')).toBe('\x1b[38;5;245mx\x1b[39m');
     expect(paint({ COLORTERM: '24bit' }, true).lime('x')).toBe('\x1b[38;2;62;230;168mx\x1b[39m');
     expect(unstyled(on.bold(on.lime('x')))).toBe('x');
+  });
+
+  it('cuts text at the end with an ellipsis, to exactly the width, and leaves text that fits alone', () => {
+    expect(cut('glm-5.4', 7)).toBe('glm-5.4');
+    expect(cut('deepseek/deepseek-v4.1-flash', 10)).toBe('deepseek/…');
+    expect(cut('deepseek/deepseek-v4.1-flash', 10)).toHaveLength(10);
+    expect(cut('abcdef', 2)).toBe('a…');
+    expect(cut('abcdef', 1)).toBe('…');
+    expect(cut('abcdef', 0)).toBe('');
+    expect(cut('abcdef', -3)).toBe('');
+    expect(cut('', 0)).toBe('');
   });
 
   it('shortens a long model id from the middle, keeping both ends, to exactly the width', () => {

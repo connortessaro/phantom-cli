@@ -140,13 +140,6 @@ export function chatCompletionsUrl(catalog: Catalog, provider: string, model: st
   return { url: `${baseUrl}/chat/completions` };
 }
 
-export function splitTarget(value: string): { name: string; model: string } | null {
-  const colon = value.indexOf(':');
-  if (colon === -1) return { name: value, model: '' };
-  if (colon === 0 || colon === value.length - 1) return null;
-  return { name: value.slice(0, colon), model: value.slice(colon + 1) };
-}
-
 export function modelProblem(model: string): string | null {
   if (shown(model) !== model) return 'that looks like a key, not a model id';
   return null;

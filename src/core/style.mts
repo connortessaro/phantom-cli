@@ -49,6 +49,12 @@ const COMMAND_IN_TEXT = /\bphantom (?:(?:config|settings)(?: (?:show|models|key(
 
 export const paintCommands = (p: Paint, text: string) => text.replace(COMMAND_IN_TEXT, (command) => p.cyan(command));
 
+/** `text` in at most `width` columns: cut at the end with an ellipsis when it is longer. */
+export function cut(text: string, width: number): string {
+  if (text.length <= width) return text;
+  return width <= 1 ? '…'.slice(0, Math.max(0, width)) : `${text.slice(0, width - 1)}…`;
+}
+
 export function cutMiddle(text: string, width: number): string {
   if (text.length <= width) return text;
   if (width <= 1) return text.slice(0, Math.max(0, width));
