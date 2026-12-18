@@ -1,7 +1,7 @@
 {
   "name": "@phantomcodes/cli",
   "version": "1.12.1",
-  "description": "Starts your coding agents (pi, Codex, Claude Code) and routes their requests to your own accounts with phantom: the Vercel AI Gateway, Z.ai and your ChatGPT plan.",
+  "description": "Starts your coding agent (pi, OpenCode, Claude Code or Codex) and routes each request to a Standard or Frontier model on your own accounts.",
   "keywords": [
     "phantom",
     "api-key",

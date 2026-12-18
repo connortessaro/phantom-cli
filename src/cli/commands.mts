@@ -201,9 +201,9 @@ export const COMMANDS: readonly CommandDefinition[] = [
   },
   {
     name: 'docs', handler: docsCommand,
-    help: `  docs                              open the CLI's documentation (its README on
-                                    npm) in the browser. Without a terminal it
-                                    only prints the link`,
+    help: `  docs                              open the CLI's documentation at
+                                    phantom.codes/start in the browser. Without
+                                    a terminal it only prints the link`,
   },
 ];
 
