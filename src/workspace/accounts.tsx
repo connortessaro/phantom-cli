@@ -5,6 +5,7 @@ import { ACCOUNT_STATE_WORD, providerName, type Provider } from '../cli/accounts
 import { cut } from '../core/style.mts';
 import { Buttons, Dropdown, FilterLine, LEFT_BAR, Notice, Rule, Table, TextBox, windowAround } from './parts.tsx';
 import { providerOfTarget, targetLabel } from './data.mts';
+import { spareRow } from './layout.mts';
 import { accountActions, connectableOptions, rowValue, visibleAccounts, type AccountAction, type WorkspaceState } from './step.mts';
 
 const actionLabel = (action: AccountAction, keychain: boolean): string => {
@@ -114,7 +115,7 @@ export function AccountsTab({ state, width }: { state: WorkspaceState; width: nu
   if (focus.at === 'add-provider') {
     return (
       <Box flexDirection="column">
-        <Box marginLeft={2} marginBottom={state.size.rows >= 24 ? 1 : 0}>
+        <Box marginLeft={2} marginBottom={spareRow(state.size)}>
           <Text>
           <Text color="accent">▌</Text>
           <Text bold color="accent"> ADD A MODEL PROVIDER</Text>

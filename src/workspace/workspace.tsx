@@ -12,6 +12,7 @@ import { Box, ColorsOn, Text } from './colors.tsx';
 import { KeyLine, Notice, TabBar } from './parts.tsx';
 import { RoutingTab } from './routing.tsx';
 import { UsageTab } from './usage.tsx';
+import { MIN_COLUMNS, MIN_ROWS, contentTopPadding, tooSmall, type Size } from './layout.mts';
 import {
   commandDone,
   commandLine,
@@ -23,13 +24,11 @@ import {
   resultText,
   startState,
   step,
-  tooSmall,
   withData,
   withModels,
   type CommandResult,
   type Effect,
   type KeyPress,
-  type Size,
   type Tab,
   type WorkspaceState,
 } from './step.mts';
@@ -88,7 +87,7 @@ export function Window({ env, size, children }: { env: Env; size: Size; children
   );
 }
 
-export const tooSmallText = (purpose: string) => `Make the window at least 60 columns by 16 rows ${purpose} (esc leaves).`;
+export const tooSmallText = (purpose: string) => `Make the window at least ${MIN_COLUMNS} columns by ${MIN_ROWS} rows ${purpose} (esc leaves).`;
 
 export async function captureCommand(
   runCommand: RunCommand,
@@ -243,7 +242,7 @@ export function Workspace({ env, runCommand, installed = onPath, initialTab = 'a
     );
   }
   const focusedRow = state.focus.at === 'row' ? state.focus.value : null;
-  const topPad = state.tab === 'agent' || state.focus.at === 'help' ? 0 : state.size.rows >= 24 ? 1 : 0;
+  const topPad = state.focus.at === 'help' ? 0 : contentTopPadding(state.tab, state.size);
   return (
     <Window env={env} size={state.size}>
       <TabBar tab={state.tab} width={width} />

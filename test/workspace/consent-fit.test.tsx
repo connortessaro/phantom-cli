@@ -1,6 +1,6 @@
 import { describe, it, expect, afterEach } from 'vitest';
 import { render } from 'ink-testing-library';
-import { SCREEN_CHROME_ROWS, consentFits } from '../../src/workspace/consent.mts';
+import { SCREEN_CHROME_ROWS, consentFits } from '../../src/workspace/layout.mts';
 import { RoutingTab } from '../../src/workspace/routing.tsx';
 import { cleanDirs } from '../helpers/env.ts';
 import { opened, plansEnv, press } from './helpers.ts';

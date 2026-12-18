@@ -15,7 +15,7 @@ import {
   type UsageDays,
   type WorkspaceData,
 } from './data.mts';
-import { consentFits } from './consent.mts';
+import { consentFits, reportRows, reportWidth, tooSmall, type Size } from './layout.mts';
 import { highlightedIn, movePicker, pickerHints, pickerView, type PickerFocus } from './picker.mts';
 import { ACCOUNT_STATE_WORD, type Provider } from '../cli/accounts.mts';
 import { CHATGPT_PLAN } from '../local/accounts.mts';
@@ -49,8 +49,6 @@ export type Focus =
   | { at: 'report-tab' }
   | { at: 'range' }
   | { at: 'report'; top: number };
-
-export type Size = { columns: number; rows: number };
 
 export type CommandResult = { argv: string[]; code: number; output: string };
 
@@ -97,8 +95,6 @@ type Step = { state: WorkspaceState; effect: Effect };
 const NONE: Effect = { type: 'none' };
 const MODEL_ROWS: readonly ModelTierRow[] = ['standard', 'frontier'];
 const DAY_INDEX = (d: UsageDays) => USAGE_DAYS.indexOf(d);
-
-export const tooSmall = (size: Size) => size.columns < 60 || size.rows < 16;
 
 export const commandLine = (argv: string[]) => ['phantom', ...argv].map(shown).join(' ');
 
@@ -149,24 +145,6 @@ function paragraphsOutcomeFirst(result: CommandResult): string[][] {
   return paragraphs.length ? [paragraphs[outcome], ...paragraphs.filter((_, k) => k !== outcome)] : [];
 }
 
-export const reportWidth = (size: Size) => Math.max(20, size.columns - 4);
-
-export function reportLayout(size: Size) {
-  const topPad = size.rows >= 24 ? 1 : 0;
-  const bodyRows = Math.max(6, size.rows - 4 - topPad);
-  const kpiRows = size.columns >= 80 ? 2 : 3;
-  const headerRows = 2 + kpiRows;
-  const free = Math.max(3, bodyRows - headerRows);
-  const chartHeight = free >= 12 ? Math.min(9, Math.max(7, Math.floor(free * 0.45))) : 0;
-  const chartGap = chartHeight > 0 ? 1 : 0;
-  const linesHeight = Math.max(2, free - chartHeight - chartGap);
-  return { chartHeight, linesHeight };
-}
-
-export function reportRows(size: Size, lineCount: number) {
-  const { linesHeight } = reportLayout(size);
-  return lineCount > linesHeight ? linesHeight - 1 : linesHeight;
-}
 export const usageReport = (state: WorkspaceState) => reportLines(state.data.usage[state.usageDays], reportWidth(state.size));
 function lastReportTop(state: WorkspaceState) {
   const count = usageReport(state).length;

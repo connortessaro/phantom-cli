@@ -7,8 +7,6 @@ import {
   commandDone,
   hintText,
   oauthCancelled,
-  reportLayout,
-  reportWidth,
   resized,
   resultText,
   startState,
@@ -19,6 +17,7 @@ import {
   type Effect,
   type WorkspaceState,
 } from '../../src/workspace/step.mts';
+import { reportLayout, reportWidth } from '../../src/workspace/layout.mts';
 import { cleanDirs, tenv } from '../helpers/env.ts';
 import { INSTALLED, PLANS, SAVED_KEYS, opened, plansEnv, press, type Press } from './helpers.ts';
 

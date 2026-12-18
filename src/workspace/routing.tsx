@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import { Box, Text } from './colors.tsx';
 import { wordWrap } from '../core/wrap.mts';
-import { CONSENT_SIDE_COLUMNS } from './consent.mts';
+import { consentParagraphGap, wrappedConsentParagraphs } from './layout.mts';
 import { accountStillNeeds } from '../cli/accounts.mts';
 import { SENSITIVITIES, type Sensitivity } from '../local/config.mts';
 import { CHECKBOX_ROW, providerOfTarget, targetLabel } from './data.mts';
@@ -57,9 +57,9 @@ export function RoutingTab({ state, width }: { state: WorkspaceState; width: num
   if (focus.at === 'confirm') {
     return (
       <Notice title="TURN ON IMPROVE AI MODEL?" color="warn">
-        <Box flexDirection="column" flexShrink={1} overflowY="hidden" gap={state.size.rows >= 22 ? 1 : 0}>
-          {state.data.improveAiModelAsk.map((paragraph) => (
-            <Text key={paragraph}>{wordWrap(paragraph, state.size.columns - CONSENT_SIDE_COLUMNS).join('\n')}</Text>
+        <Box flexDirection="column" flexShrink={1} overflowY="hidden" gap={consentParagraphGap(state.size)}>
+          {wrappedConsentParagraphs(state.data.improveAiModelAsk, state.size.columns).map((lines, k) => (
+            <Text key={state.data.improveAiModelAsk[k]}>{lines.join('\n')}</Text>
           ))}
         </Box>
         <Box flexShrink={0} marginTop={1}>

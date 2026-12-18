@@ -4,7 +4,7 @@ import { modelInputPrice, targetLabel, type ModelOptions, type Option } from './
 import { cut } from '../core/style.mts';
 import { windowAround } from './parts.tsx';
 import { pickerView, type PickerFocus } from './picker.mts';
-import type { Size } from './step.mts';
+import type { Size } from './layout.mts';
 
 type PickerProps = {
   focus: PickerFocus;

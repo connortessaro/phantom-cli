@@ -3,7 +3,8 @@ import { usageChart } from './chart.mts';
 import { USAGE_DAYS, type UsageDays } from './data.mts';
 import { ChartBlock } from './parts.tsx';
 import { compactCount, type ReportLine } from './report-table.mts';
-import { reportLayout, reportRows, reportWidth, usageReport, type WorkspaceState } from './step.mts';
+import { reportLayout, reportRows, reportWidth } from './layout.mts';
+import { usageReport, type WorkspaceState } from './step.mts';
 
 const DAY_LABELS: Record<UsageDays, string> = {
   '1': '24 hours',
