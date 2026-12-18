@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
-import { readAccounts, routingNeeds } from '../../src/cli/accounts.mts';
+import { accountStillNeeds, readAccounts } from '../../src/cli/accounts.mts';
 import { scriptedKeys } from '../helpers/scripted-keys.ts';
 import { writeSecret } from '../../src/core/secrets.mts';
 import { localConfigPath, readLocalConfig, writeLocalConfig, type LocalConfig } from '../../src/local/config.mts';
@@ -154,24 +154,19 @@ describe('the hidden key prompt', () => {
   });
 });
 
-describe('what routing still needs', () => {
-  it('names each account a tier uses that is not ready, and never a key', () => {
-    const zaiKey = 'planted-zai-env-placeholder';
-    const gatewayKey = 'planted-gateway-saved-placeholder';
-    const env = tenv({ ZAI_API_KEY: zaiKey, PHANTOM_KEYCHAIN: '0' });
+describe('what an account still needs', () => {
+  const stillNeeds = (env: Env, config: LocalConfig) => Object.fromEntries(readAccounts(env, config).map((account) => [account.name, accountStillNeeds(account)]));
+
+  it('a key for an account without one, and sign-in for a ChatGPT plan nobody signed in to', () => {
+    const env = tenv({ ZAI_API_KEY: 'planted-zai-env-placeholder', PHANTOM_KEYCHAIN: '0' });
     writeLocalConfig(env, PLANS);
-    writeSecret(env, savedKeyPath(env, 'gateway'), gatewayKey);
-    const needs = routingNeeds(readAccounts(env, PLANS));
-    expect(needs).toEqual(['chatgpt needs sign-in']);
-    expect(needs.join(' ')).not.toContain(zaiKey);
-    expect(needs.join(' ')).not.toContain(gatewayKey);
-    const without = tenv();
-    writeLocalConfig(without, PLANS);
-    expect(routingNeeds(readAccounts(without, PLANS))).toEqual(['zai needs a key', 'chatgpt needs sign-in']);
+    expect(stillNeeds(env, PLANS)).toEqual({ zai: null, gateway: 'needs a key', chatgpt: 'needs sign-in' });
+    writeSecret(env, savedKeyPath(env, 'gateway'), 'planted-gateway-saved-placeholder');
+    expect(stillNeeds(env, PLANS)).toEqual({ zai: null, gateway: null, chatgpt: 'needs sign-in' });
   });
 
-  it('needs nothing when every account a tier uses is ready', () => {
+  it('nothing when every account is ready', () => {
     const env = tenv({ AI_GATEWAY_API_KEY: 'planted-gateway-env-placeholder' });
-    expect(routingNeeds(readAccounts(env, STARTER))).toEqual([]);
+    expect(stillNeeds(env, STARTER)).toEqual({ gateway: null });
   });
 });

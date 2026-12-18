@@ -123,23 +123,6 @@ export async function choose<T>(io: PickIo, question: string, choices: Choice<T>
   }
 }
 
-export async function confirm(io: PickIo, question: string, yes: string, no: string): Promise<boolean> {
-  const p = paint(io.env, colorOn(io.env, true));
-  const keys = (io.keys ?? keyboard)();
-  io.write(`  ${p.bold(question)}   ${p.bold(p.white('↵'))} ${p.muted(yes)}   ${p.bold(p.white('esc'))} ${p.muted(no)}`);
-  try {
-    for (;;) {
-      const key = await keys.next();
-      if (key === 'return') return true;
-      if (key === 'escape' || key === 'q' || key === 'n') return false;
-      if (key === 'ctrl-c') throw new Cancelled();
-    }
-  } finally {
-    io.write('\n');
-    keys.close();
-  }
-}
-
 export function matching<T>(choices: Choice<T>[], text: string): Choice<T>[] {
   const needle = text.trim().toLowerCase();
   if (!needle) return choices;

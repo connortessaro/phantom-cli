@@ -67,13 +67,6 @@ export function accountStillNeeds(a: AccountView): string | null {
   return a.state.word === 'plan use off' ? 'needs plan use allowed' : 'needs sign-in';
 }
 
-export function routingNeeds(accounts: AccountView[]): string[] {
-  return accounts.filter((a) => a.tiers.length).flatMap((a) => {
-    const what = accountStillNeeds(a);
-    return what ? [`${shown(a.name)} ${what}`] : [];
-  });
-}
-
 const ALWAYS_LISTED = ['chatgpt', 'zai', 'gateway'];
 
 export const OFFERED_KEY_ACCOUNTS = ['zai', 'zai-api', 'gateway', 'openrouter', 'anthropic', 'openai', 'deepseek'];

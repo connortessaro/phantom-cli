@@ -5,7 +5,7 @@ import { agentsLookedUp } from '../agents/found.mts';
 import { readLastAgentRun } from '../agents/last-run.mts';
 import { findModel, loadCatalog, type Catalog } from '../catalog/catalog.mts';
 import { providerHost, howToConnect, modelProblem, splitTarget, CHATGPT_PLAN, BUILT_IN_NAMES } from '../local/accounts.mts';
-import { NOTHING_SAVED, SENSITIVITIES, TIER_NAME, type LocalSettings, type Target, type Tier } from '../local/config.mts';
+import { NOTHING_SAVED, TIER_NAME, type LocalSettings, type Target, type Tier } from '../local/config.mts';
 import { listModels } from '../local/models.mts';
 import { readRequests, summarize, type Report } from '../local/report.mts';
 import type { RequestRecord } from '../local/request-log.mts';
@@ -26,7 +26,6 @@ export const USAGE_DAYS: readonly UsageDays[] = ['1', '7', '30'];
 export const TIER_ROWS = ['standard', 'frontier', 'sensitivity', 'improve-ai-model'] as const;
 export type TierRow = (typeof TIER_ROWS)[number];
 export const CHECKBOX_ROW = 'improve-ai-model';
-export type DropdownRow = Exclude<TierRow, typeof CHECKBOX_ROW>;
 
 export const TIER_ROW_NAMES: Record<TierRow, string> = {
   standard: 'Standard',
@@ -56,7 +55,6 @@ export type WorkspaceData = {
   providers: Provider[];
   connectable: ConnectableProvider[];
   figures: Figure[];
-  hours: HourColumn[];
   charts: Record<UsageDays, HourColumn[]>;
   agents: AgentRow[];
   lastRun: { agent: string; ago: string } | null;
@@ -77,8 +75,6 @@ export function savedRows(config: LocalSettings): Record<TierRow, string> {
     'improve-ai-model': config.improveAiModel ? 'on' : 'off',
   };
 }
-
-export const sensitivityOptions = (): Option[] => SENSITIVITIES.map((s) => ({ value: s, label: s }));
 
 export const providerOfTarget = (value: string, providers: Provider[]) => providers.find((p) => p.name === value.slice(0, value.indexOf(':')));
 
@@ -185,7 +181,6 @@ export function readWorkspace(env: Env, installed: (bin: string) => boolean = on
     providers: settings.providers,
     connectable: connectableProviders(env, settings.providers),
     figures: homeFigures(config, settings.providers, records, now),
-    hours: hourlyRequests(records, now),
     charts: {
       '1': hourlyRequests(records, now),
       '7': dailyRequests(records, 7, now),

@@ -13,7 +13,7 @@ rewritten in TypeScript for Ink.
 | Ported part | From | Into |
 | --- | --- | --- |
 | The usage chart: stacked columns across the width, eighth-block caps, the scale and the axis labels | `chart.py` | `src/workspace/chart.mts` |
-| Hiding the chart when too few rows are free | `widgets.py` (`MIN_CHART_ROWS`), `tabs/home.py` | `src/workspace/chart.mts`, `src/workspace/home.tsx` |
+| Hiding the chart when too few rows are free | `widgets.py` (`MIN_CHART_ROWS`), `tabs/home.py` | `src/workspace/chart.mts` |
 | Key hints with each key brighter than its word | `widgets.py` (`KeyHints`) | `src/workspace/parts.tsx` |
 | The thin border of eighth blocks | `border.py` | `src/workspace/parts.tsx` |
 

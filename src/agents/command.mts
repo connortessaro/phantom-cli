@@ -34,7 +34,6 @@ function claudeModelName(model: string): string {
 type AgentSpec = {
   name: string;
   bin: string;
-  prefix: string;
   launch(
     proxy: string,
     args: string[],
@@ -154,7 +153,6 @@ export const AGENTS: Record<Agent, AgentSpec> = {
   claude: {
     name: 'Claude Code',
     bin: 'claude',
-    prefix: '/claude-code',
     launch(proxy, args, env, _tmp, token) {
       const start = LOCAL_MODEL;
       // --settings outranks settings.json, so an env block or apiKeyHelper
@@ -182,7 +180,6 @@ export const AGENTS: Record<Agent, AgentSpec> = {
   codex: {
     name: 'Codex',
     bin: 'codex',
-    prefix: '/codex',
     launch(proxy, args, env, tmp, token) {
       const base = `${proxy}/v1`;
       const localModelCatalog = path.join(tmp, 'codex-models.json');
@@ -207,7 +204,6 @@ export const AGENTS: Record<Agent, AgentSpec> = {
   pi: {
     name: 'pi',
     bin: 'pi',
-    prefix: '/coding-agent',
     launch(proxy, args, env, tmp, token) {
       const start = LOCAL_MODEL;
       const file = path.join(tmp, 'phantom-provider.ts');
@@ -240,7 +236,6 @@ export const AGENTS: Record<Agent, AgentSpec> = {
   opencode: {
     name: 'OpenCode',
     bin: 'opencode',
-    prefix: '/coding-agent',
     launch(proxy, args, env, _tmp, token) {
       const start = LOCAL_MODEL;
       // OpenCode 2.4.3 reads a whole config from OPENCODE_CONFIG_CONTENT and merges it over the user's

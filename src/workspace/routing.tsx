@@ -7,9 +7,7 @@ import { SENSITIVITIES, type Sensitivity } from '../local/config.mts';
 import { CHECKBOX_ROW, providerOfTarget, targetLabel } from './data.mts';
 import { Buttons, Notice, Rule, cut } from './parts.tsx';
 import { ModelPicker } from './model-picker.tsx';
-import { rowValue, tierOptions, type ModelTierRow, type SettingsRow, type WorkspaceState } from './step.mts';
-
-const isTarget = (row: SettingsRow): row is ModelTierRow => row === 'standard' || row === 'frontier';
+import { rowValue, tierOptions, type SettingsRow, type WorkspaceState } from './step.mts';
 
 export const ROUTING_GROUPS: readonly { label: string; rows: readonly SettingsRow[] }[] = [
   { label: 'ROUTING', rows: ['standard', 'frontier', 'sensitivity'] },
