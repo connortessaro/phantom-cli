@@ -90,13 +90,14 @@ export function reportTableLines(report: Report, width: number, timeZone?: strin
       row(
         `${cut(`${model.model} · ${model.account}`, modelColumnWidth - 1).padEnd(modelColumnWidth)}${columnsOf({
           requests: String(model.requests),
-          tokens: `${compactCount(model.tokens_in)} / ${compactCount(model.tokens_out)}`,
+          tokens: model.tokens_in === null || model.tokens_out === null ? "–" : `${compactCount(model.tokens_in)} / ${compactCount(model.tokens_out)}`,
           median: milliseconds(model.total_ms_p50),
           slowest: milliseconds(model.total_ms_p95),
           firstByte: milliseconds(model.first_byte_ms_p50),
         })}`,
       ),
     );
+    if (model.measured_requests < model.requests) lines.push(plain(model.measured_requests ? `  ${model.measured_requests}/${model.requests} measured` : '  usage unavailable'));
   }
   lines.push(blank);
 
@@ -113,7 +114,7 @@ export function reportTableLines(report: Report, width: number, timeZone?: strin
 
   const { conversations, failures } = report;
   lines.push(title('Tasks'));
-  lines.push(plain(`${conversations.count} · ${conversations.started_on_frontier} started on Frontier · ${conversations.moved_up} moved up partway · ${conversations.came_back_down} came back down`));
+  lines.push(plain(`${conversations.count} · ${conversations.started_on_frontier} first seen on Frontier · ${conversations.moved_up} moved up partway · ${conversations.came_back_down} came back down`));
   lines.push(blank);
 
   lines.push(title('Failures'));

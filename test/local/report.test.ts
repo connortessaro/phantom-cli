@@ -52,9 +52,9 @@ describe('phantom report', () => {
       to: '2026-11-28T10:08:00.000Z',
       tiers: { standard: 8, frontier: 4 },
       models: [
-        { account: 'gw', model: SONNET, requests: 6, tokens_in: 430, tokens_out: 43, total_ms_p50: 3000, total_ms_p95: 3300, first_byte_ms_p50: 310 },
-        { account: 'zai', model: 'glm-5.4', requests: 5, tokens_in: 450, tokens_out: 45, total_ms_p50: 1000, total_ms_p95: 1200, first_byte_ms_p50: 110 },
-        { account: 'gw', model: 'deepseek/deepseek-v4.1-flash-1017', requests: 1, tokens_in: 70, tokens_out: 7, total_ms_p50: 1500, total_ms_p95: 1500, first_byte_ms_p50: 400 },
+        { account: 'gw', model: SONNET, requests: 6, measured_requests: 4, tokens_in: 430, tokens_out: 43, total_ms_p50: 3000, total_ms_p95: 3300, first_byte_ms_p50: 310 },
+        { account: 'zai', model: 'glm-5.4', requests: 5, measured_requests: 3, tokens_in: 450, tokens_out: 45, total_ms_p50: 1000, total_ms_p95: 1200, first_byte_ms_p50: 110 },
+        { account: 'gw', model: 'deepseek/deepseek-v4.1-flash-1017', requests: 1, measured_requests: 1, tokens_in: 70, tokens_out: 7, total_ms_p50: 1500, total_ms_p95: 1500, first_byte_ms_p50: 400 },
       ],
       reasons: [
         { reason: 'router:auto', requests: 8 },
@@ -229,5 +229,21 @@ describe('phantom report', () => {
       });
       expect(names).toEqual(['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']);
     });
+  });
+});
+
+it('distinguishes absent usage, measured zero, and partial totals', () => {
+  const missing = record({ tokens: null });
+  const zero = record({ tokens: {in:0,out:0} });
+  expect(summarize([missing],null).models[0]).toMatchObject({tokens_in:null,tokens_out:null,measured_requests:0});
+  expect(reportText(summarize([missing],null))).toContain('usage unavailable');
+  expect(reportText(summarize([zero],null))).toContain('0 tokens in, 0 out');
+  expect(reportText(summarize([missing,zero],null))).toContain('1/2 measured');
+});
+
+it('counts requests inside the window and uses earlier steps of active tasks', () => {
+  const history = [record(),record({conversation:'other'}),record({at:'2026-11-28T10:01:00Z',picked:'frontier'}),record({at:'2026-11-28T10:02:00Z'})];
+  expect(summarize(history,new Date('2026-11-28T10:00:30Z'))).toMatchObject({
+    requests:2,tiers:{standard:1,frontier:1},conversations:{count:1,started_on_frontier:0,moved_up:1,came_back_down:1}
   });
 });

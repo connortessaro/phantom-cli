@@ -86,3 +86,17 @@ describe('local/status-line: the message pi shows loudly when something went wro
     expect(problemNotice({ ...frontier, status: 401, advice })).toBe(`phantom: Frontier (gpt-6.1-sol on chatgpt): ${advice}`);
   });
 });
+
+it('announces only the first answer and switches without exposing unknown reasons', async () => {
+  const {switchNotices} = await import('../../src/local/status-line.mts');
+  const lines:string[]=[];
+  const notice=switchNotices(line=>lines.push(line));
+  const start={picked:'standard',model:'small',outcome:'ok',reason:'router:dimensions'} as const;
+  notice(start);notice(start);
+  notice({...start,picked:'frontier',outcome:'upstream-error'});
+  notice({...start,picked:'frontier',reason:'helper'});
+  notice({...start,picked:'frontier',model:'large',reason:'private'});
+  expect(lines).toHaveLength(2);
+  expect(lines[1]).toContain('Frontier');
+  expect(lines[1]).not.toContain('private');
+});

@@ -15,8 +15,9 @@ export type Report = {
     account: string;
     model: string;
     requests: number;
-    tokens_in: number;
-    tokens_out: number;
+    measured_requests: number;
+    tokens_in: number | null;
+    tokens_out: number | null;
     total_ms_p50: number | null;
     total_ms_p95: number | null;
     first_byte_ms_p50: number | null;
@@ -75,19 +76,22 @@ export function parseSince(text: string, now: Date): Date {
 }
 
 export function summarize(all: RequestRecord[], since: Date | null): Report {
-  const records = all.filter((r) => !since || new Date(r.at) >= since).sort((a, b) => a.at.localeCompare(b.at));
+  const history = [...all].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+  const records = history.filter((r) => !since || new Date(r.at) >= since);
   const tiers = { standard: 0, frontier: 0 };
   for (const r of records) tiers[r.picked]++;
 
   const models = [...groupBy(records, (r) => `${r.account}\0${r.model}`).values()].map((group) => {
+    const measured = group.flatMap(({tokens}) => tokens && Number.isSafeInteger(tokens.in) && Number.isSafeInteger(tokens.out) && tokens.in >= 0 && tokens.out >= 0 ? [tokens] : []);
     const totals = group.map((r) => r.ms.total);
     const firstBytes = group.flatMap((r) => (r.ms.first_byte === null ? [] : [r.ms.first_byte]));
     return {
       account: group[0].account,
       model: group[0].model,
       requests: group.length,
-      tokens_in: sum(group.map((r) => r.tokens?.in ?? 0)),
-      tokens_out: sum(group.map((r) => r.tokens?.out ?? 0)),
+      measured_requests: measured.length,
+      tokens_in: measured.length ? sum(measured.map(t => t.in)) : null,
+      tokens_out: measured.length ? sum(measured.map(t => t.out)) : null,
       total_ms_p50: percentile(totals, 50),
       total_ms_p95: percentile(totals, 95),
       first_byte_ms_p50: percentile(firstBytes, 50),
@@ -95,7 +99,8 @@ export function summarize(all: RequestRecord[], since: Date | null): Report {
   });
 
   const conversations = { count: 0, started_on_frontier: 0, moved_up: 0, came_back_down: 0 };
-  for (const group of groupBy(records.filter((r) => r.conversation !== null), (r) => r.conversation!).values()) {
+  const active = new Set(records.map(r => r.conversation));
+  for (const group of groupBy(history.filter((r) => r.conversation !== null && active.has(r.conversation)), (r) => r.conversation!).values()) {
     let sawStandard = false;
     let movedUp = false;
     let cameBack = false;
@@ -151,14 +156,14 @@ export function reportText(r: Report): string {
     '',
     MODELS_TITLE,
     ...r.models.flatMap((m) => [
-      `  ${m.model} on ${m.account}: ${requests(m.requests)}, ${m.tokens_in.toLocaleString('en-US')} tokens in, ${m.tokens_out.toLocaleString('en-US')} out`,
+      `  ${m.model} on ${m.account}: ${requests(m.requests)}, ${m.tokens_in === null || m.tokens_out === null ? 'usage unavailable' : `${m.tokens_in.toLocaleString('en-US')} tokens in, ${m.tokens_out.toLocaleString('en-US')} out${m.measured_requests < m.requests ? ` (${m.measured_requests}/${m.requests} measured)` : ''}`}`,
       `    total time: median ${ms(m.total_ms_p50)}, 95th percentile ${ms(m.total_ms_p95)}; first byte: median ${ms(m.first_byte_ms_p50)}`,
     ]),
     '',
     REASONS_TITLE,
     ...r.reasons.map((x) => `  ${x.reason}: ${x.requests}${x.because ? `, no tier from PHANTOM: ${x.because.map((b) => `${b.requests} ${causeInWords(b.cause)}`).join(', ')}` : ''}`),
     '',
-    `Tasks (one per message you typed): ${r.conversations.count}. ${r.conversations.started_on_frontier} ran on Frontier from the start, ${r.conversations.moved_up} moved up partway, and ${r.conversations.came_back_down} of the ones that moved up came back down to Standard.`,
+    `Tasks (one per message you typed): ${r.conversations.count}. ${r.conversations.started_on_frontier} first seen on Frontier, ${r.conversations.moved_up} moved up partway, and ${r.conversations.came_back_down} of the ones that moved up came back down to Standard.`,
     `Failures: ${r.failures.length ? r.failures.map((f) => `${f.requests} ${f.outcome}${f.status === null ? '' : ` (${f.status})`}`).join(', ') : 'none'}.`,
   ].join('\n');
 }

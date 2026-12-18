@@ -9,6 +9,7 @@ export type EnvVar = {
 
 export const ENV_VARS: readonly EnvVar[] = [
   { name: 'PHANTOM_BASE_URL', about: `PHANTOM's server, https:// only (default ${DEFAULT_BASE_URL})` },
+  { name: 'PHANTOM_SWITCHES', about: '1 prints the first model and subsequent switches to stderr' },
   { name: 'PHANTOM_STATE_DIR', about: 'where phantom keeps local.json and keys (default ~/.config/phantom)' },
   { name: 'PHANTOM_CATALOG_URL', about: "where phantom fetches models.dev's model catalog, at most once a day (default https://models.dev); it must be an https:// address, and off fetches nothing and uses the saved copy or the one built in" },
   { name: 'PHANTOM_KEYCHAIN', about: '0 saves keys to files instead of the macOS Keychain; 1 uses the Keychain on any system, which fails where /usr/bin/security is missing' },

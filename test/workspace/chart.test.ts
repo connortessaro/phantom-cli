@@ -102,3 +102,11 @@ describe('usageChart', () => {
     expect(cols[3].frontier).toBe(1);
   });
 });
+
+it('keeps future calls out of daily charts at both report ranges', () => {
+  for(const days of ['7','30'] as const){
+    const columns=dailyRequests([request(NOW+1,'frontier'),request(NOW,'standard')],Number(days),NOW);
+    expect(columns.at(-1)).toMatchObject({standard:1,frontier:0});
+    for(const width of [42,150]) expect(usageChart(columns,width,10,days)).not.toBeNull();
+  }
+});

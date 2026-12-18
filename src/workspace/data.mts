@@ -111,14 +111,15 @@ export function homeFigures(config: LocalSettings, providers: Provider[], record
     const [model, provider] = targetLabel(flagValue(config.tiers[tier]), providers).split(' · ');
     return { label: TIER_NAME[tier], value: model, detail: provider };
   };
-  const tokens = today.reduce((sum, r) => sum + (r.tokens ? r.tokens.in + r.tokens.out : 0), 0);
+  const measured = today.flatMap(r => r.tokens ? [r.tokens] : []);
+  const tokens = measured.reduce((sum, t) => sum + t.in + t.out, 0);
   const frontier = today.filter((r) => r.picked === 'frontier').length;
   const middle = median(today.map((r) => r.ms.total));
   return [
     tierFigure('standard'),
     tierFigure('frontier'),
     { label: 'Requests', value: String(today.length), detail: 'last 24 hours' },
-    { label: 'Tokens', value: compactCount(tokens), detail: 'in and out, last 24 hours' },
+    { label: 'Tokens', value: measured.length ? compactCount(tokens) : '–', detail: measured.length < today.length ? `${measured.length}/${today.length} measured` : 'in and out, last 24 hours' },
     { label: 'On Frontier', value: today.length ? `${Math.round((100 * frontier) / today.length)}%` : '–', detail: 'of requests, last 24 hours' },
     { label: 'Latency', value: middle === null ? '–' : `${(middle / 1000).toFixed(1)} s`, detail: 'median, last 24 hours' },
   ];
