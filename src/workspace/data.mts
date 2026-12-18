@@ -17,6 +17,7 @@ import { compactCount, reportTableLines } from './report-table.mts';
 import { providerName, readSettings, type Provider } from '../cli/accounts.mts';
 
 export type Figure = { label: string; value: string; detail: string };
+export type HomeFigures = { tiers: Record<Tier, Figure>; stats: Figure[] };
 
 export type AgentRow = { agent: string; name: string; installed: boolean; routesHere: boolean; starts: boolean };
 
@@ -54,7 +55,7 @@ export type WorkspaceData = {
   keychain: boolean;
   providers: Provider[];
   connectable: ConnectableProvider[];
-  figures: Figure[];
+  figures: HomeFigures;
   charts: Record<UsageDays, HourColumn[]>;
   agents: AgentRow[];
   lastRun: { agent: string; ago: string } | null;
@@ -100,7 +101,7 @@ function median(values: number[]): number | null {
   return sorted[Math.ceil(sorted.length / 2) - 1];
 }
 
-export function homeFigures(config: LocalSettings, providers: Provider[], records: RequestRecord[], now: number): Figure[] {
+export function homeFigures(config: LocalSettings, providers: Provider[], records: RequestRecord[], now: number): HomeFigures {
   const today = records.filter((r) => now - Date.parse(r.at) < DAY);
   const tierFigure = (tier: Tier): Figure => {
     if (!config.tiers) return { label: TIER_NAME[tier], value: '–', detail: 'not chosen' };
@@ -110,14 +111,15 @@ export function homeFigures(config: LocalSettings, providers: Provider[], record
   const tokens = today.reduce((sum, r) => sum + (r.tokens ? r.tokens.in + r.tokens.out : 0), 0);
   const frontier = today.filter((r) => r.picked === 'frontier').length;
   const middle = median(today.map((r) => r.ms.total));
-  return [
-    tierFigure('standard'),
-    tierFigure('frontier'),
-    { label: 'Requests', value: String(today.length), detail: 'last 24 hours' },
-    { label: 'Tokens', value: compactCount(tokens), detail: 'in and out, last 24 hours' },
-    { label: 'On Frontier', value: today.length ? `${Math.round((100 * frontier) / today.length)}%` : '–', detail: 'of requests, last 24 hours' },
-    { label: 'Latency', value: middle === null ? '–' : `${(middle / 1000).toFixed(1)} s`, detail: 'median, last 24 hours' },
-  ];
+  return {
+    tiers: { standard: tierFigure('standard'), frontier: tierFigure('frontier') },
+    stats: [
+      { label: 'Requests', value: String(today.length), detail: 'last 24 hours' },
+      { label: 'Tokens', value: compactCount(tokens), detail: 'in and out, last 24 hours' },
+      { label: 'On Frontier', value: today.length ? `${Math.round((100 * frontier) / today.length)}%` : '–', detail: 'of requests, last 24 hours' },
+      { label: 'Latency', value: middle === null ? '–' : `${(middle / 1000).toFixed(1)} s`, detail: 'median, last 24 hours' },
+    ],
+  };
 }
 
 export const reportLines = (report: Report, width: number) => reportTableLines(report, width);

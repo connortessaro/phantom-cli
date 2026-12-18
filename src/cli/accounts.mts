@@ -8,7 +8,18 @@ import { keyRow, shown } from '../local/keys.mts';
 import { readRequests } from '../local/report.mts';
 import { requestLogPaths } from '../local/request-log.mts';
 
-export type AccountState = { ready: boolean; word: string };
+export type AccountState =
+  | { ready: true; kind: 'signed-in' | 'key-found' }
+  | { ready: false; kind: 'not-signed-in' | 'plan-use-off' | 'no-key-found' | 'no-key-yet' };
+
+export const ACCOUNT_STATE_WORD: Record<AccountState['kind'], string> = {
+  'signed-in': 'signed in',
+  'key-found': 'key found',
+  'not-signed-in': 'not signed in',
+  'plan-use-off': 'plan use off',
+  'no-key-found': 'no key found',
+  'no-key-yet': 'no key yet',
+};
 
 export type AccountView = {
   name: string;
@@ -50,11 +61,11 @@ export function readAccounts(env: Env, config: LocalSettings | null, now = Date.
     const head = { name, kind: account.provider, label: providerLabel(catalog, account.provider), tiers, usedBy: usedBy(settings, name), requests, source: null, host: null, problem: null };
     if (isPlanAccount(account)) {
       const state: AccountState =
-        session.kind === 'signed-out' ? { ready: false, word: 'not signed in' } : session.kind === 'plan-off' ? { ready: false, word: 'plan use off' } : { ready: true, word: 'signed in' };
+        session.kind === 'signed-out' ? { ready: false, kind: 'not-signed-in' } : session.kind === 'plan-off' ? { ready: false, kind: 'plan-use-off' } : { ready: true, kind: 'signed-in' };
       return { ...head, state, from: session.kind === 'signed-out' ? null : session.account.email, hasKey: false };
     }
     const row = keyRow(env, name, account);
-    const state: AccountState = row.found ? { ready: true, word: 'key found' } : { ready: false, word: account.signIn ? 'no key found' : 'no key yet' };
+    const state: AccountState = row.found ? { ready: true, kind: 'key-found' } : { ready: false, kind: account.signIn ? 'no-key-found' : 'no-key-yet' };
     return { ...head, state, from: account.signIn ? fromText(account.signIn) : null, hasKey: Boolean(account.signIn), source: account.signIn, host: account.host, problem: row.found ? null : (row.problem ?? null) };
   });
 }
@@ -62,9 +73,22 @@ export function readAccounts(env: Env, config: LocalSettings | null, now = Date.
 export const cut = (text: string, width: number) => (text.length <= width ? text : text.slice(0, Math.max(0, width - 1)) + '…');
 
 export function accountStillNeeds(a: AccountView): string | null {
-  if (a.state.ready) return null;
-  if (a.kind !== CHATGPT_PLAN.provider) return 'needs a key';
-  return a.state.word === 'plan use off' ? 'needs plan use allowed' : 'needs sign-in';
+  switch (a.state.kind) {
+    case 'signed-in':
+    case 'key-found':
+      return null;
+    case 'not-signed-in':
+      return 'needs sign-in';
+    case 'plan-use-off':
+      return 'needs plan use allowed';
+    case 'no-key-found':
+    case 'no-key-yet':
+      return 'needs a key';
+    default: {
+      const unhandled: never = a.state;
+      return unhandled;
+    }
+  }
 }
 
 const ALWAYS_LISTED = ['chatgpt', 'zai', 'gateway'];

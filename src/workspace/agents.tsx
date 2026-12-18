@@ -1,11 +1,10 @@
 import { accountStillNeeds } from '../cli/accounts.mts';
 import { wordmark } from '../core/brand.mts';
+import { TIERS, type Tier } from '../local/config.mts';
 import { Box, Text, type ExactColor } from './colors.tsx';
 import { providerOfTarget, type WorkspaceData } from './data.mts';
 import { Rule, cut } from './parts.tsx';
 import { orderedStartableAgents } from './step.mts';
-
-type Tier = 'standard' | 'frontier';
 
 const WORDMARK_TOP_RGB = [0xb8, 0xff, 0xe4] as const;
 const WORDMARK_BOTTOM_RGB = [0x1f, 0xc9, 0x8f] as const;
@@ -66,19 +65,18 @@ function tierNote(data: WorkspaceData, tier: Tier): string {
 }
 
 function TierRows({ data, width }: { data: WorkspaceData; width: number }) {
-  const tiers = data.figures.filter((figure) => figure.label === 'Standard' || figure.label === 'Frontier');
-  const longestModel = Math.max(0, ...tiers.map((figure) => figure.value.length));
-  const longestNote = Math.max(0, ...tiers.map((figure) => tierNote(data, figure.label.toLowerCase() as Tier).length));
+  const tiers = TIERS.map((tier) => ({ tier, figure: data.figures.tiers[tier] }));
+  const longestModel = Math.max(0, ...tiers.map(({ figure }) => figure.value.length));
+  const longestNote = Math.max(0, ...tiers.map(({ tier }) => tierNote(data, tier).length));
   const modelWidth = Math.min(longestModel, Math.max(12, width - TIER_DOT_WIDTH - TIER_LABEL_WIDTH - 2 - longestNote));
   const detailRoom = width - TIER_DOT_WIDTH - TIER_LABEL_WIDTH - modelWidth - 2;
   return (
     <Box flexDirection="column" width={width}>
-      {tiers.map((figure) => {
-        const tier = figure.label.toLowerCase() as Tier;
+      {tiers.map(({ tier, figure }) => {
         const note = tierNote(data, tier);
         const detail = cut(figure.detail, Math.max(0, detailRoom - (note ? note.length + 2 : 0)));
         return (
-          <Box key={figure.label} justifyContent="space-between" width={width}>
+          <Box key={tier} justifyContent="space-between" width={width}>
             <Text>
               <Text color={tier === 'standard' ? 'accent' : 'accentBright'}>● </Text>
               <Text color="muted">{figure.label.padEnd(TIER_LABEL_WIDTH)}</Text>
@@ -95,11 +93,10 @@ function TierRows({ data, width }: { data: WorkspaceData; width: number }) {
   );
 }
 
-const STAT_LABELS = ['Requests', 'Tokens', 'On Frontier', 'Latency'];
 const STAT_SEPARATOR = '   │   ';
 
 function StatsLine({ data, width }: { data: WorkspaceData; width: number }) {
-  const all = STAT_LABELS.flatMap((label) => data.figures.filter((figure) => figure.label === label));
+  const all = data.figures.stats;
   const lengthOf = (list: typeof all) => list.reduce((sum, figure) => sum + figure.value.length + 1 + figure.label.length, 0) + STAT_SEPARATOR.length * (list.length - 1);
   const shown = [...all];
   while (shown.length > 1 && lengthOf(shown) > width) shown.pop();

@@ -3,6 +3,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { accountStillNeeds, readAccounts } from '../../src/cli/accounts.mts';
 import { scriptedKeys } from '../helpers/scripted-keys.ts';
 import { writeSecret } from '../../src/core/secrets.mts';
+import { PLAN_SCOPE, saveCredentials, type Credentials } from '../../src/chatgpt/session.mts';
 import { localConfigPath, readLocalConfig, writeLocalConfig, type LocalConfig } from '../../src/local/config.mts';
 import { STARTER } from '../helpers/fixtures.ts';
 import { askKey, savedKeyPath } from '../../src/local/keys.mts';
@@ -163,6 +164,30 @@ describe('what an account still needs', () => {
     expect(stillNeeds(env, PLANS)).toEqual({ zai: null, gateway: 'needs a key', chatgpt: 'needs sign-in' });
     writeSecret(env, savedKeyPath(env, 'gateway'), 'planted-gateway-saved-placeholder');
     expect(stillNeeds(env, PLANS)).toEqual({ zai: null, gateway: null, chatgpt: 'needs sign-in' });
+  });
+
+  it('plan use allowed for a ChatGPT sign-in without plan use, and nothing once it has it', () => {
+    const env = tenv({ ZAI_API_KEY: 'planted-zai-env-placeholder', PHANTOM_KEYCHAIN: '0' });
+    writeLocalConfig(env, PLANS);
+    writeSecret(env, savedKeyPath(env, 'gateway'), 'planted-gateway-saved-placeholder');
+    const signedIn = (scopes: string[]): Credentials => ({
+      email: 'person@example.com',
+      issuer: 'https://auth.openai.com',
+      subject: 'user-1',
+      client_id: 'client-1',
+      ext_agent_host_id: 'urn:uuid:host',
+      id_token: 'id',
+      access_token: 'access-token-never-shown',
+      refresh_token: 'refresh-token-never-shown',
+      token_type: 'Bearer',
+      expires_in: 3600,
+      scopes,
+      saved_at: new Date().toISOString(),
+    });
+    saveCredentials(env, signedIn(['openid']));
+    expect(stillNeeds(env, PLANS)).toEqual({ zai: null, gateway: null, chatgpt: 'needs plan use allowed' });
+    saveCredentials(env, signedIn([PLAN_SCOPE]));
+    expect(stillNeeds(env, PLANS)).toEqual({ zai: null, gateway: null, chatgpt: null });
   });
 
   it('nothing when every account is ready', () => {

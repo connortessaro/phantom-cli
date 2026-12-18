@@ -17,7 +17,7 @@ import {
 } from './data.mts';
 import { consentFits } from './consent.mts';
 import { highlightedIn, movePicker, pickerHints, pickerView, type PickerFocus } from './picker.mts';
-import type { Provider } from '../cli/accounts.mts';
+import { ACCOUNT_STATE_WORD, type Provider } from '../cli/accounts.mts';
 import { CHATGPT_PLAN } from '../local/accounts.mts';
 import { SENSITIVITIES, TIER_NAME, type Sensitivity } from '../local/config.mts';
 import { shown } from '../local/keys.mts';
@@ -223,7 +223,7 @@ const typed = (press: KeyPress) => ('text' in press ? press.text.replace(/[\x00-
 export function visibleAccounts(state: WorkspaceState): Provider[] {
   const needle = state.filter.trim().toLowerCase();
   if (!needle) return state.data.providers;
-  return state.data.providers.filter((p) => [p.name, p.label, p.state.word, p.from ?? ''].some((field) => field.toLowerCase().includes(needle)));
+  return state.data.providers.filter((p) => [p.name, p.label, ACCOUNT_STATE_WORD[p.state.kind], p.from ?? ''].some((field) => field.toLowerCase().includes(needle)));
 }
 
 export function accountActions(provider: Provider): AccountAction[] {

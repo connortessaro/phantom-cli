@@ -31,7 +31,7 @@ const reportTab = (...keys: Press[]): Press[] => ['tab', 'tab', 'tab', 'down', .
 
 const signedIn = (state: WorkspaceState): WorkspaceState => ({
   ...state,
-  data: { ...state.data, providers: state.data.providers.map((p) => (p.kind === 'openai-chatgpt' ? { ...p, from: 'person@example.com', state: { ready: true, word: 'signed in' } } : p)) },
+  data: { ...state.data, providers: state.data.providers.map((p) => (p.kind === 'openai-chatgpt' ? { ...p, from: 'person@example.com', state: { ready: true, kind: 'signed-in' } } : p)) },
 });
 
 describe('the workspace reducer: 3-layer navigation & leaving', () => {

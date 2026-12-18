@@ -1,7 +1,7 @@
 import { Box, Text, type Role } from './colors.tsx';
 import { CHATGPT_PLAN } from '../local/accounts.mts';
 import { TIER_NAME } from '../local/config.mts';
-import { providerName, type Provider } from '../cli/accounts.mts';
+import { ACCOUNT_STATE_WORD, providerName, type Provider } from '../cli/accounts.mts';
 import { Buttons, Dropdown, FilterLine, LEFT_BAR, Notice, Rule, Table, TextBox, cut, windowAround } from './parts.tsx';
 import { providerOfTarget, targetLabel } from './data.mts';
 import { accountActions, connectableOptions, rowValue, visibleAccounts, type AccountAction, type WorkspaceState } from './step.mts';
@@ -31,7 +31,10 @@ const MAX_AVAILABLE_TO_ADD = 10;
 const used = (p: Provider) => p.usedBy.length > 0;
 const signsIn = (p: Provider) => p.kind === CHATGPT_PLAN.provider;
 
-export const stateCell = (p: Provider) => (p.state.ready ? `✓ ${p.state.word}` : !p.inFile && !signsIn(p) ? '– not connected' : p.inFile && used(p) ? `! ${p.state.word}` : `– ${p.state.word}`);
+export const stateCell = (p: Provider) => {
+  const word = ACCOUNT_STATE_WORD[p.state.kind];
+  return p.state.ready ? `✓ ${word}` : !p.inFile && !signsIn(p) ? '– not connected' : p.inFile && used(p) ? `! ${word}` : `– ${word}`;
+};
 
 const stateColor = (p: Provider): Role => (p.state.ready ? 'good' : p.inFile && used(p) ? 'warn' : 'muted');
 
