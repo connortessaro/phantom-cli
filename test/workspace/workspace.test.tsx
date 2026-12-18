@@ -1,17 +1,20 @@
-import { describe, it, expect, afterEach } from 'vitest';
+import { describe, it, expect, afterEach, vi } from 'vitest';
 import { render } from 'ink-testing-library';
 import { run } from '../../src/cli/run.mts';
 import type { RunCommand } from '../../src/core/helpers.mts';
 import { writeSecret } from '../../src/core/secrets.mts';
 import { SENSITIVITIES, isPlanAccount, readLocalConfig, writeLocalConfig } from '../../src/local/config.mts';
 import { resolveKey, savedKeyPath } from '../../src/local/keys.mts';
-import { requestLogPaths } from '../../src/local/request-log.mts';
+import { requestLog, requestLogPaths } from '../../src/local/request-log.mts';
 import { mkdirSync } from 'node:fs';
 import { wordmark } from '../../src/core/brand.mts';
+import { rememberAgentRun } from '../../src/agents/last-run.mts';
+import { saveCredentials } from '../../src/chatgpt/session.mts';
 import { SENSITIVITY_HELP } from '../../src/workspace/routing.tsx';
 import { Workspace, type WorkspaceEnd } from '../../src/workspace/workspace.tsx';
 import { cleanDirs, tenv, type Env } from '../helpers/env.ts';
 import { ZAI_PLAN, modelsDevCatalog, saveCatalog } from '../helpers/catalog.ts';
+import { GATEWAY_LIST } from '../helpers/gateway-models.ts';
 import { INSTALLED, PLANS, SAVED_KEYS, plansEnv } from './helpers.ts';
 
 const KEYS = {
@@ -33,14 +36,14 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 30));
 
 type Ran = { argv: string[]; input?: string };
 
-function openApp(env: Env, answer: (argv: string[]) => number | Promise<number> = () => 0) {
+function openApp(env: Env, answer: (...args: Parameters<RunCommand>) => number | Promise<number> = () => 0, installed: (bin: string) => boolean = INSTALLED) {
   const ran: Ran[] = [];
   const ends: WorkspaceEnd[] = [];
   const runCommand: RunCommand = async (argv, options = {}) => {
     ran.push(options.input === undefined ? { argv } : { argv, input: options.input });
-    return answer(argv);
+    return answer(argv, options);
   };
-  const app = render(<Workspace env={env} runCommand={runCommand} installed={INSTALLED} onEnd={(end) => ends.push(end)} />);
+  const app = render(<Workspace env={env} runCommand={runCommand} installed={installed} onEnd={(end) => ends.push(end)} />);
   const type = async (...keys: Typed[]) => {
     await settle();
     for (const key of keys) {
@@ -48,10 +51,17 @@ function openApp(env: Env, answer: (argv: string[]) => number | Promise<number> 
       await settle();
     }
   };
-  return { ran, ends, type, app };
+  const resize = async (columns: number, rows: number) => {
+    Object.defineProperty(app.stdout, 'columns', { value: columns, configurable: true });
+    Object.defineProperty(app.stdout, 'rows', { value: rows, configurable: true });
+    app.stdout.emit('resize');
+    await settle();
+  };
+  return { ran, ends, type, resize, app, frame: () => app.lastFrame() ?? '' };
 }
 
 afterEach(cleanDirs);
+afterEach(() => vi.unstubAllGlobals());
 
 describe('the unified TUI app: Agent, Help, and Navigation', () => {
   it('Esc returns to Agent without quitting, and q quits cleanly', async () => {
@@ -321,5 +331,234 @@ describe('the unified TUI app: the PHANTOM wordmark on the Agent tab', () => {
     const bannerLines = frameLines.filter((line) => /[█▀▄]/.test(line) && !/[A-Za-z]/.test(line));
     expect(bannerLines.length).toBeGreaterThanOrEqual(3);
     expect(bannerLines.map((line) => line.trimEnd())).toEqual(wordmark(INK_TESTING_LIBRARY_COLUMNS - 4, bannerLines.length).map((line) => `  ${line}`.trimEnd()));
+  });
+});
+
+describe('the workspace as the terminal and saved state change', () => {
+  it('waits for a usable terminal size and reloads settings changed on disk', async () => {
+    const env = plansEnv();
+    const w = openApp(env);
+    await w.resize(59, 24);
+    expect(w.frame()).toContain('Make the window at least');
+    await w.type('tab', 'enter');
+    expect(w.ran).toEqual([]);
+    await w.resize(100, 30);
+    await w.type('tab', 'tab');
+    expect(w.frame()).toContain('(●) balanced');
+    writeLocalConfig(env, { ...PLANS, sensitivity: 'strict', log: false });
+    await w.type({ text: 'r' });
+    expect(w.frame()).toContain('(●) strict');
+    expect(w.frame()).toContain('[ ] Local request log');
+  });
+
+  it('keeps the focused provider and its actions when the panes stack and split again', async () => {
+    const w = openApp(plansEnv({}, SAVED_KEYS));
+    await w.type('tab', 'down', 'down', 'enter', 'right', 'right');
+    await w.resize(70, 24);
+    expect(w.frame()).toMatch(/ACCOUNT +STATE +FROM +USED FOR/);
+    expect(w.frame()).toContain('Remove (x)');
+    await w.resize(190, 56);
+    expect(w.frame()).toContain('ROUTING NOW');
+    await w.type('enter');
+    expect(w.frame()).toMatch(/REMOVE THE KEY FOR.*GATEWAY/);
+    await w.type('right', 'left', 'enter');
+    expect(w.ran).toEqual([]);
+    await w.type('down', 'enter');
+    expect(w.frame()).toContain('ADD A MODEL PROVIDER');
+  });
+
+  it('restores the provider search after browsing the catalog and opening a key prompt', async () => {
+    const w = openApp(plansEnv());
+    await w.type('tab', { text: '/' }, { text: 'gate' }, 'backspace', 'down', { text: 'a' });
+    expect(w.frame()).toContain('ADD A MODEL PROVIDER');
+    await w.type('down', 'up', { text: 'deepseek' }, 'enter');
+    await w.type('ctrl-k', { text: 'example-service' }, 'backspace');
+    expect(w.frame()).toContain('example-servic');
+    await w.type('ctrl-k', { text: 'planted-one-time-key' });
+    expect(w.frame()).not.toContain('planted-one-time-key');
+    await w.type('escape');
+    expect(w.frame()).toContain('ADD A MODEL PROVIDER');
+    expect(w.frame()).toContain('deepseek');
+    await w.type('escape');
+    expect(w.frame()).toContain('gat');
+    expect(w.frame()).toContain('Vercel AI Gateway');
+    expect(w.ran).toEqual([]);
+  });
+
+  it('shows the browser code, cancels the first sign-in, and accepts the next result', async () => {
+    let firstSignal: AbortSignal | undefined;
+    let finishSignIn!: (code: number) => void;
+    const w = openApp(plansEnv(), async (_argv, options) => {
+      const signal = options?.signal;
+      options?.output?.('Open https://auth.openai.com/codex/device in your browser\n');
+      options?.output?.('and enter the code ABCD-EFGH\n');
+      if (!firstSignal) {
+        firstSignal = signal;
+        return new Promise((resolve) => signal?.addEventListener('abort', () => resolve(130), { once: true }));
+      }
+      return new Promise((resolve) => { finishSignIn = resolve; });
+    });
+    await w.type('tab', 'enter', 'enter');
+    expect(w.frame()).toContain('ABCD-EFGH');
+    expect(w.frame()).toContain('https://auth.openai.com/codex/device');
+    await w.type('down', { text: 'q' }, 'escape');
+    expect(firstSignal?.aborted).toBe(true);
+    expect(w.ends).toEqual([]);
+    expect(w.frame()).toContain('Sign-in cancelled');
+    await w.type({ text: 'a' }, { text: 'chatgpt' }, 'enter');
+    expect(w.frame()).toContain('ABCD-EFGH');
+    finishSignIn(0);
+    await settle();
+    expect(w.frame()).not.toContain('Waiting for your browser approval');
+    expect(w.ran).toEqual(Array.from({ length: 2 }, () => ({ argv: ['settings', 'chatgpt', 'login'] })));
+  });
+
+  it('offers sign-out when plan access was declined and only signs out after confirmation', async () => {
+    const env = plansEnv();
+    saveCredentials(env, {
+      email: 'person@example.com', issuer: 'https://auth.openai.com', subject: 'test-user',
+      client_id: 'test-client', ext_agent_host_id: 'test-host', id_token: 'test-id',
+      access_token: 'test-access', refresh_token: 'test-refresh', token_type: 'Bearer',
+      expires_in: 3600, scopes: ['openid'], saved_at: new Date().toISOString(),
+    });
+    const w = openApp(env);
+    await w.resize(120, 40);
+    await w.type('tab');
+    expect(w.frame()).toContain('ChatGPT plan use is not allowed');
+    expect(w.frame()).toContain('Sign out (x)');
+    await w.type({ text: 'x' }, 'enter');
+    expect(w.ran).toEqual([]);
+    await w.type({ text: 'x' }, 'right', 'enter');
+    expect(w.ran).toEqual([{ argv: ['settings', 'chatgpt', 'logout'] }]);
+  });
+
+  it('browses connected providers and clears a search that matches no models', async () => {
+    const env = plansEnv({ AI_GATEWAY_API_KEY: 'planted-gateway-placeholder' });
+    saveCatalog(env, modelsDevCatalog(ZAI_PLAN));
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json(GATEWAY_LIST)));
+    const w = openApp(env);
+    await w.resize(120, 34);
+    await w.type('tab', 'tab', 'enter');
+    expect(w.frame()).toContain('STANDARD MODEL');
+    expect(w.frame()).toContain('glm-5.4');
+    await w.type('left', 'up', 'down', 'right');
+    expect(w.frame()).toContain('← providers');
+    await w.type({ text: 'no-such-model' });
+    expect(w.frame()).toContain('No matches');
+    await w.type('backspace');
+    expect(w.frame()).toContain('no-such-mode');
+    await w.type('escape');
+    expect(w.ran).toEqual([]);
+  });
+
+  it('keeps a typed fallback when a provider model list fails', async () => {
+    const env = plansEnv({ AI_GATEWAY_API_KEY: 'planted-gateway-placeholder' });
+    saveCatalog(env, modelsDevCatalog(ZAI_PLAN));
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ error: { message: 'Unavailable' } }, { status: 503 })));
+    const w = openApp(env);
+    await w.resize(120, 34);
+    await w.type('tab', 'tab', 'down', 'enter');
+    expect(w.frame()).toContain('FRONTIER MODEL');
+    await w.type({ text: 'gateway:vendor/custom-model' });
+    expect(w.frame()).toContain('Use gateway:vendor/custom-model');
+    await w.type('enter');
+    expect(w.ran).toEqual([{ argv: ['settings', '--frontier', 'gateway:vendor/custom-model'] }]);
+  });
+
+  it('holds the first model choice until both tiers are ready to save', async () => {
+    const env = plansEnv();
+    writeLocalConfig(env, { ...PLANS, tiers: null });
+    saveCatalog(env, modelsDevCatalog(ZAI_PLAN));
+    const w = openApp(env);
+    await w.type('enter', 'enter', { text: 'glm-5.3' }, 'enter');
+    expect(w.ran).toEqual([]);
+    expect(w.frame()).toContain('glm-5.3');
+    await w.type('up', 'down', 'enter', { text: 'glm-5.4' }, 'enter');
+    expect(w.ran).toEqual([{ argv: ['settings', '--standard', 'zai:glm-5.3', '--frontier', 'zai:glm-5.4'] }]);
+  });
+
+  it('stays in the workspace when the selected agent is missing', async () => {
+    const w = openApp(plansEnv(), () => 0, () => false);
+    await w.type('down', 'enter', { text: '1' });
+    expect(w.ran).toEqual([]);
+    expect(w.ends).toEqual([]);
+    expect(w.frame()).toContain('Not installed');
+  });
+
+  it('asks for consent before enabling Improve AI model and turns it off immediately', async () => {
+    const env = plansEnv();
+    const w = openApp(env, async (argv) => {
+      writeLocalConfig(env, { ...PLANS, improveAiModel: argv.at(-1) === 'on' });
+      return 0;
+    });
+    await w.type('tab', 'tab', 'down', 'down', 'down', 'down', { text: ' ' });
+    expect(w.frame()).toContain('Turn on');
+    await w.type('right', 'left', 'enter');
+    expect(w.ran).toEqual([]);
+    await w.type('enter', 'right', 'enter');
+    await w.type({ text: ' ' });
+    expect(w.ran).toEqual([
+      { argv: ['settings', '--improve-ai-model', 'on'] },
+      { argv: ['settings', '--improve-ai-model', 'off'] },
+    ]);
+    await w.resize(60, 16);
+    await w.type({ text: ' ' });
+    expect(w.frame()).toContain('Make the window taller');
+    expect(w.ran).toHaveLength(2);
+  });
+
+  it('shows the failing setting command and clears the error when focus moves', async () => {
+    const w = openApp(plansEnv(), async (argv, options) => {
+      if (!argv.includes('--log')) options?.output?.('phantom: Could not save.\n\nThe folder is read-only.\n');
+      return 1;
+    });
+    await w.resize(100, 36);
+    await w.type('tab', 'tab', 'down', 'down', 'enter');
+    expect(w.frame()).toContain('Could not save.');
+    expect(w.frame()).toContain('The folder is read-only.');
+    await w.type('down');
+    expect(w.frame()).not.toContain('Could not save.');
+    await w.type('enter');
+    expect(w.frame()).toContain('phantom settings --log off');
+    expect(w.frame()).not.toContain('The folder is read-only.');
+  });
+
+  it('shows activity for the last agent and changes the report range without losing older rows', async () => {
+    const env = plansEnv();
+    const now = Date.now();
+    rememberAgentRun(env, 'claude', new Date(now - 5 * 60_000));
+    const log = requestLog({ env, warn: (message) => { throw Error(message); } });
+    for (let index = 0; index < 8; index++) {
+      const failed = index === 0;
+      log.write({
+        v: 2, at: new Date(now - (index === 7 ? 2 * 86_400_000 : 1000 * index)).toISOString(),
+        id: `request-${index}`, run: 'test-run', phantom: '1.12.1', sensitivity: 'balanced',
+        conversation: 'test-conversation', messages: 1, stream: false,
+        picked: index % 2 === 0 ? 'standard' : 'frontier', reason: 'router:dimensions',
+        account: 'test-provider', model: `test-model-${index}`, status: failed ? 503 : 200,
+        outcome: failed ? 'upstream-error' : 'ok', ms: { decide: 1, first_byte: 2, total: 3 },
+        tokens: { in: 100, out: 10 },
+        signals: { messages: 1, user_turns: 1, tool_calls: 0, tool_errors_last_turn: 0, images: 0, tool_schemas: 0, tool_schema_bytes: 0, tokens_est: 100 },
+      });
+    }
+    await log.idle();
+    const w = openApp(env);
+    await w.resize(120, 40);
+    expect(w.frame()).toContain('last used 5m ago');
+    expect(w.frame()).toContain('7 REQUESTS');
+    await w.resize(70, 20);
+    expect(w.frame()).toContain('PHANTOM');
+    expect(w.frame()).not.toContain('LAST 24 HOURS');
+    await w.type('tab', 'tab', 'tab', 'enter', 'right');
+    expect(w.frame()).toContain('8 REQUESTS');
+    expect(w.frame()).toContain('1 FAILED');
+    expect(w.frame()).toMatch(/\(●\) 7 days/);
+    await w.type('down', 'down', 'down');
+    expect(w.frame()).toContain('↑↓ scroll');
+    await w.resize(190, 56);
+    expect(w.frame()).toContain('test-model-7');
+    expect(w.frame()).toContain('8 REQUESTS');
+    await w.type('up', 'escape');
+    expect(w.frame()).toContain('AGENTS');
   });
 });

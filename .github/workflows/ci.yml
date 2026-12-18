@@ -34,5 +34,5 @@ jobs:
         with:
           bun-version: ${{ steps.bun.outputs.version }}
       - run: pnpm typecheck
-      - run: pnpm test
+      - run: pnpm test --coverage
       - run: pnpm build
