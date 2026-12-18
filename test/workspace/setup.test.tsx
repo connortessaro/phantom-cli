@@ -193,7 +193,7 @@ describe('the setup wizard app', () => {
     await w.type('tab');
     const tiers = w.app.lastFrame() ?? '';
     expect(tiers).toMatch(/✓ Accounts +2 Tiers/);
-    expect(tiers).not.toContain('Phantom AI');
+    expect(tiers).not.toContain('PHANTOM');
     expect(tiers).toContain('Standard  most steps. Pick something cheap and fast.');
     expect(tiers).toContain('Frontier  hard steps and retries. Pick your strongest model.');
     expect(tiers).toContain('↑↓ move   ↵ choose   shift+tab back   tab save routing');

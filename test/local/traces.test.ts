@@ -297,7 +297,7 @@ describe('local/traces: reading them back', () => {
     expect(read).toEqual([long, 'task 2']);
   });
 
-  it('reads a trace saved before Phantom\'s router replaced Switchyard with the new names', async () => {
+  it('reads a trace saved before PHANTOM\'s router replaced Switchyard with the new names', async () => {
     const env = tenv();
     const folder = tracesFolder(env);
     mkdirSync(folder, { recursive: true });

@@ -28,7 +28,7 @@ const REASON_WORDS: Record<string, string> = {
   helper: "helper agent's side job",
   'too-large': 'too large to move up',
   image: 'has an image',
-  'router:unavailable': 'Phantom AI gave no tier',
+  'router:unavailable': 'PHANTOM gave no tier',
 };
 
 const reasonInWords = (reason: string) => REASON_WORDS[reason] ?? reason.replaceAll('-', ' ').replace(':', ': ');

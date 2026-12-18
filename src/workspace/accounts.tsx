@@ -142,8 +142,8 @@ export function AccountsTab({ state, width }: { state: WorkspaceState; width: nu
           {!removing
             ? 'Your plan stops being used until you sign in again.'
             : source?.from === 'keychain'
-              ? `Phantom stops using the Keychain item "${source.service}". The item itself stays in your Keychain.`
-              : `Phantom deletes the key it saved${target?.usedBy.length ? `, and ${target.usedBy.map((tier) => TIER_NAME[tier]).join(' and ')} stops working` : ''}. To use this provider again you paste the key again.`}
+              ? `PHANTOM stops using the Keychain item "${source.service}". The item itself stays in your Keychain.`
+              : `PHANTOM deletes the key it saved${target?.usedBy.length ? `, and ${target.usedBy.map((tier) => TIER_NAME[tier]).join(' and ')} stops working` : ''}. To use this provider again you paste the key again.`}
         </Text>
         <Box marginTop={1}>
           <Buttons

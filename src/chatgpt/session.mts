@@ -7,7 +7,7 @@ import { makePrivateFolder, stateDir, writePrivate, type Env } from '../core/sta
 /**
  * Sign in with ChatGPT lets a tier run on the user's own ChatGPT plan, from this
  * computer. The tokens live only in a file here (mode 600) and go only to
- * auth.openai.com and api.openai.com: never to Phantom AI, never into output.
+ * auth.openai.com and api.openai.com: never to PHANTOM, never into output.
  *
  * The flow follows OpenAI's guide for open-source and locally run apps:
  * https://developers.openai.com/siwc/token-sharing-open-source

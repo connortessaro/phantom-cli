@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { wordWrap } from '../../src/core/wrap.mts';
 
-const SENTENCE = "Phantom keeps what you share for 90 days and uses it to improve its routing and models, and a copy stays on this computer.";
+const SENTENCE = "PHANTOM keeps what you share for 90 days and uses it to improve its routing and models, and a copy stays on this computer.";
 
 describe('wordWrap', () => {
   it.each(Array.from({ length: 70 }, (_, k) => k + 12))('at width %i: no line is wider, and the words come back in order', (width) => {

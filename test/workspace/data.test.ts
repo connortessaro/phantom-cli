@@ -190,8 +190,8 @@ describe('the model names of the dropdowns', () => {
   });
 });
 
-describe('readWorkspace and the Phantom key', () => {
-  it('lists no Phantom AI provider and never holds the Phantom key this computer saved', () => {
+describe('readWorkspace and the PHANTOM key', () => {
+  it('lists no PHANTOM provider and never holds the PHANTOM key this computer saved', () => {
     const savedKey = 'sk-phantom-saved-key-must-stay-hidden';
     const env = tenv({ NO_COLOR: '1' });
     saveMadeKey(env, savedKey);

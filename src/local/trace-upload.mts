@@ -165,10 +165,10 @@ export function traceUploader(opts: TraceUploaderOptions): TraceUploader {
           return;
         case 'refused-key':
           opts.phantomKey.refused();
-          warnOnce("Phantom AI refused this computer's Phantom key, so Improve AI model shares no more traces this run. The next run makes a new key.");
+          warnOnce("PHANTOM refused this computer's PHANTOM key, so Improve AI model shares no more traces this run. The next run makes a new key.");
           return stop();
         case 'stop':
-          warnOnce(`Phantom AI answered a trace upload with HTTP ${answer.status}, so Improve AI model shares no more traces this run.`);
+          warnOnce(`PHANTOM answered a trace upload with HTTP ${answer.status}, so Improve AI model shares no more traces this run.`);
           return stop();
         case 'closed':
           return;

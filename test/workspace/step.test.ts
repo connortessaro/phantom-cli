@@ -108,7 +108,7 @@ describe('the workspace reducer: Agent', () => {
     expect(press(opened(env), [{ text: '2' }]).effects).toEqual([]);
   });
 
-  it('focuses the installed agent, and Enter starts it with no sign-in and no Phantom key saved', () => {
+  it('focuses the installed agent, and Enter starts it with no sign-in and no PHANTOM key saved', () => {
     const state = startState(readWorkspace(plansEnv(), bin => bin === 'codex'), { columns: 80, rows: 24 });
     expect(state.focus).toEqual({ at: 'row', value: 'codex' });
     const started = press(state, ['enter']);

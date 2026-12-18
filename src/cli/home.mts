@@ -285,7 +285,7 @@ function rowLine(p: Paint, row: HomeRow, isSelected: boolean, selectable: boolea
 function agentLines(home: HomeScreen, p: Paint, end: number, selected: number): string[] {
   const { rows, selectable, aside, alsoFound } = home.agents;
   const labelWidth = Math.max(0, ...rows.map((row) => row.label.length)) + 4;
-  const also = alsoFound.length ? fitLine(`       Also on this computer: ${listed(alsoFound)}. Phantom can't start ${alsoFound.length === 1 ? 'it' : 'these'} yet.`, end).split('\n').map(p.muted) : [];
+  const also = alsoFound.length ? fitLine(`       Also on this computer: ${listed(alsoFound)}. PHANTOM can't start ${alsoFound.length === 1 ? 'it' : 'these'} yet.`, end).split('\n').map(p.muted) : [];
   return [
     rule(p, end, 'AGENTS', aside),
     ...rows.map((row, index) => rowLine(p, row, selectable && index === selected, selectable, end, labelWidth)),

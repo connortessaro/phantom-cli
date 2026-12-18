@@ -156,7 +156,7 @@ export function reportText(r: Report): string {
     ]),
     '',
     REASONS_TITLE,
-    ...r.reasons.map((x) => `  ${x.reason}: ${x.requests}${x.because ? `, no tier from Phantom AI: ${x.because.map((b) => `${b.requests} ${causeInWords(b.cause)}`).join(', ')}` : ''}`),
+    ...r.reasons.map((x) => `  ${x.reason}: ${x.requests}${x.because ? `, no tier from PHANTOM: ${x.because.map((b) => `${b.requests} ${causeInWords(b.cause)}`).join(', ')}` : ''}`),
     '',
     `Tasks (one per message you typed): ${r.conversations.count}. ${r.conversations.started_on_frontier} ran on Frontier from the start, ${r.conversations.moved_up} moved up partway, and ${r.conversations.came_back_down} of the ones that moved up came back down to Standard.`,
     `Failures: ${r.failures.length ? r.failures.map((f) => `${f.requests} ${f.outcome}${f.status === null ? '' : ` (${f.status})`}`).join(', ') : 'none'}.`,
@@ -167,17 +167,17 @@ const UNAVAILABLE = 'router:unavailable';
 
 const NOT_SAVED = 'not-saved';
 
-/** Logged by an older phantom, from before it made its own key, for a run with no Phantom key. */
+/** Logged by an older phantom, from before it made its own key, for a run with no PHANTOM key. */
 const NO_PHANTOM_KEY = 'no-phantom-key';
 
 const CAUSE_WORDS: Record<NoTierCause | typeof NOT_SAVED | typeof NO_PHANTOM_KEY, string> = {
-  'no-phantom-key': 'no Phantom key',
-  'key-refused': 'Phantom key refused',
+  'no-phantom-key': 'no PHANTOM key',
+  'key-refused': 'PHANTOM key refused',
   'rate-limited': 'too many requests',
   'request-too-large': 'request too large',
   'timed-out': 'no answer within 5 seconds',
-  unreachable: 'Phantom AI unreachable',
-  'server-error': 'Phantom AI not answering',
+  unreachable: 'PHANTOM unreachable',
+  'server-error': 'PHANTOM not answering',
   'bad-answer': 'an answer with no tier',
   'phantom-error': 'an error in phantom',
   'not-saved': 'cause not saved',

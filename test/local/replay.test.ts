@@ -91,7 +91,7 @@ function withTraces(lines: Array<{ at: string; run: string } & Record<string, un
 }
 
 describe('phantom replay', () => {
-  it("asks Phantom's server for each replayed request's tier, on the Phantom key, twice (once per pass) with the trace's messages, and never for a helper's", async () => {
+  it("asks PHANTOM's server for each replayed request's tier, on the PHANTOM key, twice (once per pass) with the trace's messages, and never for a helper's", async () => {
     const r = await cli(['replay', '--json'], withTraces());
     expect(r.code, r.err).toBe(0);
     const notHelpers = FIXTURE.filter((t) => t.decision.reason !== 'helper');
@@ -102,7 +102,7 @@ describe('phantom replay', () => {
     expect(sessions.size).toBe(6);
   });
 
-  it('without a Phantom key: makes one once, on first use, and asks every tier on it', async () => {
+  it('without a PHANTOM key: makes one once, on first use, and asks every tier on it', async () => {
     const env = tenv();
     saveTraces(env, FIXTURE);
     const r = await cli(['replay', '--json'], env);
@@ -111,11 +111,11 @@ describe('phantom replay', () => {
     expect(new Set(asked.map((a) => a.key))).toEqual(new Set(['Bearer sk-phantom-made']));
   });
 
-  it("stops at the first request Phantom's server doesn't answer, instead of counting Frontier picks it never made", async () => {
+  it("stops at the first request PHANTOM's server doesn't answer, instead of counting Frontier picks it never made", async () => {
     answer = () => json({ error: 'invalid_key' }, 401);
     const r = await cli(['replay', '--json'], withTraces());
     expect(r.code).not.toBe(0);
-    expect(r.err).toContain("Phantom AI refused this computer's Phantom key (HTTP 401), so phantom makes a new one on the next try.");
+    expect(r.err).toContain("PHANTOM refused this computer's PHANTOM key (HTTP 401), so phantom makes a new one on the next try.");
     expect(asked).toHaveLength(2);
   });
 

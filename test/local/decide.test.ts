@@ -48,10 +48,10 @@ afterEach(() => {
   cleanDirs();
 });
 
-describe("local/decide: phantom asks Phantom's server for the tier", () => {
+describe("local/decide: phantom asks PHANTOM's server for the tier", () => {
   const SERVER = 'https://phantom.test/v1';
 
-  it("sends the messages, the agent's session and the sensitivity, on the Phantom key, and uses the tier and reason that come back", async () => {
+  it("sends the messages, the agent's session and the sensitivity, on the PHANTOM key, and uses the tier and reason that come back", async () => {
     const fetched = stubFetch(() => json({ tier: 'frontier', reason: 'router:dimensions' }));
     const { pick, warnings } = picker(askPhantomForTier(KEY, SERVER), { sensitivity: 'strict' });
     const messages = [user('Fix the build'), call('a'), result('a', 'error: build failed')];
@@ -93,11 +93,11 @@ describe("local/decide: phantom asks Phantom's server for the tier", () => {
       await vi.advanceTimersByTimeAsync(4_999);
       expect(warnings).toEqual([]);
       await vi.advanceTimersByTimeAsync(1);
-      const timedOut = { cause: 'timed-out', sentence: 'Phantom AI did not answer POST /tier within 5 seconds. Check your connection and try again.' };
+      const timedOut = { cause: 'timed-out', sentence: 'PHANTOM did not answer POST /tier within 5 seconds. Check your connection and try again.' };
       expect(await first).toEqual({ tier: 'standard', reason: 'router:unavailable', noTier: timedOut });
       expect(await pick(none, [user('again')])).toEqual({ tier: 'standard', reason: 'router:unavailable', noTier: timedOut });
       expect(fetched).toHaveBeenCalledTimes(1);
-      expect(warnings).toEqual([`phantom could not get a tier from Phantom AI, so each task kept the tier it had, or used Standard. ${timedOut.sentence}`]);
+      expect(warnings).toEqual([`phantom could not get a tier from PHANTOM, so each task kept the tier it had, or used Standard. ${timedOut.sentence}`]);
     } finally {
       vi.useRealTimers();
     }
@@ -105,8 +105,8 @@ describe("local/decide: phantom asks Phantom's server for the tier", () => {
 
   it.each([
     ['offline', () => Promise.reject(Object.assign(new TypeError('fetch failed'), { cause: { code: 'ENOTFOUND' } })), 'unreachable', /could not find phantom\.test\. Check that you are online/, /key/i],
-    ['a key Phantom AI refuses', () => json({ error: 'invalid_key' }, 401), 'key-refused', /Phantom AI refused this computer's Phantom key \(HTTP 401\), so phantom makes a new one on the next try\./, /online|network|connection/i],
-    ['a key Phantom AI forbids', () => json({ error: { code: 'forbidden', message: 'no' } }, 403), 'key-refused', /refused this computer's Phantom key \(HTTP 403\)/, /online|network|connection/i],
+    ['a key PHANTOM refuses', () => json({ error: 'invalid_key' }, 401), 'key-refused', /PHANTOM refused this computer's PHANTOM key \(HTTP 401\), so phantom makes a new one on the next try\./, /online|network|connection/i],
+    ['a key PHANTOM forbids', () => json({ error: { code: 'forbidden', message: 'no' } }, 403), 'key-refused', /refused this computer's PHANTOM key \(HTTP 403\)/, /online|network|connection/i],
     ['a server error', () => new Response('<html>down</html>', { status: 503 }), 'server-error', /not answering right now \(HTTP 503\)/, /key/i],
     ['too many requests', () => new Response('Too Many Requests', { status: 429, headers: { 'content-type': 'text/plain' } }), 'rate-limited', /too many requests from this network \(HTTP 429\)/, /PHANTOM_BASE_URL|key/i],
     ['a request too large', () => new Response('Request Entity Too Large', { status: 413 }), 'request-too-large', /too large \(HTTP 413\)/, /PHANTOM_BASE_URL|key/i],
@@ -130,7 +130,7 @@ describe("local/decide: phantom asks Phantom's server for the tier", () => {
     };
     const { pick, warnings } = picker(ask);
     expect(await pick(none, [user('hi')])).toEqual({ tier: 'standard', reason: 'router:unavailable', noTier: { cause: 'phantom-error', sentence: '(RangeError)' } });
-    expect(warnings).toEqual(['phantom could not get a tier from Phantom AI, so each task kept the tier it had, or used Standard. (RangeError)']);
+    expect(warnings).toEqual(['phantom could not get a tier from PHANTOM, so each task kept the tier it had, or used Standard. (RangeError)']);
   });
 
   it('a task that already moved up to Frontier stays there when the tier call fails mid-task; a new task starts on Standard', async () => {
@@ -183,7 +183,7 @@ describe("local/decide: phantom asks Phantom's server for the tier", () => {
     }
   });
 
-  it('gets the key only when it asks for a tier, and forgets a key Phantom AI refuses', async () => {
+  it('gets the key only when it asks for a tier, and forgets a key PHANTOM refuses', async () => {
     stubFetch(() => json({ error: 'invalid_key' }, 401));
     const key = { get: vi.fn(async () => 'sk-phantom-test'), refused: vi.fn() };
     const { pick } = picker(askPhantomForTier(key, SERVER));
@@ -193,7 +193,7 @@ describe("local/decide: phantom asks Phantom's server for the tier", () => {
     expect(key.refused).toHaveBeenCalledOnce();
   });
 
-  it('no key, because Phantom AI could not make one: Standard with the reason, and a helper still stays on Standard', async () => {
+  it('no key, because PHANTOM could not make one: Standard with the reason, and a helper still stays on Standard', async () => {
     const fetched = stubFetch(() => json({ tier: 'frontier', reason: 'router:dimensions' }));
     const unreachable = { get: async () => Promise.reject(new CliError('phantom could not find phantom.test. Check that you are online.', 'network_error')), refused: () => {} };
     const { pick, warnings } = picker(askPhantomForTier(unreachable, SERVER));

@@ -34,7 +34,7 @@ export const ROW_HELP: Record<Exclude<SettingsRow, 'sensitivity'>, string> = {
   standard: 'Standard: choose a low-cost model for everyday work.',
   frontier: 'Frontier: choose a stronger model for hard steps and retries.',
   log: 'Local request log: save per-request stats on this computer for Report (space to toggle).',
-  'improve-ai-model': "Improve AI model: share prompts and answers, with keys and token patterns removed, to improve Phantom's routing and models.",
+  'improve-ai-model': "Improve AI model: share prompts and answers, with keys and token patterns removed, to improve PHANTOM's routing and models.",
 };
 
 function rowHelp(state: WorkspaceState, row: SettingsRow): string {

@@ -173,7 +173,7 @@ export const AGENTS: Record<Agent, AgentSpec> = {
       const { ANTHROPIC_AUTH_TOKEN: _auth, ...rest } = withoutKeys(env);
       return {
         args: ['--settings', JSON.stringify({ apiKeyHelper: helper, env: vars }), ...args],
-        // Claude Code does not know the model `claude-code/phantom`, so it warns and guesses a window. Phantom's
+        // Claude Code does not know the model `claude-code/phantom`, so it warns and guesses a window. PHANTOM's
         // models take about a million tokens, which is what it guesses; this says so and ends the warning. A window the user set stays theirs.
         env: { ...rest, ...model, ...(env.CLAUDE_CODE_MAX_CONTEXT_TOKENS ? {} : { CLAUDE_CODE_MAX_CONTEXT_TOKENS: '1048576' }), ANTHROPIC_BASE_URL: proxy, ANTHROPIC_API_KEY: token, PHANTOM_AGENT_TOKEN: token },
       };
@@ -188,7 +188,7 @@ export const AGENTS: Record<Agent, AgentSpec> = {
       const localModelCatalog = path.join(tmp, 'codex-models.json');
       writeFileSync(localModelCatalog, codexLocalModelCatalog(), { mode: 0o600 });
       const provider: Array<[string, string]> = [
-        ['name', 'Phantom AI (phantom)'],
+        ['name', 'PHANTOM'],
         ['base_url', base],
         ['wire_api', 'responses'],
         ['env_key', 'PHANTOM_AGENT_TOKEN'],
@@ -211,7 +211,7 @@ export const AGENTS: Record<Agent, AgentSpec> = {
     launch(proxy, args, env, tmp, token) {
       const start = LOCAL_MODEL;
       const file = path.join(tmp, 'phantom-provider.ts');
-      const model = { id: start, name: 'Phantom AI (phantom)', reasoning: true, input: ['text', 'image'], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 1_000_000, maxTokens: 64_000 };
+      const model = { id: start, name: 'PHANTOM', reasoning: true, input: ['text', 'image'], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 1_000_000, maxTokens: 64_000 };
       const provider = { baseUrl: `${proxy}/v1`, api: 'openai-completions', apiKey: '$PHANTOM_AGENT_TOKEN', models: [model] };
       writeFileSync(file, piExtension(provider), { mode: 0o600 });
       // phantom's model joins the user's model scope for this run, so Ctrl+P and /scoped-models offer it next to
@@ -263,7 +263,7 @@ export const AGENTS: Record<Agent, AgentSpec> = {
         ],
         providers: {
           [OPENCODE_PROVIDER]: {
-            name: 'Phantom AI (phantom)',
+            name: 'PHANTOM',
             package: '@opencode/ai/providers/openai-compatible',
             env: ['PHANTOM_AGENT_TOKEN'],
             settings: { baseURL: `${proxy}/v1` },

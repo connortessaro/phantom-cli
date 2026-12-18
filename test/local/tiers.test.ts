@@ -210,7 +210,7 @@ describe('phantom settings --improve-ai-model and --sensitivity', () => {
     expect(r.err).not.toMatch(/Could not check/);
   });
 
-  it('--improve-ai-model on needs no Phantom key and makes none: phantom makes it when it first shares a trace', async () => {
+  it('--improve-ai-model on needs no PHANTOM key and makes none: phantom makes it when it first shares a trace', async () => {
     const env = tenv();
     const r = await cli(['settings', '--improve-ai-model', 'on'], env);
     expect(r.code, r.err).toBe(0);

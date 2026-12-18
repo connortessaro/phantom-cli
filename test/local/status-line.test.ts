@@ -15,7 +15,7 @@ describe('local/status-line: the footer line pi shows for each request', () => {
     [{ tier: 'frontier', reason: 'said-failed' }, 'you said it failed'],
     [{ tier: 'frontier', reason: 'agent-failed' }, 'the agent said it failed'],
     [{ tier: 'standard', reason: 'too-large' }, 'chat too long to move up'],
-    [{ tier: 'frontier', reason: 'router:unavailable' }, 'no tier from Phantom AI'],
+    [{ tier: 'frontier', reason: 'router:unavailable' }, 'no tier from PHANTOM'],
     [{ tier: 'frontier', reason: 'router:capable_hold' }, 'staying on Frontier after a move up'],
     [{ tier: 'standard', reason: 'router:dimensions' }, 'a routine step'],
     [{ tier: 'frontier', reason: 'router:override' }, 'a hard reason'],
@@ -59,19 +59,19 @@ describe('local/status-line: the message pi shows loudly when something went wro
     );
   });
 
-  it('no tier from Phantom AI: names the tier the request went to and the real cause, a refused key as a key and a network as a network', () => {
-    const keyRefused = 'Phantom AI refused the Phantom key (HTTP 401). Run phantom doctor to check it, then phantom login.';
+  it('no tier from PHANTOM: names the tier the request went to and the real cause, a refused key as a key and a network as a network', () => {
+    const keyRefused = 'PHANTOM refused the PHANTOM key (HTTP 401). Run phantom doctor to check it, then phantom login.';
     expect(problemNotice({ ...standard, pick: { tier: 'standard', reason: 'router:unavailable', noTier: { cause: 'key-refused', sentence: keyRefused } } })).toBe(
-      `phantom: phantom got no tier from Phantom AI, so this request went to Standard. ${keyRefused}`,
+      `phantom: phantom got no tier from PHANTOM, so this request went to Standard. ${keyRefused}`,
     );
     const offline = 'phantom could not reach phantom.codes. Check that you are online, then try again.';
     expect(problemNotice({ ...frontier, pick: { tier: 'frontier', reason: 'router:unavailable', noTier: { cause: 'unreachable', sentence: offline } } })).toBe(
-      `phantom: phantom got no tier from Phantom AI, so this request went to Frontier. ${offline}`,
+      `phantom: phantom got no tier from PHANTOM, so this request went to Frontier. ${offline}`,
     );
   });
 
-  it("Phantom AI's own router failed: says so, not that this computer is offline", () => {
-    expect(problemNotice({ ...frontier, pick: { tier: 'frontier', reason: 'router:unavailable' } })).toBe("phantom: Phantom AI's router failed on this request, so it went to Frontier.");
+  it("PHANTOM's own router failed: says so, not that this computer is offline", () => {
+    expect(problemNotice({ ...frontier, pick: { tier: 'frontier', reason: 'router:unavailable' } })).toBe("phantom: PHANTOM's router failed on this request, so it went to Frontier.");
   });
 
   it("the chosen tier's account refused its key and the other tier's account answered: says which, and the fix", () => {

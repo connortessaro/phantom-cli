@@ -163,9 +163,9 @@ function agentsCheck(installed: (bin: string) => boolean): Check {
 
 function phantomKeyCheck(env: Env): Check {
   const state = phantomKeyState(env);
-  if (state.saved) return ok('phantom-key', 'This computer has a Phantom key (it is never shown).', { name: 'Phantom key', line: 'saved, never shown' });
-  if (state.problem) return warn('phantom-key', `${state.problem} phantom makes a new key when it next asks Phantom AI for a tier.`, { name: 'Phantom key', line: state.problem.replace(/\.$/, '') });
-  return ok('phantom-key', 'No Phantom key yet. phantom makes one, with no account, the first time it asks Phantom AI for a tier.', { name: 'Phantom key', line: 'none yet, made on first use' });
+  if (state.saved) return ok('phantom-key', 'This computer has a PHANTOM key (it is never shown).', { name: 'PHANTOM key', line: 'saved, never shown' });
+  if (state.problem) return warn('phantom-key', `${state.problem} phantom makes a new key when it next asks PHANTOM for a tier.`, { name: 'PHANTOM key', line: state.problem.replace(/\.$/, '') });
+  return ok('phantom-key', 'No PHANTOM key yet. phantom makes one, with no account, the first time it asks PHANTOM for a tier.', { name: 'PHANTOM key', line: 'none yet, made on first use' });
 }
 
 async function serverCheck(baseUrl: string | undefined): Promise<Check> {
@@ -178,7 +178,7 @@ async function serverCheck(baseUrl: string | undefined): Promise<Check> {
   }
   if (!service.up) return warn('server', service.reason, { name: 'Server', line: 'unreachable, so each task keeps its tier, or starts on Standard', fix: 'phantom status' });
   const at = `${new URL(service.url).host}${service.commit ? ` (commit ${shortCommit(service.commit)})` : ''}`;
-  return ok('server', `Phantom AI answers at ${at}.`, { name: 'Server', line: `answers at ${at}` });
+  return ok('server', `PHANTOM answers at ${at}.`, { name: 'Server', line: `answers at ${at}` });
 }
 
 async function runChecks(env: Env, baseUrl: string | undefined, versions: { node: string; bun?: string }, installed: (bin: string) => boolean): Promise<Check[]> {

@@ -22,7 +22,7 @@ afterEach(cleanDirs);
 describe.each(['claude', 'codex', 'pi', 'opencode'] as const)('phantom %s child environment', (name) => {
   const launched = () => AGENTS[name].launch('http://127.0.0.1:1', [], shell, tmp(), 'run-token');
 
-  it('drops the Phantom key variables an older phantom read', () => {
+  it('drops the PHANTOM key variables an older phantom read', () => {
     const { env } = launched();
     expect(env.PHANTOM_API_KEY).toBeUndefined();
     expect(env.PHANTOM_KEY).toBeUndefined();
@@ -72,7 +72,7 @@ describe.each(['claude', 'codex', 'pi', 'opencode'] as const)('phantom %s child 
     expect(env.PATH).toBe('/usr/bin');
   });
 
-  it.each(['phantom-server', 'this-computer'] as const)('drops a Phantom key under any variable name when routing on %s', (routesOn) => {
+  it.each(['phantom-server', 'this-computer'] as const)('drops a PHANTOM key under any variable name when routing on %s', (routesOn) => {
     const planted = { PHANTOM_ADMIN_API_KEY: 'sk-phantom-planted-admin-key', SOME_TOOL_AUTH: 'Bearer sk-phantom-planted-bearer-key' };
     const { env } = AGENTS[name].launch('http://127.0.0.1:1', [], { ...shell, PHANTOM_STATE_DIR: tmp(), ...planted }, tmp(), 'run-token', routesOn);
     expect(env.PHANTOM_ADMIN_API_KEY).toBeUndefined();

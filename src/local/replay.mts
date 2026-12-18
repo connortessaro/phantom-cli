@@ -110,14 +110,14 @@ export function replayText(r: ReplayReport, env: Env): string {
   }
   const share = (n: number) => `${n} of ${r.traces} (${Math.round((n / r.traces) * 100)}%)`;
   const lines = [
-    `Replayed ${r.traces} traced request${r.traces === 1 ? '' : 's'}, from ${r.from} to ${r.to}, through this CLI's tier decision, asking Phantom AI for each tier. No model was called.`,
+    `Replayed ${r.traces} traced request${r.traces === 1 ? '' : 's'}, from ${r.from} to ${r.to}, through this CLI's tier decision, asking PHANTOM for each tier. No model was called.`,
     ...(r.warm_up ? [`${r.warm_up} earlier trace${r.warm_up === 1 ? '' : 's'} of the same runs went through first, uncounted, to set up their holds.`] : []),
     ...(r.skipped ? [`${r.skipped} line${r.skipped === 1 ? '' : 's'} in the trace files ${r.skipped === 1 ? 'was' : 'were'} cut off or not a whole trace, and ${r.skipped === 1 ? 'was' : 'were'} passed over.`] : []),
     `Settings: sensitivity ${r.settings.sensitivity ?? `as recorded (${r.recorded.sensitivity.join(', ')})`}, move-up limit ${r.settings.max_move_up_tokens.toLocaleString('en-US')} tokens.`,
     r.self_check.differ
       ? [
           `Self-check: with the recorded settings, ${r.self_check.differ} replayed pick${r.self_check.differ === 1 ? '' : 's'} differ from the live one${r.self_check.differ === 1 ? '' : 's'} (${r.self_check.ids.slice(0, 5).join(', ')}${r.self_check.differ > 5 ? ', ...' : ''}), so the replay isn't exact for those.`,
-          "Likely causes: Phantom AI's router or this phantom changed since; earlier traces of the run missing (saved before traces were on, or deleted past the 2 GB cap), so its holds start empty;",
+          "Likely causes: PHANTOM's router or this phantom changed since; earlier traces of the run missing (saved before traces were on, or deleted past the 2 GB cap), so its holds start empty;",
           'or a task idle over an hour between requests, which the router forgets live and the replay does not.',
         ].join('\n')
       : 'Self-check: with the recorded settings, every replayed pick matches the live one.',

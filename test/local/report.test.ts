@@ -180,7 +180,7 @@ describe('phantom report', () => {
       },
       { reason: 'router:auto', requests: 1 },
     ]);
-    expect(reportText(report)).toContain('  router:unavailable: 5, no tier from Phantom AI: 2 cause not saved, 2 no answer within 5 seconds, 1 Phantom key refused');
+    expect(reportText(report)).toContain('  router:unavailable: 5, no tier from PHANTOM: 2 cause not saved, 2 no answer within 5 seconds, 1 PHANTOM key refused');
   });
 
   it('sums up 50,000 requests in well under a second', () => {

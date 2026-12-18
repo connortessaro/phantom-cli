@@ -41,7 +41,7 @@ export function ttydArguments({ port, workingDirectory, bunPath, environment }) 
     "-W",
     "-O",
     "-w", workingDirectory,
-    "-t", "titleFixed=Phantom",
+    "-t", "titleFixed=PHANTOM",
     "-t", "rendererType=canvas",
     "-t", "fontSize=15",
     "-t", 'theme={"background":"#0b0b0c"}',

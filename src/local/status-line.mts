@@ -35,8 +35,8 @@ export function problemNotice(answered: Answered): string | null {
   const problems: string[] = [];
   const tier = TIER_NAMES[answered.pick.tier];
   const { noTier } = answered.pick;
-  if (noTier) problems.push(`phantom got no tier from Phantom AI, so this request went to ${tier}. ${noTier.sentence}`);
-  else if (answered.pick.reason === 'router:unavailable') problems.push(`Phantom AI's router failed on this request, so it went to ${tier}.`);
+  if (noTier) problems.push(`phantom got no tier from PHANTOM, so this request went to ${tier}. ${noTier.sentence}`);
+  else if (answered.pick.reason === 'router:unavailable') problems.push(`PHANTOM's router failed on this request, so it went to ${tier}.`);
   if (answered.keyRefusedBy) problems.push(keyRefusedNote(answered.keyRefusedBy, answered.account));
   if (answered.imagesLeftOut) {
     problems.push(`${where(answered)} can't read images, so it was told it can't see your image and answered from your text.`);
@@ -63,7 +63,7 @@ function whyInWords(pick: TierPick): string {
     case 'too-large':
       return 'chat too long to move up';
     case 'router:unavailable':
-      return 'no tier from Phantom AI';
+      return 'no tier from PHANTOM';
     case 'router:capable_hold':
       return 'staying on Frontier after a move up';
     case 'router:override':

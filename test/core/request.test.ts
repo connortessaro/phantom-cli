@@ -55,7 +55,7 @@ describe('core/request', () => {
         name: 'PhantomApiError',
         status: 401,
         code: 'invalid_key',
-        message: "Phantom AI does not accept this computer's Phantom key. It may be revoked or expired; phantom makes a new one when it next asks for a tier.",
+        message: "PHANTOM does not accept this computer's PHANTOM key. It may be revoked or expired; phantom makes a new one when it next asks for a tier.",
       });
     });
 
