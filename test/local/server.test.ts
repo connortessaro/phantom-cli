@@ -883,11 +883,11 @@ describe('local/server: the request log', () => {
     expect(r.headers.get('x-phantom-local-request-id')).toBe(line.id);
   });
 
-  it('no tier from Phantom AI: the line keeps the reason router:unavailable and says why, as a cause and never as text', async () => {
+  it('no tier from PHANTOM: the line keeps the reason router:unavailable and says why, as a cause and never as text', async () => {
     await start();
-    nextPick = { tier: 'standard', reason: 'router:unavailable', noTier: { cause: 'timed-out', sentence: 'Phantom AI did not answer POST /tier within 5 seconds. Check your connection and try again.' } };
+    nextPick = { tier: 'standard', reason: 'router:unavailable', noTier: { cause: 'timed-out', sentence: 'PHANTOM did not answer POST /tier within 5 seconds. Check your connection and try again.' } };
     const r = await chat(simple);
-    expect(r.headers.get('x-phantom-local-notice')).toBe('phantom: phantom got no tier from Phantom AI, so this request went to Standard. Phantom AI did not answer POST /tier within 5 seconds. Check your connection and try again.');
+    expect(r.headers.get('x-phantom-local-notice')).toBe('phantom: phantom got no tier from PHANTOM, so this request went to Standard. PHANTOM did not answer POST /tier within 5 seconds. Check your connection and try again.');
     const [line] = await saved();
     expect(line).toMatchObject({ picked: 'standard', reason: 'router:unavailable', because: 'timed-out', account: 'zai' });
   });

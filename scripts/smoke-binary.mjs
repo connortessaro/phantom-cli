@@ -65,7 +65,7 @@ expect(!existsSync(preloadMarker), 'a bunfig.toml in the working folder ran code
 
 const bytes = readFileSync(binary);
 for (const routerPart of ROUTER_PARTS) {
-  expect(!bytes.includes(routerPart), `the binary contains "${routerPart}", a part of Phantom's router, which stays on Phantom's server and must never ship in the CLI`);
+  expect(!bytes.includes(routerPart), `the binary contains "${routerPart}", a part of PHANTOM's router, which stays on PHANTOM's server and must never ship in the CLI`);
 }
 
 rmSync(home, { recursive: true, force: true });
@@ -73,4 +73,4 @@ if (problems.length > 0) {
   for (const line of problems) console.error(`smoke-binary: ${line}`);
   process.exit(1);
 }
-console.log(`smoke-binary: ${binary} is ${expectedVersion}, without Phantom's router.`);
+console.log(`smoke-binary: ${binary} is ${expectedVersion}, without PHANTOM's router.`);

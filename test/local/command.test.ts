@@ -17,7 +17,7 @@ import { savedPhantomKey } from '../../src/agents/phantom-key.mts';
 const KEY = 'planted-status-placeholder';
 const MADE_KEY = 'sk-phantom-made-placeholder';
 
-/** Phantom's side of a run: a new key from POST /cli-keys, Standard from POST /tier, and null for any other address. */
+/** PHANTOM's side of a run: a new key from POST /cli-keys, Standard from POST /tier, and null for any other address. */
 function phantomAnswer(url: string): Response | null {
   if (url === `${BASE}/cli-keys`) return json({ api_key: MADE_KEY }, 201);
   if (url === `${BASE}/tier`) return json({ tier: 'standard', reason: 'router:fall_open' });
@@ -79,16 +79,16 @@ describe('phantom settings show', () => {
     }
   });
 
-  it('show says whether this computer has a Phantom key for the site it talks to, that phantom makes one on first use, and never the key', async () => {
+  it('show says whether this computer has a PHANTOM key for the site it talks to, that phantom makes one on first use, and never the key', async () => {
     const env = tenv();
     writeLocalConfig(env, STARTER);
     expect(JSON.parse((await cli(['settings', 'show', '--json'], env)).out).phantom_key).toEqual({ saved: false });
-    expect((await cli(['settings', 'show', '--table'], env)).out).toMatch(/^Phantom key: none yet\. phantom makes one, with no account, the first time it asks Phantom AI for a tier$/m);
+    expect((await cli(['settings', 'show', '--table'], env)).out).toMatch(/^PHANTOM key: none yet\. phantom makes one, with no account, the first time it asks PHANTOM for a tier$/m);
     saveMadeKey(env, 'sk-phantom-planted');
     const asJson = await cli(['settings', 'show', '--json'], env);
     const table = await cli(['settings', 'show', '--table'], env);
     expect(JSON.parse(asJson.out).phantom_key).toEqual({ saved: true });
-    expect(table.out).toMatch(/^Phantom key: saved\. phantom asks Phantom AI for each tier with it$/m);
+    expect(table.out).toMatch(/^PHANTOM key: saved\. phantom asks PHANTOM for each tier with it$/m);
     for (const r of [asJson, table]) expect(r.out + r.err).not.toContain('sk-phantom-planted');
     expect(JSON.parse((await cli(['settings', 'show', '--json'], { ...env, PHANTOM_BASE_URL: 'https://other.test' })).out).phantom_key).toEqual({ saved: false });
   });
@@ -306,7 +306,7 @@ describe('phantom on this computer (startRouter, which phantom pi runs)', () => 
   const usage = () => json({ usage: { prompt_tokens: 5, completion_tokens: 1 } });
   const hello = () => json({ choices: [{ message: { role: 'assistant', content: 'hello' }, finish_reason: 'stop' }] });
 
-  it("asks Phantom's server for the tier on the Phantom key, with local.json's sensitivity and the agent's session, and saves its reason", async () => {
+  it("asks PHANTOM's server for the tier on the PHANTOM key, with local.json's sensitivity and the agent's session, and saves its reason", async () => {
     const server = gatewayAndTier((body) => json({ tier: 'standard', reason: `router:${body.sensitivity}` }), usage);
     try {
       const env = tenv({ AI_GATEWAY_API_KEY: KEY });
@@ -330,7 +330,7 @@ describe('phantom on this computer (startRouter, which phantom pi runs)', () => 
     }
   });
 
-  it('with no Phantom key: makes none at start, makes one with no account at the first tier ask, saves it, and asks every tier with it', async () => {
+  it('with no PHANTOM key: makes none at start, makes one with no account at the first tier ask, saves it, and asks every tier with it', async () => {
     const server = gatewayAndTier(() => json({ tier: 'standard', reason: 'router:fall_open' }), usage);
     try {
       const env = tenv({ AI_GATEWAY_API_KEY: KEY });
@@ -348,7 +348,7 @@ describe('phantom on this computer (startRouter, which phantom pi runs)', () => 
       expect(server.asked.map((question) => question.headers.get('authorization'))).toEqual([`Bearer ${MADE_KEY}`, `Bearer ${MADE_KEY}`]);
       expect(savedPhantomKey(env)).toBe(MADE_KEY);
       expect(r.err()).not.toContain(MADE_KEY);
-      expect(r.err()).not.toMatch(/Phantom key/);
+      expect(r.err()).not.toMatch(/PHANTOM key/);
     } finally {
       server.restore();
     }

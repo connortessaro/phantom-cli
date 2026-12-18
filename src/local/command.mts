@@ -126,14 +126,14 @@ function statusText(s: Status): string {
 }
 
 function phantomKeyText(key: Status['phantom_key']): string {
-  if (key.problem) return `Phantom key: unreadable, so phantom can't ask Phantom AI for tiers until it can read it. ${key.problem}`;
-  return key.saved ? 'Phantom key: saved. phantom asks Phantom AI for each tier with it' : 'Phantom key: none yet. phantom makes one, with no account, the first time it asks Phantom AI for a tier';
+  if (key.problem) return `PHANTOM key: unreadable, so phantom can't ask PHANTOM for tiers until it can read it. ${key.problem}`;
+  return key.saved ? 'PHANTOM key: saved. phantom asks PHANTOM for each tier with it' : 'PHANTOM key: none yet. phantom makes one, with no account, the first time it asks PHANTOM for a tier';
 }
 
 function improveAiModelStatusText(sharing: Status['improve_ai_model']): string {
   if (!sharing.on) return 'Improve AI model: off (nothing is shared, and no prompts or answers are saved)';
   if (sharing.do_not_track) return `Improve AI model: on, but DO_NOT_TRACK is set, so nothing is shared. Traces are saved in ${sharing.traces_folder}`;
-  return `Improve AI model: on, sharing each request's prompt and answer (keys and common token patterns removed) and each command's name with Phantom AI. Traces are saved in ${sharing.traces_folder}`;
+  return `Improve AI model: on, sharing each request's prompt and answer (keys and common token patterns removed) and each command's name with PHANTOM. Traces are saved in ${sharing.traces_folder}`;
 }
 
 async function modelsCommand(input: CommandInput): Promise<number> {

@@ -19,12 +19,12 @@ async function readAnswer(res: Response): Promise<Answer> {
 export function answerError(status: number, answer: Answer): PhantomApiError {
   if (answer.kind === 'json') return apiError(status, answer.json);
   if (status === 502 || status === 503 || status === 504) {
-    return new PhantomApiError(status, String(status), `Phantom AI is not answering right now (HTTP ${status}). Wait a minute and try again.`);
+    return new PhantomApiError(status, String(status), `PHANTOM is not answering right now (HTTP ${status}). Wait a minute and try again.`);
   }
-  if (status === 413) return new PhantomApiError(status, String(status), `Phantom AI refused the request as too large (HTTP ${status}).`);
-  if (status === 429) return new PhantomApiError(status, String(status), `Phantom AI is getting too many requests from this network (HTTP ${status}). Wait a minute and try again.`);
+  if (status === 413) return new PhantomApiError(status, String(status), `PHANTOM refused the request as too large (HTTP ${status}).`);
+  if (status === 429) return new PhantomApiError(status, String(status), `PHANTOM is getting too many requests from this network (HTTP ${status}). Wait a minute and try again.`);
   const what = answer.kind === 'empty' ? 'an empty answer' : 'an error page instead of data';
-  return new PhantomApiError(status, String(status), `Phantom AI sent ${what} (HTTP ${status}). Check PHANTOM_BASE_URL, and try again in a minute.`);
+  return new PhantomApiError(status, String(status), `PHANTOM sent ${what} (HTTP ${status}). Check PHANTOM_BASE_URL, and try again in a minute.`);
 }
 
 type NetworkFailure = 'dns' | 'refused' | 'unreachable' | 'closed' | 'certificate' | 'timeout' | 'aborted';
@@ -110,7 +110,7 @@ export async function fetchAnswer(url: string, init: RequestInit, label: string,
     return mode === 'stream' ? { res } : { res, answer: await readAnswer(res) };
   } catch (err) {
     if (deadline.signal.aborted) {
-      die(`Phantom AI did not answer ${label} within ${Math.max(1, Math.round(timeoutMs / 1000))} seconds. Check your connection and try again.`, 'request_timeout');
+      die(`PHANTOM did not answer ${label} within ${Math.max(1, Math.round(timeoutMs / 1000))} seconds. Check your connection and try again.`, 'request_timeout');
     }
     const sentence = explainNetworkError(err, new URL(url).host);
     if (sentence) die(sentence, 'network_error');
@@ -165,7 +165,7 @@ export function httpsOnly(baseUrl: string): string {
 }
 
 const CODE_SENTENCES: Record<string, string> = {
-  invalid_key: "Phantom AI does not accept this computer's Phantom key. It may be revoked or expired; phantom makes a new one when it next asks for a tier.",
+  invalid_key: "PHANTOM does not accept this computer's PHANTOM key. It may be revoked or expired; phantom makes a new one when it next asks for a tier.",
 };
 
 export function apiError(status: number, json: unknown): PhantomApiError {

@@ -109,7 +109,7 @@ describe('local/config', () => {
     expect(saved.improveAiModel).toBe(false);
   });
 
-  it('still reads a local.json that routed through Phantom AI: its kind "phantom" account is a key account with no key, and its tiers stay as saved', () => {
+  it('still reads a local.json that routed through PHANTOM: its kind "phantom" account is a key account with no key, and its tiers stay as saved', () => {
     const tiers = { standard: { account: 'phantom', model: 'phantom:zdr' }, frontier: { account: 'phantom', model: 'phantom' } };
     const config = parseLocalConfig(JSON.stringify({ ...valid, accounts: { ...valid.accounts, phantom: { kind: 'phantom' } }, tiers }));
     expect(config.accounts.phantom).toEqual({ provider: 'phantom', signIn: null, host: null });

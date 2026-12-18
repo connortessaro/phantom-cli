@@ -47,8 +47,8 @@ describe('the TUI Report tables', () => {
     const all = texts(110).join('\n');
     expect(all).toContain('failure words');
     expect(all).toContain('router: frontier');
-    expect(all).toContain('Phantom AI gave no tier');
-    expect(all).toMatch(/↳ no Phantom key +10/);
+    expect(all).toContain('PHANTOM gave no tier');
+    expect(all).toMatch(/↳ no PHANTOM key +10/);
     expect(all).toMatch(/↳ no answer within 5 seconds +6/);
   });
 

@@ -63,12 +63,12 @@ export function askPhantomForTier(key: PhantomKeySource, baseUrl: string): AskFo
       const refusal = answerError(res.status, answer);
       const keyRefused = res.status === 401 || res.status === 403;
       if (keyRefused) key.refused();
-      const message = keyRefused ? `Phantom AI refused this computer's Phantom key (HTTP ${res.status}), so phantom makes a new one on the next try.` : refusal.message;
+      const message = keyRefused ? `PHANTOM refused this computer's PHANTOM key (HTTP ${res.status}), so phantom makes a new one on the next try.` : refusal.message;
       throw new TierCallRefused(refusal, message, res.status === 429 ? retryAfterMs(res.headers.get('retry-after')) : null);
     }
     const { tier, reason } = (answer.json ?? {}) as { tier?: unknown; reason?: unknown };
     if ((tier === 'standard' || tier === 'frontier') && typeof reason === 'string' && reason) return { tier, reason };
-    throw new CliError('Phantom AI answered without a tier.', 'tier_answer_invalid');
+    throw new CliError('PHANTOM answered without a tier.', 'tier_answer_invalid');
   };
 }
 
@@ -151,7 +151,7 @@ export function phantomPicker(opts: {
       const noTier = noTierFrom(err);
       const pauseMs = err instanceof TierCallRefused && err.retryAfterMs !== null && err.retryAfterMs > 0 ? err.retryAfterMs : TIER_CALL_PAUSE_MS;
       tierCallsPaused = { until: Date.now() + pauseMs, noTier };
-      warnOnce(`phantom could not get a tier from Phantom AI, so each task kept the tier it had, or used Standard. ${noTier.sentence}`);
+      warnOnce(`phantom could not get a tier from PHANTOM, so each task kept the tier it had, or used Standard. ${noTier.sentence}`);
       return keptOrStandard(noTier);
     }
   }

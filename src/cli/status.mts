@@ -22,11 +22,11 @@ export async function checkService(baseUrl: string | undefined, timeoutMs: numbe
 
 function downReason(status: number, answer: Answer, url: string): string {
   if (status === 404) {
-    return `Phantom AI did not answer at ${url}/api/health (HTTP 404). Check PHANTOM_BASE_URL.`;
+    return `PHANTOM did not answer at ${url}/api/health (HTTP 404). Check PHANTOM_BASE_URL.`;
   }
   const said = answer.kind === 'json' ? apiError(status, answer.json).message : '';
   const detail = said && said !== `HTTP ${status}` ? `: ${said}` : '.';
-  return `Phantom AI is down (HTTP ${status})${detail} Wait a few minutes and try again.`;
+  return `PHANTOM is down (HTTP ${status})${detail} Wait a few minutes and try again.`;
 }
 
 function unreachableReason(err: unknown, host: string): string {
@@ -43,7 +43,7 @@ export const shortCommit = (commit: string) => commit.slice(0, 7);
 
 export async function statusCommand(input: CommandInput): Promise<number> {
   const service = await checkService(input.baseUrl, STATUS_TIMEOUT_MS);
-  const line = service.up ? `Phantom AI is up${service.commit ? ` (commit ${shortCommit(service.commit)})` : ''}` : service.reason;
+  const line = service.up ? `PHANTOM is up${service.commit ? ` (commit ${shortCommit(service.commit)})` : ''}` : service.reason;
   out(service, input.table, () => line, input.io.stdout);
   return service.up ? 0 : 1;
 }

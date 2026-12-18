@@ -132,7 +132,7 @@ function preview(pick: PickIo, feedback: Feedback): string {
   const row = (name: string, value: string) => `    ${p.dim(name.padEnd(9))}${value.split('\n').join(`\n${' '.repeat(13)}`)}`;
   return [
     '',
-    `  ${p.bold('This is everything phantom will send to the Phantom team:')}`,
+    `  ${p.bold('This is everything phantom will send to the PHANTOM team:')}`,
     '',
     row('Type', labelOf(feedback.type)),
     row('Message', feedback.message),

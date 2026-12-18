@@ -35,7 +35,7 @@ afterEach(() => {
 });
 
 describe('phantom status', () => {
-  it('says Phantom AI is up, with its commit, and exits 0', async () => {
+  it('says PHANTOM is up, with its commit, and exits 0', async () => {
     service(healthy);
     const r = await cli(['status'], tenv());
     expect(r.code).toBe(0);
@@ -86,7 +86,7 @@ describe('phantom status', () => {
     expect((await cli(['status'], tenv())).json().reason).toContain('The database did not answer.');
   });
 
-  it("is down, and exits 1, when Phantom AI can't be reached", async () => {
+  it("is down, and exits 1, when PHANTOM can't be reached", async () => {
     stubFetch(() => {
       throw Object.assign(new TypeError('fetch failed'), { cause: { code: 'ENOTFOUND' } });
     });
@@ -104,7 +104,7 @@ describe('phantom status', () => {
     expect(r.json().reason).toContain('Unable to connect');
   });
 
-  it('says to check PHANTOM_BASE_URL instead of claiming Phantom AI is down when health answers 404', async () => {
+  it('says to check PHANTOM_BASE_URL instead of claiming PHANTOM is down when health answers 404', async () => {
     service(() => new Response('Not Found', { status: 404 }));
     const r = await cli(['status'], tenv());
     expect(r.code).toBe(1);

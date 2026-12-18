@@ -115,7 +115,7 @@ describe('phantom doctor', () => {
     const gateway = lines.findIndex((line) => line.startsWith('  ✗ Vercel AI Gateway'));
     expect(lines[gateway]).toMatch(/no key: .* · used by Standard and Frontier$/);
     expect(lines[gateway + 1]).toMatch(/^ {4} +phantom settings key set gateway$/);
-    expect(lines.find((line) => line.startsWith('  ✓ Phantom key'))).toMatch(/none yet, made on first use$/);
+    expect(lines.find((line) => line.startsWith('  ✓ PHANTOM key'))).toMatch(/none yet, made on first use$/);
     expect(lines.find((line) => line.startsWith('  ✓ Agents'))).toContain('pi, OpenCode, Claude Code, Codex');
     const healthy = (await cli(['doctor', '--table'], healthyEnv())).out.trimEnd().split('\n');
     expect(healthy.at(-1)).toBe('  No problems.');
@@ -275,15 +275,15 @@ describe('phantom doctor', () => {
     expect(r.code).toBe(0);
   });
 
-  it('passes with no Phantom key yet, since phantom makes one on first use', async () => {
+  it('passes with no PHANTOM key yet, since phantom makes one on first use', async () => {
     serverUp();
     const r = await doctor(noPhantomKeyEnv());
     expect(r.state('phantom-key')).toBe('ok');
-    expect(r.report.checks.find((c) => c.id === 'phantom-key')!.message).toContain('phantom makes one, with no account, the first time it asks Phantom AI for a tier');
+    expect(r.report.checks.find((c) => c.id === 'phantom-key')!.message).toContain('phantom makes one, with no account, the first time it asks PHANTOM for a tier');
     expect(r.code).toBe(0);
   });
 
-  it('says a saved Phantom key is saved without printing it, and only warns when it cannot be read', async () => {
+  it('says a saved PHANTOM key is saved without printing it, and only warns when it cannot be read', async () => {
     serverUp();
     const env = healthyEnv();
     const saved = await doctor(env);
@@ -294,7 +294,7 @@ describe('phantom doctor', () => {
     const unreadable = await doctor(env);
     getItem.mockRestore();
     expect(unreadable.state('phantom-key')).toBe('warn');
-    expect(unreadable.report.checks.find((c) => c.id === 'phantom-key')!.message).toMatch(/could not be read.*phantom makes a new key when it next asks Phantom AI for a tier\./s);
+    expect(unreadable.report.checks.find((c) => c.id === 'phantom-key')!.message).toMatch(/could not be read.*phantom makes a new key when it next asks PHANTOM for a tier\./s);
     expect(unreadable.code).toBe(0);
   });
 
@@ -308,7 +308,7 @@ describe('phantom doctor', () => {
     expect(r.state('key:gateway')).toBe('ok');
   });
 
-  it('only warns when Phantom AI is down', async () => {
+  it('only warns when PHANTOM is down', async () => {
     stubFetch((url) => (url.endsWith('/api/health') ? json({ status: 'degraded', error: 'The database did not answer.' }, 503) : json({ commit: null })));
     const r = await doctor(healthyEnv());
     expect(r.code).toBe(0);

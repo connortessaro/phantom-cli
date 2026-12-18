@@ -108,9 +108,9 @@ describe('phantom alone: which agent?', () => {
     const r = await drive(ready(), ['down', 'return'], ['pi', 'gemini', 'goose']);
     expect(r.ran).toEqual([['pi']]);
     const screen = firstScreen(r.out);
-    expect(screen.replace(/\s+/g, ' ')).toContain("Also on this computer: Gemini CLI and Goose. Phantom can't start these yet.");
+    expect(screen.replace(/\s+/g, ' ')).toContain("Also on this computer: Gemini CLI and Goose. PHANTOM can't start these yet.");
     expect(screen).not.toMatch(/\d {2}Gemini CLI/);
-    expect(firstScreen((await drive(ready(), ['q'], ['pi', 'gemini'])).out)).toContain("Also on this computer: Gemini CLI. Phantom can't start it yet.");
+    expect(firstScreen((await drive(ready(), ['q'], ['pi', 'gemini'])).out)).toContain("Also on this computer: Gemini CLI. PHANTOM can't start it yet.");
     expect(firstScreen((await drive(ready(), ['q'], EVERY_AGENT)).out)).not.toContain('Also on this computer');
   });
 
@@ -247,14 +247,14 @@ describe('phantom alone: the home screen', () => {
     expect((await drive(withPlans(), ['k', 'k'], PI_ONLY, 0)).ran).toEqual([['settings', 'key', 'set', 'zai'], ['settings', 'key', 'set', 'zai']]);
   });
 
-  it('with no Phantom key saved yet, routing is ready and Enter starts, because phantom makes the key on first use', async () => {
+  it('with no PHANTOM key saved yet, routing is ready and Enter starts, because phantom makes the key on first use', async () => {
     const env = tenv({ NO_COLOR: '1', ZAI_API_KEY: 'planted-zai-placeholder' });
     writeLocalConfig(env, READY);
     const r = await drive(env, ['return']);
     expect(r.ran).toEqual([['pi']]);
     const screen = firstScreen(r.out);
     expect(screen).toMatch(/ROUTING ─+ ✓ ready/);
-    expect(screen).not.toContain('Phantom AI');
+    expect(screen).not.toContain('PHANTOM');
     expect(screen).not.toMatch(/sign in/i);
   });
 
@@ -321,15 +321,15 @@ describe('phantom alone: the home screen', () => {
     expect((await drive(ready(), ['return'], EVERY_AGENT)).ran).toEqual([['pi']]);
   });
 
-  it('says the version alone, with or without a saved Phantom key, and never shows the key', async () => {
+  it('says the version alone, with or without a saved PHANTOM key, and never shows the key', async () => {
     const without = firstScreen((await drive(withPlans(), ['q'])).out);
     expect(without).toMatch(new RegExp(`v${VERSION.replace(/\./g, '\\.')}\n`));
-    expect(without).not.toContain('Phantom AI');
+    expect(without).not.toContain('PHANTOM');
     const env = { ...withPlans(), PHANTOM_KEYCHAIN: '0' };
     savePhantomKey(env, 'sk-phantom-planted-placeholder', env.PHANTOM_BASE_URL);
     const screen = firstScreen((await drive(env, ['q'])).out);
     expect(screen).toMatch(new RegExp(`v${VERSION.replace(/\./g, '\\.')}\n`));
-    expect(screen).not.toContain('Phantom AI');
+    expect(screen).not.toContain('PHANTOM');
     expect(screen).not.toContain('sk-phantom-planted-placeholder');
   });
 

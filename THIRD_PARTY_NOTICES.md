@@ -1,6 +1,6 @@
 # Third-party notices
 
-The Phantom CLI includes code ported from other projects. Each project's
+The PHANTOM CLI includes code ported from other projects. Each project's
 license is below, with what was taken from it.
 
 ## Ramp CLI

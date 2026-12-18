@@ -479,7 +479,7 @@ describe('signInAdvice and sessionProblem: what the person is told', () => {
     expect(signInAdvice({ status: 401, code: 'subscription_sharing_invalid_user' })).toBe('ChatGPT did not accept the sign-in (401 subscription_sharing_invalid_user). Run phantom settings chatgpt login.');
     expect(signInAdvice({ status: 401, code: null })).toBe('ChatGPT did not accept the sign-in (401). Run phantom settings chatgpt login.');
     expect(signInAdvice({ status: 403, code: 'subscription_sharing_user_not_eligible' })).toMatch(/plan use isn't available .* Signing in again won't fix this/);
-    expect(signInAdvice({ status: 403, code: 'chatpass_v2_scope_not_authorized' })).toMatch(/permission check refused Phantom CLI's grant \(403 chatpass_v2_scope_not_authorized\)\. Signing in again won't fix this/);
+    expect(signInAdvice({ status: 403, code: 'chatpass_v2_scope_not_authorized' })).toMatch(/permission check refused PHANTOM CLI's grant \(403 chatpass_v2_scope_not_authorized\)\. Signing in again won't fix this/);
     expect(signInAdvice({ status: 403, code: null })).toBe("ChatGPT blocked plan use by a policy or region check (403). Signing in again won't fix this.");
   });
 

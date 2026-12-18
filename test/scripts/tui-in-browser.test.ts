@@ -54,7 +54,7 @@ describe("tui-in-browser: what it hands to ttyd", () => {
 
   it("gives the browser tab a fixed title, so the command line and PATH never show in it", () => {
     const argumentsForTtyd = ttydArguments({ port: 7681, workingDirectory: "/cli", bunPath: "/bin/bun", environment });
-    expect(argumentsForTtyd).toContain("titleFixed=Phantom");
+    expect(argumentsForTtyd).toContain("titleFixed=PHANTOM");
   });
 
   it("starts the TUI through env -i, so nothing from the caller's shell reaches it", () => {

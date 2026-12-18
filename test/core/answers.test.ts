@@ -16,7 +16,7 @@ describe('an answer that is not JSON', () => {
   it('a 502 web page reads as "not answering", not as a JSON syntax error', async () => {
     answer('<html><body>502 Bad Gateway</body></html>', 502);
     const err = await call().catch((e: Error) => e);
-    expect(err).toMatchObject({ status: 502, message: 'Phantom AI is not answering right now (HTTP 502). Wait a minute and try again.' });
+    expect(err).toMatchObject({ status: 502, message: 'PHANTOM is not answering right now (HTTP 502). Wait a minute and try again.' });
     expect((err as Error).message).not.toContain('Unexpected token');
   });
 
@@ -28,13 +28,13 @@ describe('an answer that is not JSON', () => {
   it('a 413 says the request was too large, not to check PHANTOM_BASE_URL', async () => {
     answer('Request Entity Too Large', 413);
     const err = await call().catch((e: Error) => e);
-    expect(err).toMatchObject({ status: 413, message: 'Phantom AI refused the request as too large (HTTP 413).' });
+    expect(err).toMatchObject({ status: 413, message: 'PHANTOM refused the request as too large (HTTP 413).' });
   });
 
-  it("a 429 page from Phantom AI's firewall says to wait, not to check PHANTOM_BASE_URL", async () => {
+  it("a 429 page from PHANTOM's firewall says to wait, not to check PHANTOM_BASE_URL", async () => {
     answer('Too Many Requests', 429);
     const err = await call().catch((e: Error) => e);
-    expect(err).toMatchObject({ status: 429, message: 'Phantom AI is getting too many requests from this network (HTTP 429). Wait a minute and try again.' });
+    expect(err).toMatchObject({ status: 429, message: 'PHANTOM is getting too many requests from this network (HTTP 429). Wait a minute and try again.' });
   });
 
   it('an empty error answer says so', async () => {

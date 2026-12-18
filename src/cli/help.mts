@@ -8,7 +8,7 @@ export type EnvVar = {
 };
 
 export const ENV_VARS: readonly EnvVar[] = [
-  { name: 'PHANTOM_BASE_URL', about: `Phantom's server, https:// only (default ${DEFAULT_BASE_URL})` },
+  { name: 'PHANTOM_BASE_URL', about: `PHANTOM's server, https:// only (default ${DEFAULT_BASE_URL})` },
   { name: 'PHANTOM_STATE_DIR', about: 'where phantom keeps local.json and keys (default ~/.config/phantom)' },
   { name: 'PHANTOM_CATALOG_URL', about: "where phantom fetches models.dev's model catalog, at most once a day (default https://models.dev); it must be an https:// address, and off fetches nothing and uses the saved copy or the one built in" },
   { name: 'PHANTOM_KEYCHAIN', about: '0 saves keys to files instead of the macOS Keychain; 1 uses the Keychain on any system, which fails where /usr/bin/security is missing' },
@@ -42,14 +42,14 @@ const HELP_GROUPS: Array<{ heading: string; rows: HelpRow[] }> = [
       { command: 'phantom report', about: 'what routing did', aside: '--since 7d' },
       { command: 'phantom replay', about: 'rerun traced requests through the router' },
       { command: 'phantom doctor', about: 'check this computer' },
-      { command: 'phantom status', about: 'whether Phantom AI is up' },
+      { command: 'phantom status', about: 'whether PHANTOM is up' },
     ],
   },
   {
     heading: 'MORE',
     rows: [
       { command: 'phantom bug', about: 'report a bug' },
-      { command: 'phantom feedback', about: 'send anything else to the Phantom team' },
+      { command: 'phantom feedback', about: 'send anything else to the PHANTOM team' },
       { command: 'phantom docs', about: "open the CLI's documentation" },
     ],
   },
@@ -79,7 +79,7 @@ export function helpText(p: Paint): string {
     `  ${p.muted(`Improve AI model is ${CLAIMS.improveAiModel.defaultSetting} until phantom settings --improve-ai-model on.`)}`,
     `  ${p.muted('Then each request\'s prompt and answer, with keys and common token')}`,
     `  ${p.muted("patterns removed on this computer, and each command's name, this CLI's")}`,
-    `  ${p.muted(`version and your system go to Phantom AI, which keeps them ${CLAIMS.improveAiModel.retentionDays} days.`)}`,
+    `  ${p.muted(`version and your system go to PHANTOM, which keeps them ${CLAIMS.improveAiModel.retentionDays} days.`)}`,
     `  ${p.muted('DO_NOT_TRACK stops all sharing.')}`,
     '',
     `  ${p.bold(p.muted('ENVIRONMENT'))}`,

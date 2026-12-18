@@ -22,8 +22,8 @@ export const COMMANDS: readonly CommandDefinition[] = [
     help: `  pi [-- <pi arguments>]
                                     start pi. With routing set up (phantom
                                     settings), phantom on this computer asks
-                                    Phantom AI for each request's tier, with this
-                                    computer's Phantom key (made the first time,
+                                    PHANTOM for each request's tier, with this
+                                    computer's PHANTOM key (made the first time,
                                     with no account), and sends the request to
                                     the account and model local.json names for
                                     that tier. phantom/phantom joins your pi model
@@ -107,17 +107,17 @@ export const COMMANDS: readonly CommandDefinition[] = [
                                     request, with keys and common token
                                     patterns removed on this computer, and
                                     each command's name, this CLI's version and
-                                    your system with Phantom AI, which keeps
+                                    your system with PHANTOM, which keeps
                                     them for ${retentionDays} days to improve its routing and
                                     models (${defaultSetting} by default). Traces are also
                                     saved in local/traces beside local.json.
                                     DO_NOT_TRACK=1 stops all sharing whatever
                                     this says
   settings shared-traces delete     delete everything this computer shared with
-                                    Improve AI model from Phantom's servers
+                                    Improve AI model from PHANTOM's servers
   settings show                     the tiers, where each key comes from and
                                     whether it is found (never the key), the
-                                    ChatGPT sign-in and the Phantom key
+                                    ChatGPT sign-in and the PHANTOM key
   settings models [<account>]       the models each account offers
   settings key set <account> [--stdin]
                                     save an account's key in phantom (the macOS
@@ -156,16 +156,16 @@ export const COMMANDS: readonly CommandDefinition[] = [
                                     each was recorded with (a self-check), then
                                     with the ones given. Prints the requests that
                                     change tier and the Frontier share before and
-                                    after. Each replayed request asks Phantom AI
+                                    after. Each replayed request asks PHANTOM
                                     for its tier once per pass, so two calls per
                                     traced request, sending its messages, which
-                                    Phantom AI doesn't keep`,
+                                    PHANTOM doesn't keep`,
   },
   {
     name: 'feedback', handler: feedbackCommand,
     help: `  feedback [--type bug|feature|general] [--message <text>]
            [--email <address>] [--include-system] [--yes]
-                                    send private feedback to the Phantom team. At
+                                    send private feedback to the PHANTOM team. At
                                     a terminal it asks what kind, your message, an
                                     email for a reply (optional) and whether to add
                                     your CLI version and system, then shows all of
@@ -186,15 +186,15 @@ export const COMMANDS: readonly CommandDefinition[] = [
                                     Node, that the state folder is private to
                                     you, local.json, each account's key (never
                                     shown), the ChatGPT sign-in, the agents
-                                    installed, the Phantom key, and whether
-                                    Phantom AI answers. ✓ is fine, ! a warning,
+                                    installed, the PHANTOM key, and whether
+                                    PHANTOM answers. ✓ is fine, ! a warning,
                                     ✗ a problem; each problem says how to fix it.
                                     Exits 1 when any line is ✗. The only call it
                                     makes is the one phantom status makes`,
   },
   {
     name: 'status', handler: statusCommand,
-    help: `  status                            ask Phantom AI whether it is up, with no key,
+    help: `  status                            ask PHANTOM whether it is up, with no key,
                                     and print one line: up with its commit, or
                                     why not. Exits 1 when it is down or can't
                                     be reached`,

@@ -58,7 +58,7 @@ describe('chatgpt sign-in', () => {
     expect(r.code).toBe(0);
     const p = link!.searchParams;
     expect(p.get('client_id')).toBe('dynamic_agent_client');
-    expect(p.get('agent_name_hint')).toBe('Phantom CLI');
+    expect(p.get('agent_name_hint')).toBe('PHANTOM CLI');
     expect(p.get('ext_agent_host_id')).toMatch(/^urn:uuid:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
     expect(p.get('ext_agent_host_id')).toBe(hostIdAtLink);
     expect(p.get('scope')).toBe('openid profile email offline_access resource.invoke chatgpt.tokens.use.direct');
@@ -155,7 +155,7 @@ describe('chatgpt sign-in', () => {
     const cases: Array<[Record<string, string>, string]> = [
       [{ error: 'server_error' }, 'OpenAI stopped the sign-in (server_error)'],
       [{ code: '' }, 'The browser came back without a sign-in code'],
-      [{ client_id: 'dynamic_agent_client' }, 'OpenAI did not finish registering Phantom CLI'],
+      [{ client_id: 'dynamic_agent_client' }, 'OpenAI did not finish registering PHANTOM CLI'],
     ];
     for (const [extra, sentence] of cases) {
       const r = await signIn(env, fake, realFetch, () => extra);
@@ -402,7 +402,7 @@ describe('chatgpt sign-in', () => {
       }
     });
 
-    it('a lock another process holds past the wait: Phantom AI serves this call, and the sign-in and its file stay as they were', async () => {
+    it('a lock another process holds past the wait: PHANTOM serves this call, and the sign-in and its file stay as they were', async () => {
       const env = tenv();
       await signIn(env, fake, realFetch);
       const held = JSON.stringify({ pid: process.pid, started_at: Date.now() });

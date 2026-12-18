@@ -162,7 +162,7 @@ describe('agents/command', () => {
     expect(agent.calls[2].env.ANTHROPIC_MODEL).toBe('mine');
   });
 
-  it('phantom claude declares the window of Phantom models, so Claude Code does not warn that it does not know the model', async () => {
+  it('phantom claude declares the window of PHANTOM models, so Claude Code does not warn that it does not know the model', async () => {
     const e = localEnv();
     accounts();
     await cli(['claude'], e);
@@ -404,8 +404,8 @@ describe('agents/command', () => {
       };
       expect(await run(['pi'], e, { stdout: () => {}, stderr: (s) => void stderr.push(s), isTTY: false })).toBe(0);
       expect(whileRunning).not.toContain('could not get a tier');
-      expect(stderr.join('')).toContain('  ! phantom could not get a tier from Phantom AI, so each task kept the tier it had, or used Standard.');
-      expect(stderr.join('').match(/could not get a tier from Phantom AI/g)).toHaveLength(1);
+      expect(stderr.join('')).toContain('  ! phantom could not get a tier from PHANTOM, so each task kept the tier it had, or used Standard.');
+      expect(stderr.join('').match(/could not get a tier from PHANTOM/g)).toHaveLength(1);
       expect(stderr.join('').indexOf('could not get a tier')).toBeGreaterThan(stderr.join('').indexOf('pi made 2 requests'));
     });
 
@@ -476,7 +476,7 @@ describe('agents/command', () => {
       expect(after).toContain('  ! Both tiers\' accounts refused their keys: Standard\'s account "zai" answered 401 and Frontier\'s account "gw" answered 401. Run phantom doctor to see which key is wrong, then phantom settings to set it.\n');
     });
 
-    it('registers phantom at a router on 127.0.0.1, makes a Phantom key on first use, sends each request to its tier\'s account with only the model changed, logs it, and sums up the run', async () => {
+    it('registers phantom at a router on 127.0.0.1, makes a PHANTOM key on first use, sends each request to its tier\'s account with only the model changed, logs it, and sums up the run', async () => {
       const e = localEnv({}, { phantomKeySaved: false });
       const upstream = accounts();
       let ext = '';
@@ -583,7 +583,7 @@ describe('agents/command', () => {
         ],
         providers: {
           [relay]: {
-            name: 'Phantom AI (phantom)',
+            name: 'PHANTOM',
             package: '@opencode/ai/providers/openai-compatible',
             env: ['PHANTOM_AGENT_TOKEN'],
             settings: { baseURL: expect.stringMatching(/^http:\/\/127\.0\.0\.1:\d+\/v1$/) },
@@ -674,7 +674,7 @@ describe('agents/command', () => {
       expect(JSON.stringify(upstream.mock.calls)).not.toContain(token);
     });
 
-    it('phantom codex: Codex gets a one-run provider at the router on model phantom, with a model list from phantom that turns tool search on and none from Phantom, and each Responses request is routed and logged', async () => {
+    it('phantom codex: Codex gets a one-run provider at the router on model phantom, with a model list from phantom that turns tool search on and none from PHANTOM, and each Responses request is routed and logged', async () => {
       const e = localEnv();
       const upstream = accounts();
       const RESPONSES_BODY = { model: 'phantom', instructions: 'You are Codex', input: [{ type: 'message', role: 'user', content: [{ type: 'input_text', text: 'list the files' }] }], tools: [{ type: 'function', name: 'bash', parameters: { type: 'object' } }], stream: true };
@@ -907,7 +907,7 @@ describe('agents/command', () => {
       });
 
       it('a config whose agents name other models still starts: OpenCode offers them only phantom, so they run there', async () => {
-        // Seen with OpenCode 2.4.3: with `agents.build.model` or `small_model` on another provider and Phantom's rules
+        // Seen with OpenCode 2.4.3: with `agents.build.model` or `small_model` on another provider and PHANTOM's rules
         // in place, `opencode models` lists only the run's phantom, and the build agent and titles run on it.
         const e = localEnv();
         accounts();
@@ -1038,7 +1038,7 @@ describe('agents/command', () => {
       expect(JSON.parse(readFileSync(path.join(folder, file), 'utf8')).request).toEqual(BODY);
     });
 
-    it("pi, opencode, codex and claude leave local.json's key variables, the Phantom key and every Phantom key variable out of the agent's environment", async () => {
+    it("pi, opencode, codex and claude leave local.json's key variables, the PHANTOM key and every PHANTOM key variable out of the agent's environment", async () => {
       const e = localEnv({ PHANTOM_API_KEY: 'sk-phantom-planted-env', PHANTOM_KEY: 'sk-phantom-planted-key', PHANTOM_KEY_NAME: 'work' });
       for (const argv of [['pi'], ['opencode'], ['codex'], ['claude']]) {
         accounts();
@@ -1051,7 +1051,7 @@ describe('agents/command', () => {
       }
     });
 
-    it("Phantom AI refusing this computer's Phantom key: said once after the run, the key is forgotten, and the next run makes a new one", async () => {
+    it("PHANTOM refusing this computer's PHANTOM key: said once after the run, the key is forgotten, and the next run makes a new one", async () => {
       const e = localEnv();
       const upstream = accounts();
       let refuseTier = true;
@@ -1069,8 +1069,8 @@ describe('agents/command', () => {
       agent.behave = send;
       const refused = await cli(['pi', '-p', 'hello'], e);
       expect(refused.code, refused.err).toBe(0);
-      expect(refused.err.match(/refused this computer's Phantom key/g)).toHaveLength(1);
-      expect(refused.err).toContain("Phantom AI refused this computer's Phantom key (HTTP 401), so phantom makes a new one on the next try.");
+      expect(refused.err.match(/refused this computer's PHANTOM key/g)).toHaveLength(1);
+      expect(refused.err).toContain("PHANTOM refused this computer's PHANTOM key (HTTP 401), so phantom makes a new one on the next try.");
       expect(refused.err.indexOf('refused this computer')).toBeGreaterThan(refused.err.indexOf('pi made 1 request'));
       expect(savedPhantomKey(e)).toBeNull();
 

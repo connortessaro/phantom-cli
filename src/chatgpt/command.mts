@@ -5,7 +5,7 @@ import { die } from '../core/errors.mts';
 import { openUrl, out, type CommandInput } from '../core/helpers.mts';
 import { OPENAI, PLAN_SCOPE, checkIdToken, hostId, readSaved, saveCredentials, signOut, tokenFields, type Credentials, type TokenAnswer } from './session.mts';
 
-const APP_NAME = 'Phantom CLI';
+const APP_NAME = 'PHANTOM CLI';
 const SCOPES = `openid profile email offline_access resource.invoke ${PLAN_SCOPE}`;
 /** The port OpenAI's guide uses for the first sign-in. Another free port works when it is taken: only the port may change. */
 const CALLBACK_PORT = 1455;
@@ -38,7 +38,7 @@ async function listenForCallback(signal?: AbortSignal): Promise<{ redirectUri: s
       res.writeHead(404).end();
       return;
     }
-    res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8' }).end('Phantom CLI got the answer from ChatGPT. You can close this tab and go back to the terminal.\n');
+    res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8' }).end('PHANTOM CLI got the answer from ChatGPT. You can close this tab and go back to the terminal.\n');
     arrived(url.searchParams);
   });
   const listen = (port: number) =>
@@ -89,7 +89,7 @@ async function login(input: CommandInput): Promise<number> {
   const returned = back.get('client_id');
   if (before && returned && returned !== before.client_id) stop('OpenAI answered for a different app registration than the one saved here.');
   const clientId = before?.client_id ?? returned;
-  if (!clientId || clientId === 'dynamic_agent_client') stop('OpenAI did not finish registering Phantom CLI.');
+  if (!clientId || clientId === 'dynamic_agent_client') stop('OpenAI did not finish registering PHANTOM CLI.');
   const code = back.get('code') ?? stop('The browser came back without a sign-in code.');
 
   const exchange = await fetch(OPENAI.token, {
@@ -117,7 +117,7 @@ async function login(input: CommandInput): Promise<number> {
 
 async function logout(input: CommandInput): Promise<number> {
   const { revoked, wasSignedIn } = await signOut(input.env);
-  if (!revoked) input.io.stderr('OpenAI did not confirm it ended the sign-in. The tokens are gone from this computer; to be sure, disconnect Phantom CLI in ChatGPT under Settings (https://chatgpt.com/settings).\n');
+  if (!revoked) input.io.stderr('OpenAI did not confirm it ended the sign-in. The tokens are gone from this computer; to be sure, disconnect PHANTOM CLI in ChatGPT under Settings (https://chatgpt.com/settings).\n');
   const sentence = wasSignedIn ? 'Signed out of ChatGPT. Sign in again before using a tier on the ChatGPT plan.' : 'This computer was not signed in to ChatGPT, so there was nothing to sign out of.';
   out({ signed_in: false, revoked }, input.table, () => sentence, input.io.stdout);
   return 0;

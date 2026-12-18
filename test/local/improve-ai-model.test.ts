@@ -165,7 +165,7 @@ describe('doNotTrack, Improve AI model saved, and the sharing moment', () => {
 });
 
 describe('phantom settings shared-traces delete', () => {
-  it('deletes with the Phantom key and prints how many traces it deleted', async () => {
+  it('deletes with the PHANTOM key and prints how many traces it deleted', async () => {
     const env = tenv();
     saveMadeKey(env, 'sk-phantom-planted-improve-ai-model');
     const mock = stubFetch(() => json({ deleted_trace_count: 3 }));
@@ -177,10 +177,10 @@ describe('phantom settings shared-traces delete', () => {
     ]);
   });
 
-  it('refuses without a Phantom key, and makes none, or with an argument it does not know', async () => {
+  it('refuses without a PHANTOM key, and makes none, or with an argument it does not know', async () => {
     const mock = stubFetch(() => json({ deleted_trace_count: 0 }));
     const withoutKey = await cli(['settings', 'shared-traces', 'delete'], tenv());
-    expect(withoutKey.error()).toMatchObject({ code: 'phantom_key_missing', message: 'This computer has no Phantom key, so it has shared nothing to delete.' });
+    expect(withoutKey.error()).toMatchObject({ code: 'phantom_key_missing', message: 'This computer has no PHANTOM key, so it has shared nothing to delete.' });
     expect(mock).not.toHaveBeenCalled();
     const env = tenv();
     saveMadeKey(env, 'sk-phantom-planted');
@@ -188,7 +188,7 @@ describe('phantom settings shared-traces delete', () => {
     expect(wrongArgument.error().code).toBe('config_usage');
   });
 
-  it('says when Phantom AI answers in an unexpected shape', async () => {
+  it('says when PHANTOM answers in an unexpected shape', async () => {
     const env = tenv();
     saveMadeKey(env, 'sk-phantom-planted-improve-ai-model');
     stubFetch(() => json({ ok: true }));
@@ -198,7 +198,7 @@ describe('phantom settings shared-traces delete', () => {
 });
 
 describe('secretValuesToScrub', () => {
-  it('gathers the relay token, resolved account keys, the Phantom key, saved account keys and secret-looking environment variables', () => {
+  it('gathers the relay token, resolved account keys, the PHANTOM key, saved account keys and secret-looking environment variables', () => {
     const env = tenv({ AI_GATEWAY_API_KEY: 'gateway-key-placeholder', SOME_API_TOKEN: 'token-placeholder', PUBLIC_VALUE: 'plain' });
     writeLocalConfig(env, STARTER);
     saveMadeKey(env, 'sk-phantom-test');
@@ -246,13 +246,13 @@ describe('the trace uploader', () => {
     expect(mock).not.toHaveBeenCalled();
   });
 
-  it('gets the Phantom key only when a trace is ready to go, and tries later when Phantom cannot make one', async () => {
+  it('gets the PHANTOM key only when a trace is ready to go, and tries later when PHANTOM cannot make one', async () => {
     const env = tenv();
     let asks = 0;
     const phantomKey: PhantomKeySource = {
       get: async () => {
         asks += 1;
-        if (asks === 1) throw new Error('Phantom is down');
+        if (asks === 1) throw new Error('PHANTOM is down');
         return 'sk-phantom-upload-test';
       },
       refused: () => {},
@@ -301,7 +301,7 @@ describe('the trace uploader', () => {
     expect(warnings).toEqual([]);
   });
 
-  it('sends a refused batch one trace at a time, and drops the trace Phantom AI keeps refusing', async () => {
+  it('sends a refused batch one trace at a time, and drops the trace PHANTOM keeps refusing', async () => {
     const env = tenv();
     recordSharingStarted(env, SHARING_STARTED);
     const sizes: number[] = [];
@@ -319,7 +319,7 @@ describe('the trace uploader', () => {
     expect(mock).toHaveBeenCalledTimes(3);
   });
 
-  it('on 401, forgets the Phantom key so the next run makes a new one, stops for the run, and says so once', async () => {
+  it('on 401, forgets the PHANTOM key so the next run makes a new one, stops for the run, and says so once', async () => {
     const env = tenv();
     recordSharingStarted(env, SHARING_STARTED);
     const mock = stubFetch(() => json({ error: 'invalid_key' }, 401));
@@ -331,7 +331,7 @@ describe('the trace uploader', () => {
     await vi.waitFor(() => expect(mock).toHaveBeenCalledTimes(1));
     await uploader.close();
     expect(refusals).toBe(1);
-    expect(warnings).toEqual(["Phantom AI refused this computer's Phantom key, so Improve AI model shares no more traces this run. The next run makes a new key."]);
+    expect(warnings).toEqual(["PHANTOM refused this computer's PHANTOM key, so Improve AI model shares no more traces this run. The next run makes a new key."]);
   });
 
   it('drops the oldest waiting traces past its memory budget, with one warning', async () => {

@@ -53,11 +53,11 @@ describe('the code keeps each claim', () => {
 });
 
 describe('every surface says what the claims say', () => {
-  it('takes how long Phantom keeps shared data from CLAIMS instead of typing it by hand in src/', () => {
+  it('takes how long PHANTOM keeps shared data from CLAIMS instead of typing it by hand in src/', () => {
     expect(SOURCE_SURFACES.flatMap(retentionStatements)).toEqual([]);
   });
 
-  it('states the claimed retention wherever the README, AGENTS.md, the help or the Improve AI model text says how long Phantom keeps data', async () => {
+  it('states the claimed retention wherever the README, AGENTS.md, the help or the Improve AI model text says how long PHANTOM keeps data', async () => {
     const env = tenv();
     const shown: Surface[] = [
       { label: 'phantom --help', text: (await cli(['--help'], env)).out },

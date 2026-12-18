@@ -427,7 +427,7 @@ export function signInAdvice(error: { status: number; code: string | null }): st
     return `ChatGPT says plan use isn't available for this account, workspace or policy (${what}). Signing in again won't fix this; check the plan at https://chatgpt.com/settings.`;
   }
   if (error.code?.startsWith('chatpass_v2_')) {
-    return `ChatGPT's permission check refused Phantom CLI's grant (${what}). Signing in again won't fix this; it is a problem in Phantom CLI, so report it.`;
+    return `ChatGPT's permission check refused PHANTOM CLI's grant (${what}). Signing in again won't fix this; it is a problem in PHANTOM CLI, so report it.`;
   }
   if (error.status === 403) return `ChatGPT blocked plan use by a policy or region check (${what}). Signing in again won't fix this.`;
   return `ChatGPT did not accept the sign-in (${what}). Run phantom settings chatgpt login.`;

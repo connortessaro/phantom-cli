@@ -114,7 +114,7 @@ add_to_path() {
   esac
   mkdir -p "$(dirname "$startup_file")" 2>/dev/null || return 1
   if ! grep -qsxF "$line" "$startup_file"; then
-    printf '\n# Phantom CLI\n%s\n' "$line" >> "$startup_file" 2>/dev/null || return 1
+    printf '\n# PHANTOM CLI\n%s\n' "$line" >> "$startup_file" 2>/dev/null || return 1
   fi
   echo "$INSTALL_DIR is on your PATH through $startup_file."
   echo "Open a new terminal, then run: phantom"

@@ -469,7 +469,7 @@ async function serve(env: Env) {
 const refusal = (env: Env) => serve(env).then(() => null, (err: CliError) => ({ code: err.code, message: err.message }));
 
 describe('phantom on this computer, with keys from phantom and the Keychain', () => {
-  it('sends the saved Gateway key and the Keychain Z.ai key, never to Phantom AI, and no output, local.json or request log holds either key or the Phantom key', async () => {
+  it('sends the saved Gateway key and the Keychain Z.ai key, never to PHANTOM, and no output, local.json or request log holds either key or the PHANTOM key', async () => {
     const PHANTOM_KEY = 'sk-phantom-planted-made';
     const sent: Array<{ url: string; auth: string | null }> = [];
     const toPhantom: Array<string | null> = [];
