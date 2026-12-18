@@ -4,9 +4,6 @@ import { VERSION } from '../core/version.mts';
 import { Box, Text, useColorsOn, type Role } from './colors.tsx';
 import type { ChartLine, ChartTone } from './chart.mts';
 import { modelInputPrice, type Option } from './data.mts';
-import { TABS, type Tab } from './step.mts';
-
-const TAB_NAMES: Record<Tab, string> = { agent: 'AGENT', providers: 'PROVIDERS', settings: 'SETTINGS', report: 'REPORT' };
 
 export const LEFT_BAR = { topLeft: '', top: '', topRight: '', left: '▎', right: '', bottomLeft: '', bottom: '', bottomRight: '' };
 
@@ -62,22 +59,23 @@ export function KeyHints({ text }: { text: string }) {
 const TAB_GAP = 1;
 const TAB_PADDING = 1;
 
-export function TabBar({ tab, width }: { tab: Tab; width: number }) {
+/** The tab names in order, the open one highlighted, and the version on the right. */
+export function TabBar({ labels, active, width }: { labels: readonly string[]; active: string; width: number }) {
   const version = `v${VERSION}`;
-  const tabsWidth = TABS.reduce((sum, t) => sum + TAB_NAMES[t].length + 2 * TAB_PADDING, 0) + TAB_GAP * (TABS.length - 1);
+  const tabsWidth = labels.reduce((sum, label) => sum + label.length + 2 * TAB_PADDING, 0) + TAB_GAP * (labels.length - 1);
   const available = width - tabsWidth - 6;
   return (
     <Box flexDirection="column" flexShrink={0} width={width}>
       <Box>
         <Text>{'  '}</Text>
-        {TABS.map((t, k) => (
-          <Text key={t}>
-            {t === tab ? (
-              <Text bold color="onAccent" backgroundColor="accent">{` ${TAB_NAMES[t]} `}</Text>
+        {labels.map((label, k) => (
+          <Text key={label}>
+            {label === active ? (
+              <Text bold color="onAccent" backgroundColor="accent">{` ${label} `}</Text>
             ) : (
-              <Text color="muted">{` ${TAB_NAMES[t]} `}</Text>
+              <Text color="muted">{` ${label} `}</Text>
             )}
-            {k < TABS.length - 1 ? ' '.repeat(TAB_GAP) : ''}
+            {k < labels.length - 1 ? ' '.repeat(TAB_GAP) : ''}
           </Text>
         ))}
         <Box flexGrow={1} justifyContent="flex-end" paddingRight={2}>
@@ -336,5 +334,15 @@ export function Notice({ title, color, children }: { title: string; color?: Role
       </Text>
       {children}
     </Box>
+  );
+}
+
+/** What Providers and Settings show while local.json does not read. */
+export function ProblemNotice({ problem }: { problem: string }) {
+  return (
+    <Notice title="local.json does not read" color="warn">
+      <Text>{problem}</Text>
+      <Text color="muted">Fix or delete it, then press r.</Text>
+    </Notice>
   );
 }

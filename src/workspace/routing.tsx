@@ -6,9 +6,11 @@ import { accountStillNeeds } from '../cli/accounts.mts';
 import { SENSITIVITIES, type Sensitivity } from '../local/config.mts';
 import { CHECKBOX_ROW, providerOfTarget, targetLabel } from './data.mts';
 import { cut } from '../core/style.mts';
-import { Buttons, Notice, Rule } from './parts.tsx';
+import { Buttons, Notice, ProblemNotice, Rule } from './parts.tsx';
 import { ModelPicker } from './model-picker.tsx';
-import { rowValue, tierOptions, type ModelTierRow, type SettingsRow, type WorkspaceState } from './step.mts';
+import { tierOptions } from './picker.mts';
+import { rowValue } from './settings-tab.mts';
+import type { ModelTierRow, Shared, SettingsRow, TabState } from './state.mts';
 
 export const ROUTING_GROUPS: readonly { label: string; rows: readonly SettingsRow[] }[] = [
   { label: 'ROUTING', rows: ['standard', 'frontier', 'sensitivity'] },
@@ -36,7 +38,7 @@ export const ROW_HELP: Record<Exclude<SettingsRow, 'sensitivity'>, string> = {
   'improve-ai-model': "Improve AI model: share prompts and answers, with keys and token patterns removed, to improve PHANTOM's routing and models.",
 };
 
-function rowHelp(state: WorkspaceState, row: SettingsRow): string {
+function rowHelp(state: Shared, row: SettingsRow): string {
   if (row === 'sensitivity') return SENSITIVITY_HELP[rowValue(state, row) as Sensitivity];
   return ROW_HELP[row];
 }
@@ -48,13 +50,14 @@ const CARD_MAX_WIDTH = 112;
 const SIDE_PANEL_MIN_WIDTH = 130;
 const SIDE_PANEL_CARD_WIDTH = 76;
 
-export function RoutingTab({ state, width }: { state: WorkspaceState; width: number }) {
+export function RoutingTab({ state, width }: { state: TabState<'settings'>; width: number }) {
   const focus = state.focus;
-  const focusedRow = focus.at === 'row' ? (focus.value as SettingsRow) : null;
+  const focusedRow = focus.at === 'setting' ? focus.row : null;
   const valueWidthBeside = (noteWidth: number) => Math.max(8, width - NAME_WIDTH - 10 - noteWidth);
-  if (focus.at === 'dropdown') return <ModelPicker focus={focus} tier={focus.row} size={state.size} providers={state.data.providers} options={tierOptions(state, focus.row, focus.account)} models={state.models} current={rowValue(state, focus.row)} />;
+  if (state.data.problem) return <ProblemNotice problem={state.data.problem} />;
+  if (focus.at === 'model-picker') return <ModelPicker focus={focus} tier={focus.row} size={state.size} providers={state.data.providers} options={tierOptions(state, focus.row, focus.account)} models={state.models} current={rowValue(state, focus.row)} />;
 
-  if (focus.at === 'confirm') {
+  if (focus.at === 'consent') {
     return (
       <Notice title="TURN ON IMPROVE AI MODEL?" color="warn">
         <Box flexDirection="column" flexShrink={1} overflowY="hidden" gap={consentParagraphGap(state.size)}>
@@ -65,10 +68,10 @@ export function RoutingTab({ state, width }: { state: WorkspaceState; width: num
         <Box flexShrink={0} marginTop={1}>
           <Buttons
             buttons={[
-              { value: 'no', label: 'Cancel' },
-              { value: 'yes', label: 'Turn on' },
+              { value: 'cancel', label: 'Cancel' },
+              { value: 'confirm', label: 'Turn on' },
             ]}
-            focused={focus.yes ? 'yes' : 'no'}
+            focused={focus.highlighted}
           />
         </Box>
       </Notice>

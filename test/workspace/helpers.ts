@@ -1,6 +1,7 @@
 import { writeLocalConfig, type LocalConfig } from '../../src/local/config.mts';
 import { readWorkspace } from '../../src/workspace/data.mts';
-import { startState, step, type Effect, type KeyPress, type NamedKey, type WorkspaceState } from '../../src/workspace/step.mts';
+import type { Effect, KeyPress, NamedKey, WorkspaceState } from '../../src/workspace/state.mts';
+import { startState, step } from '../../src/workspace/step.mts';
 import { tenv, type Env } from '../helpers/env.ts';
 
 export const PLANS: LocalConfig = {

@@ -1,6 +1,6 @@
 import type { Env } from '../core/state.mts';
 import { keychainOn } from '../core/secrets.mts';
-import { AGENTS, ROUTES_HERE, onPath } from '../agents/command.mts';
+import { AGENTS, ROUTES_HERE, onPath, type Agent } from '../agents/command.mts';
 import { agentsLookedUp } from '../agents/found.mts';
 import { readLastAgentRun } from '../agents/last-run.mts';
 import { findModel, loadCatalog, type Catalog } from '../catalog/catalog.mts';
@@ -19,7 +19,11 @@ import { providerName, readSettings, type Provider } from '../cli/accounts.mts';
 export type Figure = { label: string; value: string; detail: string };
 export type HomeFigures = { tiers: Record<Tier, Figure>; stats: Figure[] };
 
-export type AgentRow = { agent: string; name: string; installed: boolean; routesHere: boolean; starts: boolean };
+/** A coding agent on the Agent tab: one PHANTOM starts and routes, or one it only found on PATH. */
+export type AgentRow =
+  | { starts: true; agent: Agent; name: string; installed: boolean; routesHere: boolean }
+  | { starts: false; agent: string; name: string; installed: true; routesHere: false };
+export type StartableAgentRow = Extract<AgentRow, { starts: true }>;
 
 export type UsageDays = '1' | '7' | '30';
 export const USAGE_DAYS: readonly UsageDays[] = ['1', '7', '30'];
@@ -193,8 +197,8 @@ export function readWorkspace(env: Env, installed: (bin: string) => boolean = on
       '30': dailyRequests(records, 30, now),
     },
     agents: [
-      ...ROUTES_HERE.map((agent) => ({ agent, name: AGENTS[agent].name, installed: installed(AGENTS[agent].bin), routesHere: settings.config !== null, starts: true })),
-      ...agentsLookedUp(installed).found.map((agent) => ({ agent: agent.id, name: agent.name, installed: true, routesHere: false, starts: false })),
+      ...ROUTES_HERE.map((agent): AgentRow => ({ agent, name: AGENTS[agent].name, installed: installed(AGENTS[agent].bin), routesHere: settings.config !== null, starts: true })),
+      ...agentsLookedUp(installed).found.map((agent): AgentRow => ({ agent: agent.id, name: agent.name, installed: true, routesHere: false, starts: false })),
     ],
     lastRun,
     usage: { '1': report('1'), '7': report('7'), '30': report('30') },

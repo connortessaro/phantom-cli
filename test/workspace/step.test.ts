@@ -11,12 +11,11 @@ import {
   resultText,
   startState,
   step,
-  tierOptions,
   withData,
   withModels,
-  type Effect,
-  type WorkspaceState,
 } from '../../src/workspace/step.mts';
+import { tierOptions } from '../../src/workspace/picker.mts';
+import type { Effect, WorkspaceState } from '../../src/workspace/state.mts';
 import { reportLayout, reportWidth } from '../../src/workspace/layout.mts';
 import { cleanDirs, tenv } from '../helpers/env.ts';
 import { INSTALLED, PLANS, SAVED_KEYS, opened, plansEnv, press, type Press } from './helpers.ts';
@@ -64,7 +63,7 @@ describe('the workspace reducer: 3-layer navigation & leaving', () => {
   it('Ctrl+C leaves with 130 from anywhere, even while a command runs', () => {
     const env = plansEnv();
     expect(press(opened(env), ['tab', 'ctrl-c']).effects).toEqual([{ type: 'exit', code: 130 }]);
-    const busy = { ...opened(env), running: ['settings', 'key', 'rm', 'zai'] };
+    const busy: WorkspaceState = { ...opened(env), activity: { kind: 'running', argv: ['settings', 'key', 'rm', 'zai'], addingProvider: null } };
     expect(press(busy, ['escape', { text: 'q' }, 'enter']).effects).toEqual([]);
     expect(press(busy, ['ctrl-c']).effects).toEqual([{ type: 'exit', code: 130 }]);
   });
@@ -75,7 +74,7 @@ describe('the workspace reducer: 3-layer navigation & leaving', () => {
     expect(openedHelp.state.focus.at).toBe('help');
     expect(press(openedHelp.state, [{ text: 'q' }]).effects).toEqual([]);
     const closed = press(openedHelp.state, ['escape']);
-    expect(closed.state.focus).toEqual({ at: 'row', value: 'chatgpt' });
+    expect(closed.state.focus).toEqual({ at: 'provider', account: 'chatgpt' });
     expect(closed.state.tab).toBe('providers');
   });
 
@@ -109,15 +108,15 @@ describe('the workspace reducer: Agent', () => {
 
   it('focuses the installed agent, and Enter starts it with no sign-in and no PHANTOM key saved', () => {
     const state = startState(readWorkspace(plansEnv(), bin => bin === 'codex'), { columns: 80, rows: 24 });
-    expect(state.focus).toEqual({ at: 'row', value: 'codex' });
+    expect(state.focus).toEqual({ at: 'agent', agent: 'codex' });
     const started = press(state, ['enter']);
     expect(started.effects).toEqual([{ type: 'start-agent', agent: 'codex' }]);
     expect(started.state.focus).toEqual(state.focus);
   });
 
-  it('unconfigured Agent lands on setup-cta: Enter jumps to Providers when no account is ready, or Settings when one is', () => {
+  it('unconfigured Agent lands on Set up: Enter jumps to Providers when no account is ready, or Settings when one is', () => {
     const empty = startState(readWorkspace(tenv({ NO_COLOR: '1' }), INSTALLED), { columns: 120, rows: 40 });
-    expect(empty.focus).toEqual({ at: 'row', value: 'setup-cta' });
+    expect(empty.focus).toEqual({ at: 'set-up' });
     expect(press(empty, ['enter']).state.tab).toBe('providers');
     expect(press(empty, settings('enter')).state.focus.at).toBe('add-provider');
     const setup = press(empty, [{ text: '3' }]);
@@ -125,7 +124,7 @@ describe('the workspace reducer: Agent', () => {
     expect(setup.state).toMatchObject({ tab: 'providers', preferredAgent: 'claude' });
 
     const withKey = startState(readWorkspace(tenv({ NO_COLOR: '1', ANTHROPIC_API_KEY: 'planted-anthropic' }), INSTALLED), { columns: 120, rows: 40 });
-    expect(withKey.focus).toEqual({ at: 'row', value: 'setup-cta' });
+    expect(withKey.focus).toEqual({ at: 'set-up' });
     expect(press(withKey, ['enter']).state.tab).toBe('settings');
   });
 
@@ -169,10 +168,10 @@ describe('the workspace reducer: Report', () => {
   it('↓ from range scrolls a report taller than the window, Esc returns to range first then Agent', () => {
     const size = { columns: 80, rows: 24 };
     expect(lastTop(size)).toBeGreaterThan(0);
-    expect(press(busy(size), reportTab('down')).state.focus).toEqual({ at: 'report', top: 0 });
-    expect(press(busy(size), reportTab('down', 'down', 'down')).state.focus).toEqual({ at: 'report', top: 2 });
+    expect(press(busy(size), reportTab('down')).state.focus).toEqual({ at: 'lines', top: 0 });
+    expect(press(busy(size), reportTab('down', 'down', 'down')).state.focus).toEqual({ at: 'lines', top: 2 });
     const pastTheEnd = Array<Press>(lastTop(size) + 10).fill('down');
-    expect(press(busy(size), reportTab('down', ...pastTheEnd)).state.focus).toEqual({ at: 'report', top: lastTop(size) });
+    expect(press(busy(size), reportTab('down', ...pastTheEnd)).state.focus).toEqual({ at: 'lines', top: lastTop(size) });
     expect(press(busy(size), reportTab('down', 'down', 'up', 'up')).state.focus).toEqual({ at: 'range' });
     expect(press(busy(size), reportTab('down', 'escape')).state.focus).toEqual({ at: 'range' });
     expect(press(busy(size), reportTab('down', 'escape', 'escape')).state.tab).toBe('agent');
@@ -183,7 +182,7 @@ describe('the workspace reducer: Report', () => {
     const size = { columns: 80, rows: 24 };
     const atEnd = press(busy(size), reportTab('down', ...Array<Press>(lastTop(size)).fill('down'))).state;
     const taller = { columns: 80, rows: 30 };
-    expect(resized(atEnd, taller).focus).toEqual({ at: 'report', top: lastTop(taller) });
+    expect(resized(atEnd, taller).focus).toEqual({ at: 'lines', top: lastTop(taller) });
     expect(resized(atEnd, { columns: 120, rows: 80 }).focus).toEqual({ at: 'range' });
   });
 });
@@ -206,7 +205,7 @@ describe('the workspace reducer: Providers', () => {
     const { state, effects } = press(opened(plansEnv()), providers('down', 'enter', 'enter', { text: key }, 'enter'));
     expect(effects).toEqual([{ type: 'run-with-input', argv: ['settings', 'key', 'set', 'zai', '--stdin'], input: key }]);
     expect(JSON.stringify(state)).not.toContain(key);
-    expect(state.running).toEqual(['settings', 'key', 'set', 'zai', '--stdin']);
+    expect(state.activity).toEqual({ kind: 'running', argv: ['settings', 'key', 'set', 'zai', '--stdin'], addingProvider: null });
 
     const viaHotkey = press(opened(plansEnv()), providers('down', { text: 'c' }, { text: key }, 'enter'));
     expect(viaHotkey.effects).toEqual([{ type: 'run-with-input', argv: ['settings', 'key', 'set', 'zai', '--stdin'], input: key }]);
@@ -216,13 +215,13 @@ describe('the workspace reducer: Providers', () => {
     const env = plansEnv({}, SAVED_KEYS);
     const filtered = press(opened(env), providers({ text: '/' }, { text: 'gate' }));
     expect(filtered.state.focus).toEqual({ at: 'filter' });
-    expect(filtered.state.filter).toBe('gate');
+    expect(filtered.state.providerFilter).toBe('gate');
     expect(press(filtered.state, ['enter', { text: 'x' }, 'right', 'enter']).effects).toEqual([{ type: 'run', argv: ['settings', 'key', 'rm', 'gateway'] }]);
 
     const cleared = press(filtered.state, ['escape']);
-    expect(cleared.state.filter).toBe('');
+    expect(cleared.state.providerFilter).toBe('');
     const exitedFilter = press(cleared.state, ['escape']);
-    expect(exitedFilter.state.focus).toEqual({ at: 'row', value: 'chatgpt' });
+    expect(exitedFilter.state.focus).toEqual({ at: 'provider', account: 'chatgpt' });
   });
 
   it('Use Keychain via k or action asks for service name and runs key use-keychain', () => {
@@ -247,16 +246,16 @@ describe('the workspace reducer: Providers', () => {
   it('Remove asks first, with Keep key chosen: Enter and Esc keep the key, and only choosing Remove key deletes it', () => {
     const asked = press(opened(plansEnv({}, SAVED_KEYS)), providers('down', 'down', { text: 'x' }));
     expect(asked.effects).toEqual([]);
-    expect(asked.state.focus).toEqual({ at: 'confirm-account', account: 'gateway', action: 'remove', yes: false });
+    expect(asked.state.focus).toEqual({ at: 'confirm-account', account: 'gateway', action: 'remove', highlighted: 'cancel' });
     for (const keep of ['enter', 'escape'] as const) {
       const kept = press(asked.state, [keep]);
       expect(kept.effects).toEqual([]);
-      expect(kept.state.focus).toEqual({ at: 'row', value: 'gateway' });
+      expect(kept.state.focus).toEqual({ at: 'provider', account: 'gateway' });
     }
     expect(press(asked.state, ['right', 'left', 'enter']).effects).toEqual([]);
     const removed = press(asked.state, ['right', 'enter']);
     expect(removed.effects).toEqual([{ type: 'run', argv: ['settings', 'key', 'rm', 'gateway'] }]);
-    expect(removed.state.focus).toEqual({ at: 'row', value: 'gateway' });
+    expect(removed.state.focus).toEqual({ at: 'provider', account: 'gateway' });
     expect(press(asked.state, [{ text: 'x' }, { text: 'q' }]).effects).toEqual([]);
   });
 
@@ -264,11 +263,11 @@ describe('the workspace reducer: Providers', () => {
     const env = plansEnv();
     const startChatgpt = press(opened(env), providers('enter', 'enter'));
     expect(startChatgpt.effects).toEqual([{ type: 'start-oauth', account: 'chatgpt', label: 'ChatGPT plan' }]);
-    expect(startChatgpt.state.oauth).toEqual({ account: 'chatgpt', label: 'ChatGPT plan' });
+    expect(startChatgpt.state.activity).toEqual({ kind: 'signing-in', account: 'chatgpt', label: 'ChatGPT plan', addingProvider: null });
 
     const cancel = step(startChatgpt.state, { key: 'escape' });
     expect(cancel.effect).toEqual({ type: 'cancel-oauth' });
-    expect(oauthCancelled(cancel.state).oauth).toBeNull();
+    expect(oauthCancelled(cancel.state).activity).toEqual({ kind: 'idle' });
 
     expect(press(signedIn(opened(env)), providers('enter', 'enter')).effects).toEqual([]);
     expect(press(signedIn(opened(env)), providers('enter', 'enter', 'right', 'enter')).effects).toEqual([{ type: 'run', argv: ['settings', 'chatgpt', 'logout'] }]);
@@ -278,10 +277,10 @@ describe('the workspace reducer: Providers', () => {
     const env = plansEnv();
     const started = press(opened(env), providers('down', 'down', { text: 'k' }, { text: 'svc' }, 'enter')).state;
     const after = commandDone(started, readWorkspace(env, INSTALLED), { argv: ['settings', 'key', 'rm', 'gateway'], code: 0, output: 'Removed.' });
-    expect(after.running).toBeNull();
+    expect(after.activity).toEqual({ kind: 'idle' });
     expect(after.transientStatus).toEqual({ text: '✓ Removed', tone: 'good' });
     const gone = { ...after.data, providers: after.data.providers.filter((p) => p.name !== 'zai') };
-    expect(withData({ ...after, focus: { at: 'action', account: 'zai', action: 'remove' } }, gone).focus).toEqual({ at: 'row', value: 'chatgpt' });
+    expect(withData({ ...after, tab: 'providers', focus: { at: 'action', account: 'zai', action: 'remove' } }, gone).focus).toEqual({ at: 'provider', account: 'chatgpt' });
   });
 });
 
@@ -323,7 +322,7 @@ describe('the workspace reducer: Settings instant-save', () => {
   it('Improve AI model off instant-saves; turning on needs no sign-in and shows the Cancel-default consent modal', () => {
     const ask = press(settingsOpen(), ['down', 'down', 'down', 'down', { text: ' ' }]);
     expect(ran(ask.effects)).toEqual([]);
-    expect(ask.state.focus).toEqual({ at: 'confirm', ask: { improveAiModel: true }, yes: false });
+    expect(ask.state.focus).toEqual({ at: 'consent', highlighted: 'cancel' });
     expect(ran(press(ask.state, ['enter']).effects)).toEqual([]);
     expect(ran(press(ask.state, ['right', 'enter']).effects)).toEqual([{ type: 'run', argv: ['settings', '--improve-ai-model', 'on'] }]);
 
@@ -337,10 +336,10 @@ describe('the workspace reducer: Settings instant-save', () => {
     const env = plansEnv({ ZAI_API_KEY: '', AI_GATEWAY_API_KEY: '' });
     const opened_ = press(opened(env), settings('enter'));
     expect(opened_.state.tab).toBe('providers');
-    expect(opened_.state.focus).toMatchObject({ at: 'textbox', account: 'zai', purpose: 'key' });
+    expect(opened_.state.focus).toMatchObject({ at: 'key-entry', account: 'zai', purpose: 'key' });
     expect(hintText(press(opened(env), settings()).state)).toContain('↵ connect Z.AI Coding Plan');
     const frontier = press(opened(env), settings('down', 'enter'));
-    expect(frontier.state.focus).toMatchObject({ at: 'textbox', account: 'gateway', purpose: 'key' });
+    expect(frontier.state.focus).toMatchObject({ at: 'key-entry', account: 'gateway', purpose: 'key' });
   });
 
   it('saving a typed model that is not in the loaded list says so in the status, and a listed model does not', () => {
@@ -356,18 +355,18 @@ describe('the workspace reducer: Settings instant-save', () => {
     const first = press(fresh, ['enter', { text: 'glm-5.3' }, 'enter']);
     expect(ran(first.effects)).toEqual([]);
     expect(first.state.pendingTiers).toEqual({ standard: 'zai:glm-5.3' });
-    expect(first.state.focus).toEqual({ at: 'row', value: 'frontier' });
+    expect(first.state.focus).toEqual({ at: 'setting', row: 'frontier' });
 
     const second = press(first.state, ['enter', { text: 'glm-5.4' }, 'enter']);
     expect(ran(second.effects)).toEqual([{ type: 'run', argv: ['settings', '--standard', 'zai:glm-5.3', '--frontier', 'zai:glm-5.4'] }]);
   });
 
-  it('asks for models first time dropdown opens and reloads after a command completes', () => {
+  it('asks for models the first time the model picker opens and reloads after a command completes', () => {
     const env = plansEnv();
     const first = press(opened(env), settings('enter'));
     expect(first.effects).toEqual([{ type: 'load-models' }]);
     const after = commandDone(first.state, readWorkspace(env, INSTALLED), { argv: ['settings', 'key', 'rm', 'zai'], code: 0, output: '' });
-    expect(press({ ...after, focus: { at: 'row', value: 'frontier' } }, ['enter']).effects).toEqual([{ type: 'load-models' }]);
+    expect(press({ ...after, tab: 'settings', focus: { at: 'setting', row: 'frontier' } }, ['enter']).effects).toEqual([{ type: 'load-models' }]);
   });
 
   it('takes typed account:model when live list fails, only on ready accounts', () => {
@@ -390,7 +389,7 @@ describe('provider navigation', () => {
     ['claude-sonnet', 'gateway:anthropic/claude-sonnet-5.5'],
   ])('searching for %s selects the matching provider and model', (query, value) => {
     const result = press(settingsOpen(), ['enter', { text: query }]);
-    expect(result.state.focus).toMatchObject({ at: 'dropdown', option: value });
+    expect(result.state.focus).toMatchObject({ at: 'model-picker', option: value });
   });
 });
 
@@ -405,11 +404,11 @@ describe('the result box headline and paste protection', () => {
     expect(resultText(result(2, '\n')).headline).toBe('Stopped with exit code 2.');
   });
 
-  it('refuses multi-line paste in the key textbox without corrupting existing text', () => {
+  it('refuses multi-line paste in the key box without corrupting existing text', () => {
     const base = opened(plansEnv());
-    const inBox = { ...base, tab: 'providers' as const, focus: { at: 'textbox' as const, account: 'zai', purpose: 'key' as const, text: 'sk-a' } };
+    const inBox: WorkspaceState = { ...base, tab: 'providers', focus: { at: 'key-entry', account: 'zai', purpose: 'key', text: 'sk-a', origin: { from: 'provider' } } };
     expect(step(inBox, { text: 'line1\nline2' }).state.focus).toEqual(inBox.focus);
-    expect(step(inBox, { text: 'bc\n' }).state.focus).toEqual({ at: 'textbox', account: 'zai', purpose: 'key', text: 'sk-abc' });
+    expect(step(inBox, { text: 'bc\n' }).state.focus).toEqual({ at: 'key-entry', account: 'zai', purpose: 'key', text: 'sk-abc', origin: { from: 'provider' } });
   });
 });
 
@@ -418,7 +417,7 @@ describe('the workspace reducer: adding a provider and picking its model', () =>
     const found = press(opened(plansEnv()), providers({ text: '/' }, { text: name })).state;
     expect(found.focus).toMatchObject({ at: 'add-provider', option: name });
     const prompt = press(found, ['enter']).state;
-    expect(prompt.focus).toMatchObject({ at: 'textbox', account: name });
+    expect(prompt.focus).toMatchObject({ at: 'key-entry', account: name });
     expect(press(prompt, ['escape']).state.focus).toEqual(found.focus);
   });
 
@@ -432,23 +431,23 @@ describe('the workspace reducer: adding a provider and picking its model', () =>
     expect(names).toContain('deepseek');
     expect(names).toContain('openai');
     const backed = press(state, ['escape']);
-    expect(backed.state.filter).toBe('gate');
+    expect(backed.state.providerFilter).toBe('gate');
   });
 
-  it('Ctrl+K toggles API key <-> Keychain in add-provider textbox without Tab stealing focus', () => {
+  it('Ctrl+K toggles API key <-> Keychain in the add-provider key box without Tab stealing focus', () => {
     const key = 'sk-deepseek-test-key-placeholder';
     const picked = press(opened(plansEnv()), providers({ text: 'a' }, { text: 'deepseek' }, 'enter'));
-    expect(picked.state.focus).toMatchObject({ at: 'textbox', account: 'deepseek', purpose: 'key' });
+    expect(picked.state.focus).toMatchObject({ at: 'key-entry', account: 'deepseek', purpose: 'key' });
     const ignoredTab = press(picked.state, ['tab']);
-    expect(ignoredTab.state.focus).toMatchObject({ at: 'textbox', purpose: 'key' });
+    expect(ignoredTab.state.focus).toMatchObject({ at: 'key-entry', purpose: 'key' });
 
     const toggled = press(picked.state, ['ctrl-k', { text: 'my-service' }, 'enter']);
     expect(toggled.effects).toEqual([{ type: 'run', argv: ['settings', 'key', 'use-keychain', 'deepseek', '--service', 'my-service'] }]);
-    expect(toggled.state.addingAccount).toBe('deepseek');
+    expect(toggled.state.activity).toMatchObject({ kind: 'running', addingProvider: 'deepseek' });
 
     const savedKey = press(picked.state, [{ text: key }, 'enter']);
     expect(savedKey.effects).toEqual([{ type: 'run-with-input', argv: ['settings', 'key', 'set', 'deepseek', '--stdin'], input: key }]);
-    expect(savedKey.state.addingAccount).toBe('deepseek');
+    expect(savedKey.state.activity).toMatchObject({ kind: 'running', addingProvider: 'deepseek' });
   });
 
   it('after connecting a provider, offers Standard / Frontier / Done and jumps to Settings filtered to that provider', () => {
@@ -463,7 +462,7 @@ describe('the workspace reducer: adding a provider and picking its model', () =>
 
     const toSettings = press(done, ['enter']);
     expect(toSettings.state.tab).toBe('settings');
-    expect(toSettings.state.focus).toMatchObject({ at: 'dropdown', row: 'standard', account: 'deepseek' });
+    expect(toSettings.state.focus).toMatchObject({ at: 'model-picker', row: 'standard', account: 'deepseek' });
     expect(toSettings.effects).toEqual([{ type: 'load-models' }]);
 
     const loaded = withModels(toSettings.state, {
@@ -475,7 +474,7 @@ describe('the workspace reducer: adding a provider and picking its model', () =>
       ],
       problems: [],
     });
-    const focus = loaded.focus as Extract<typeof loaded.focus, { at: 'dropdown' }>;
+    const focus = loaded.focus as Extract<typeof loaded.focus, { at: 'model-picker' }>;
     expect(tierOptions(loaded, focus.row, focus.account).map((o) => o.value)).toEqual([
       'deepseek:deepseek-chat',
       'deepseek:deepseek-reasoner',
@@ -485,6 +484,6 @@ describe('the workspace reducer: adding a provider and picking its model', () =>
   it('pressing m on a ready account in Providers opens Settings model picker for that provider', () => {
     const openedTier = press(opened(plansEnv()), providers('down', { text: 'm' }, 'right', 'enter'));
     expect(openedTier.state.tab).toBe('settings');
-    expect(openedTier.state.focus).toMatchObject({ at: 'dropdown', row: 'frontier', account: 'zai' });
+    expect(openedTier.state.focus).toMatchObject({ at: 'model-picker', row: 'frontier', account: 'zai' });
   });
 });

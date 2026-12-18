@@ -6,7 +6,7 @@ const catalog = Array.from({ length: 12 }, (_, index) => ({
   value: 'gw:model-' + index,
 }));
 
-const START: PickerFocus = { option: null, filter: '', account: undefined };
+const START: PickerFocus = { option: null, filter: '', column: 'models' };
 
 describe('searching the model picker', () => {
   it.each(Array.from({ length: catalog.length + 1 }, (_, size) => size))('shows exactly the models whose name holds the search, for a catalog of size %i', (size) => {
@@ -65,6 +65,6 @@ describe('highlightedIn', () => {
 describe('pickerHints', () => {
   it('names the keys for the models list and for the provider list', () => {
     expect(pickerHints(START, 'save')).toBe('← providers  ↑↓ move  ↵ save  esc close');
-    expect(pickerHints({ ...START, browsingProviders: true }, 'save')).toBe('↑↓ provider  → models  esc close');
+    expect(pickerHints({ ...START, column: 'providers' }, 'save')).toBe('↑↓ provider  → models  esc close');
   });
 });

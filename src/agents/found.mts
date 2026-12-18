@@ -1,4 +1,4 @@
-import { AGENTS, ROUTES_HERE, type Agent } from './command.mts';
+import { AGENTS, ROUTES_HERE } from './command.mts';
 
 export type LookedUpAgent = {
   id: string;
@@ -18,10 +18,6 @@ export const AGENTS_LOOKED_UP: readonly LookedUpAgent[] = [
   ...ROUTES_HERE.map((id) => ({ id, name: AGENTS[id].name, bin: AGENTS[id].bin, starts: true })),
   ...ALSO_ON_PATH,
 ];
-
-export function isRoutedAgent(id: string): id is Agent {
-  return (ROUTES_HERE as readonly string[]).includes(id);
-}
 
 export function agentsLookedUp(installed: (bin: string) => boolean): { start: LookedUpAgent[]; found: LookedUpAgent[] } {
   const present = (agent: LookedUpAgent) => installed(agent.bin);

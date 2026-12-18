@@ -6,32 +6,12 @@ import type { Env } from '../core/state.mts';
 import { colorOn } from '../core/style.mts';
 import { onPath, type Agent } from '../agents/command.mts';
 import { loadModelOptions, readWorkspace } from './data.mts';
-import { AccountsTab } from './accounts.tsx';
-import { AgentsTab } from './agents.tsx';
 import { Box, ColorsOn, Text } from './colors.tsx';
 import { KeyLine, Notice, TabBar } from './parts.tsx';
-import { RoutingTab } from './routing.tsx';
-import { UsageTab } from './usage.tsx';
 import { MIN_COLUMNS, MIN_ROWS, contentTopPadding, tooSmall, type Size } from './layout.mts';
-import {
-  commandDone,
-  commandLine,
-  effectFailed,
-  hintText,
-  oauthCancelled,
-  oauthStarted,
-  resized,
-  resultText,
-  startState,
-  step,
-  withData,
-  withModels,
-  type CommandResult,
-  type Effect,
-  type KeyPress,
-  type Tab,
-  type WorkspaceState,
-} from './step.mts';
+import { TAB_ORDER, type CommandResult, type Effect, type KeyPress, type Tab, type TabState, type WorkspaceState } from './state.mts';
+import { commandDone, commandLine, effectFailed, hintText, oauthCancelled, oauthStarted, resized, resultText, startState, step, withData, withModels } from './step.mts';
+import { TABS } from './tabs.tsx';
 
 export function ResultBox({ result }: { result: CommandResult }) {
   const { headline, details } = resultText(result);
@@ -75,6 +55,14 @@ function HelpOverlay() {
       </Box>
     </Notice>
   );
+}
+
+const TAB_LABELS = TAB_ORDER.map((tab) => TABS[tab].label);
+
+/** The open tab's view, or the keyboard help over it. */
+function TabContent<T extends Tab>({ state, width }: { state: TabState<T>; width: number }) {
+  const { View } = TABS[state.tab];
+  return state.focus.at === 'help' ? <HelpOverlay /> : <View state={state} width={width} />;
 }
 
 export function Window({ env, size, children }: { env: Env; size: Size; children: ReactNode }) {
@@ -241,28 +229,12 @@ export function Workspace({ env, runCommand, installed = onPath, initialTab = 'a
       </Window>
     );
   }
-  const focusedRow = state.focus.at === 'row' ? state.focus.value : null;
   const topPad = state.focus.at === 'help' ? 0 : contentTopPadding(state.tab, state.size);
   return (
     <Window env={env} size={state.size}>
-      <TabBar tab={state.tab} width={width} />
+      <TabBar labels={TAB_LABELS} active={TABS[state.tab].label} width={width} />
       <Box flexDirection="column" flexGrow={1} flexShrink={1} overflowY="hidden" paddingTop={topPad}>
-        {state.focus.at === 'help' ? (
-          <HelpOverlay />
-        ) : state.data.problem && state.tab !== 'agent' && state.tab !== 'report' ? (
-          <Notice title="local.json does not read" color="warn">
-            <Text>{state.data.problem}</Text>
-            <Text color="muted">Fix or delete it, then press r.</Text>
-          </Notice>
-        ) : state.tab === 'agent' ? (
-          <AgentsTab data={state.data} focused={focusedRow} width={width} rows={state.size.rows} />
-        ) : state.tab === 'providers' ? (
-          <AccountsTab state={state} width={width} />
-        ) : state.tab === 'settings' ? (
-          <RoutingTab state={state} width={width} />
-        ) : (
-          <UsageTab state={state} />
-        )}
+        <TabContent state={state} width={width} />
       </Box>
       {state.result && state.result.code !== 0 ? <ResultBox result={state.result} /> : null}
       <KeyLine hints={hintText(state)} width={width} status={state.transientStatus} />

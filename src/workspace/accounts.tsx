@@ -3,10 +3,12 @@ import { CHATGPT_PLAN } from '../local/accounts.mts';
 import { TIER_NAME } from '../local/config.mts';
 import { ACCOUNT_STATE_WORD, providerName, type Provider } from '../cli/accounts.mts';
 import { cut } from '../core/style.mts';
-import { Buttons, Dropdown, FilterLine, LEFT_BAR, Notice, Rule, Table, TextBox, windowAround } from './parts.tsx';
+import { Buttons, Dropdown, FilterLine, LEFT_BAR, Notice, ProblemNotice, Rule, Table, TextBox, windowAround } from './parts.tsx';
 import { providerOfTarget, targetLabel } from './data.mts';
 import { spareRow } from './layout.mts';
-import { accountActions, connectableOptions, rowValue, visibleAccounts, type AccountAction, type WorkspaceState } from './step.mts';
+import { accountActions, connectableOptions, visibleAccounts } from './providers-tab.mts';
+import { rowValue } from './settings-tab.mts';
+import type { AccountAction, TabState } from './state.mts';
 
 const actionLabel = (action: AccountAction, keychain: boolean): string => {
   switch (action) {
@@ -89,22 +91,24 @@ const shortUseBadge = (p: Provider): string => {
   return p.state.ready ? 'ready' : '';
 };
 
-export function AccountsTab({ state, width }: { state: WorkspaceState; width: number }) {
-  const focus = state.focus;
+export function AccountsTab({ state, width }: { state: TabState<'providers'>; width: number }) {
+  const { focus, activity } = state;
   const rows = visibleAccounts(state);
   const all = state.data.providers;
   const keychain = state.data.keychain;
 
-  if (state.oauth) {
+  if (state.data.problem) return <ProblemNotice problem={state.data.problem} />;
+
+  if (activity.kind === 'signing-in') {
     return (
-      <Notice title={`Sign in with ${state.oauth.label}`} color="accent">
+      <Notice title={`Sign in with ${activity.label}`} color="accent">
         <Text>Waiting for your browser approval…</Text>
-        {state.oauth.code ? (
+        {activity.code ? (
           <Text>
-            Code: <Text bold color="accent">{state.oauth.code}</Text>
+            Code: <Text bold color="accent">{activity.code}</Text>
           </Text>
         ) : null}
-        {state.oauth.url ? <Text color="muted">{cut(state.oauth.url, width - 8)}</Text> : null}
+        {activity.url ? <Text color="muted">{cut(activity.url, width - 8)}</Text> : null}
         <Box marginTop={1}>
           <Text color="muted">Press esc to cancel sign-in and return to Providers.</Text>
         </Box>
@@ -153,10 +157,10 @@ export function AccountsTab({ state, width }: { state: WorkspaceState; width: nu
         <Box marginTop={1}>
           <Buttons
             buttons={[
-              { value: 'no', label: removing ? 'Keep key' : 'Stay signed in' },
-              { value: 'yes', label: removing ? 'Remove key' : 'Sign out' },
+              { value: 'cancel', label: removing ? 'Keep key' : 'Stay signed in' },
+              { value: 'confirm', label: removing ? 'Remove key' : 'Sign out' },
             ]}
-            focused={focus.yes ? 'yes' : 'no'}
+            focused={focus.highlighted}
           />
         </Box>
       </Notice>
@@ -184,8 +188,8 @@ export function AccountsTab({ state, width }: { state: WorkspaceState; width: nu
     );
   }
 
-  if (focus.at === 'textbox' && focus.pending) {
-    const pending = focus.pending;
+  if (focus.at === 'key-entry' && focus.origin.from === 'catalog') {
+    const pending = focus.origin.provider;
     const hostNote = pending.host ? `, sent only to ${hostName(pending.host)}` : '';
     return (
       <Notice title={pending.label} color="accent">
@@ -200,7 +204,7 @@ export function AccountsTab({ state, width }: { state: WorkspaceState; width: nu
     );
   }
 
-  const account = focus.at === 'row' ? focus.value : focus.at === 'action' || focus.at === 'textbox' ? focus.account : null;
+  const account = focus.at === 'provider' || focus.at === 'action' || focus.at === 'key-entry' ? focus.account : null;
   const provider = all.find((p) => p.name === account) ?? rows[0];
 
   if (width >= 76) {
@@ -214,7 +218,7 @@ export function AccountsTab({ state, width }: { state: WorkspaceState; width: nu
 
     return (
       <Box flexDirection="column">
-        <FilterLine text={state.filter} focused={focus.at === 'filter'} placeholder="search providers" />
+        <FilterLine text={state.providerFilter} focused={focus.at === 'filter'} placeholder="search providers" />
         <Box marginTop={1} paddingLeft={2} flexDirection="row">
           <Box flexDirection="column" width={leftWidth} flexShrink={0}>
             <Text>
@@ -273,7 +277,7 @@ export function AccountsTab({ state, width }: { state: WorkspaceState; width: nu
                 borderTop={false}
                 borderRight={false}
                 borderBottom={false}
-                borderColor={focus.at === 'action' || focus.at === 'textbox' ? 'accentBright' : provider.state.ready ? 'accent' : 'line'}
+                borderColor={focus.at === 'action' || focus.at === 'key-entry' ? 'accentBright' : provider.state.ready ? 'accent' : 'line'}
                 paddingX={1}
                 minHeight={dividerRows}
               >
@@ -305,7 +309,7 @@ export function AccountsTab({ state, width }: { state: WorkspaceState; width: nu
                     </Text>
                   ))}
                 </Box>
-                {focus.at === 'textbox' && provider.kind !== CHATGPT_PLAN.provider ? (
+                {focus.at === 'key-entry' && provider.kind !== CHATGPT_PLAN.provider ? (
                   <Box marginTop={1} flexDirection="column">
                     <TextBox label={focus.purpose === 'key' ? `${provider.label} key` : "Keychain item's service name"} text={focus.text} masked={focus.purpose === 'key'} />
                     <Text color="muted">ctrl+k switches key / Keychain</Text>
@@ -318,7 +322,7 @@ export function AccountsTab({ state, width }: { state: WorkspaceState; width: nu
                     ) : null}
                   </Box>
                 )}
-                {roomy && focus.at !== 'textbox' ? (
+                {roomy && focus.at !== 'key-entry' ? (
                   <Box marginTop={2} flexDirection="column">
                     <Rule width={rightWidth - 4} label="ROUTING NOW" indent={0} />
                     {(['standard', 'frontier'] as const).map((tier) => {
@@ -334,7 +338,7 @@ export function AccountsTab({ state, width }: { state: WorkspaceState; width: nu
                     })}
                   </Box>
                 ) : null}
-                {roomy && focus.at !== 'textbox' ? (
+                {roomy && focus.at !== 'key-entry' ? (
                   <Box marginTop={2} flexDirection="column">
                     <Rule width={rightWidth - 4} label="AVAILABLE TO ADD" indent={0} />
                     {connectableOptions(state)
@@ -363,7 +367,7 @@ export function AccountsTab({ state, width }: { state: WorkspaceState; width: nu
 
   return (
     <Box flexDirection="column">
-      <FilterLine text={state.filter} focused={focus.at === 'filter'} placeholder="filter providers" />
+      <FilterLine text={state.providerFilter} focused={focus.at === 'filter'} placeholder="filter providers" />
       <Box marginTop={1}>
         <Table
           width={width}
@@ -382,13 +386,13 @@ export function AccountsTab({ state, width }: { state: WorkspaceState; width: nu
       </Box>
       {!rows.length ? <Text color="muted">    No account matches the filter.</Text> : null}
       {provider ? (
-        <Notice title={providerName(provider, all)} color={focus.at === 'action' || focus.at === 'textbox' ? 'accent' : 'line'}>
+        <Notice title={providerName(provider, all)} color={focus.at === 'action' || focus.at === 'key-entry' ? 'accent' : 'line'}>
           {accountDetail(provider, keychain).map((line, k) => (
             <Text key={k} color={k === 0 ? 'text' : 'muted'}>
               {line}
             </Text>
           ))}
-          {focus.at === 'textbox' && provider.kind !== CHATGPT_PLAN.provider ? (
+          {focus.at === 'key-entry' && provider.kind !== CHATGPT_PLAN.provider ? (
             <TextBox label={focus.purpose === 'key' ? `${provider.label} key` : "Keychain item's service name"} text={focus.text} masked={focus.purpose === 'key'} />
           ) : (
             <Buttons buttons={accountActions(provider).map((a) => ({ value: a, label: actionLabel(a, keychain) }))} focused={focus.at === 'action' ? focus.action : null} />

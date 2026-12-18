@@ -5,7 +5,8 @@ import { Box, Text, type ExactColor } from './colors.tsx';
 import { providerOfTarget, type WorkspaceData } from './data.mts';
 import { cut } from '../core/style.mts';
 import { Rule } from './parts.tsx';
-import { orderedStartableAgents } from './step.mts';
+import { orderedStartableAgents } from './agent-tab.mts';
+import type { TabState } from './state.mts';
 
 const WORDMARK_TOP_RGB = [0xb8, 0xff, 0xe4] as const;
 const WORDMARK_BOTTOM_RGB = [0x1f, 0xc9, 0x8f] as const;
@@ -113,13 +114,13 @@ function StatsLine({ data, width }: { data: WorkspaceData; width: number }) {
   );
 }
 
-function SetupPrompt({ data, focused, hasProvider }: { data: WorkspaceData; focused: string | null; hasProvider: boolean }) {
+function SetupPrompt({ data, focused, hasProvider }: { data: WorkspaceData; focused: boolean; hasProvider: boolean }) {
   return (
     <Box flexDirection="column">
       <Text color={data.problem ? 'warn' : 'muted'} wrap="truncate">
         {data.problem ?? (hasProvider ? 'Pick a model for each tier to start agents.' : 'Connect an account, then pick a model for each tier.')}
       </Text>
-      <Text color="accent" bold>{focused === 'setup-cta' ? '▸ ' : '  '}{hasProvider && !data.problem ? 'Open Settings' : 'Open Providers'}  ↵</Text>
+      <Text color="accent" bold>{focused ? '▸ ' : '  '}{hasProvider && !data.problem ? 'Open Settings' : 'Open Providers'}  ↵</Text>
     </Box>
   );
 }
@@ -130,7 +131,9 @@ const SPACIOUS_RESERVED_ROWS = 23;
 const SNUG_RESERVED_ROWS = 18;
 const COMPACT_ROWS = 22;
 
-export function AgentsTab({ data, focused, width, rows }: { data: WorkspaceData; focused: string | null; width: number; rows: number }) {
+export function AgentsTab({ state, width }: { state: TabState<'agent'>; width: number }) {
+  const { data, focus } = state;
+  const rows = state.size.rows;
   const spacious = rows >= SPACIOUS_ROWS;
   const compact = rows < COMPACT_ROWS;
   const bannerRows = Math.min(Math.round(width / 14), TALLEST_BANNER_ROWS, rows - (spacious ? SPACIOUS_RESERVED_ROWS : SNUG_RESERVED_ROWS));
@@ -147,12 +150,12 @@ export function AgentsTab({ data, focused, width, rows }: { data: WorkspaceData;
       </Box>
       <Rule width={width} label="AGENTS" />
       <Box marginX={2} marginTop={spacious ? 1 : 0}>
-        <AgentLauncher data={data} focused={focused} width={contentWidth} setup={setup} />
+        <AgentLauncher data={data} focused={focus.at === 'agent' ? focus.agent : null} width={contentWidth} setup={setup} />
       </Box>
       <Box marginTop={gap} flexDirection="column">
         <Rule width={width} label="ROUTING" />
         <Box flexDirection="column" paddingX={2} marginTop={spacious && !setup ? 1 : 0}>
-          {setup ? <SetupPrompt data={data} focused={focused} hasProvider={hasProvider} /> : <TierRows data={data} width={contentWidth} />}
+          {setup ? <SetupPrompt data={data} focused={focus.at === 'set-up'} hasProvider={hasProvider} /> : <TierRows data={data} width={contentWidth} />}
         </Box>
       </Box>
       {showsActivity ? (

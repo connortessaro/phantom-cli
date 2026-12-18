@@ -18,6 +18,7 @@ type PickerProps = {
 
 export function ModelPicker({ focus, providers, options, models, current, size, tier }: PickerProps) {
   const { accounts, active, models: choices, selected, manual } = pickerView(options, providers, focus);
+  const browsingProviders = focus.column === 'providers';
   const width = size.columns - 4;
   const providerWidth = Math.min(32, Math.floor(width * 0.39));
   const modelWidth = width - providerWidth - 3;
@@ -41,14 +42,14 @@ export function ModelPicker({ focus, providers, options, models, current, size, 
       </Text>
       <Box marginTop={1}>
         <Box flexDirection="column" width={providerWidth}>
-          <Text bold color={focus.browsingProviders ? 'accentBright' : 'accentDim'}>
+          <Text bold color={browsingProviders ? 'accentBright' : 'accentDim'}>
             PROVIDERS
           </Text>
           {providerWindow.shown.map((group) => {
             const on = active === group;
             const count = String(group.models.length);
             return (
-              <Box key={group.account} justifyContent="space-between" backgroundColor={on && focus.browsingProviders ? 'selected' : undefined}>
+              <Box key={group.account} justifyContent="space-between" backgroundColor={on && browsingProviders ? 'selected' : undefined}>
                 <Text bold={on} color={on ? 'accent' : 'text'}>
                   {on ? '▸ ' : '  '}
                   {cut(group.name, providerWidth - count.length - 3)}
@@ -60,7 +61,7 @@ export function ModelPicker({ focus, providers, options, models, current, size, 
         </Box>
         <Box width={modelWidth} marginLeft={3} flexDirection="column">
           <Box justifyContent="space-between">
-            <Text bold color={focus.browsingProviders ? 'accentDim' : 'accentBright'}>
+            <Text bold color={browsingProviders ? 'accentDim' : 'accentBright'}>
               MODELS
             </Text>
             {selected ? (
@@ -71,7 +72,7 @@ export function ModelPicker({ focus, providers, options, models, current, size, 
           </Box>
           {!choices.length ? <Text color="muted">{empty}</Text> : null}
           {modelWindow.shown.map((model) => {
-            const on = !focus.browsingProviders && model.value === selected;
+            const on = !browsingProviders && model.value === selected;
             const price = modelInputPrice(model);
             const detail = price && price > 0 ? '$' + price + '/1M input' : '';
             const badge = model.label.length + detail.length + 5 <= modelWidth ? detail : '';

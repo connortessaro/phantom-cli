@@ -1,5 +1,5 @@
 import { wordWrap } from '../core/wrap.mts';
-import type { Tab } from './step.mts';
+import type { Tab } from './state.mts';
 
 /**
  * Sizes and room on the screen. The reducer and the views both call these, so a key

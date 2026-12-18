@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict';
 import { describe, it, expect, afterEach } from 'vitest';
 import { render } from 'ink-testing-library';
 import { SCREEN_CHROME_ROWS, consentFits } from '../../src/workspace/layout.mts';
@@ -23,7 +24,8 @@ const toggleImproveAiModel = (size: { columns: number; rows: number }) =>
 describe('the Improve AI model consent dialog is never shown cut off', () => {
   it.each(FITS)('fits the whole text and both buttons at $columns x $rows', (size) => {
     const state = toggleImproveAiModel(size);
-    expect(state.focus.at).toBe('confirm');
+    assert(state.tab === 'settings');
+    expect(state.focus.at).toBe('consent');
     const frame = render(<RoutingTab state={state} width={size.columns} />).lastFrame() ?? '';
     expect(frame.split('\n').length).toBeLessThanOrEqual(size.rows - SCREEN_CHROME_ROWS);
     expect(frame.replaceAll('▎', ' ').replace(/\s+/g, ' ')).toContain((state.data.improveAiModelAsk.at(-1) ?? '').split(' ').slice(-3).join(' '));
@@ -33,7 +35,7 @@ describe('the Improve AI model consent dialog is never shown cut off', () => {
   it('does not open at 60 x 16, where the text cannot fit, and says why', () => {
     const state = toggleImproveAiModel(TOO_SHORT);
     expect(consentFits(state.data.improveAiModelAsk, TOO_SHORT)).toBe(false);
-    expect(state.focus.at).toBe('row');
+    expect(state.focus.at).toBe('setting');
     expect(state.transientStatus?.text).toContain('taller');
   });
 });

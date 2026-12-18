@@ -1,15 +1,24 @@
 import { providerName, type Provider } from '../cli/accounts.mts';
 import { parseTarget } from '../local/config.mts';
-import { typedTarget, type Option } from './data.mts';
-import type { KeyPress } from './step.mts';
+import { sortOptionsForTier, typedTarget, type Option } from './data.mts';
+import type { KeyPress, ModelTierRow, Shared } from './state.mts';
 
+/** The model picker: the highlighted model, the search, and which column the arrows move in. `account` keeps it to one provider's models. */
 export type PickerFocus = {
   option: string | null;
   filter: string;
   account?: string;
-  browsingProviders?: boolean;
+  column: 'providers' | 'models';
   selectedProvider?: string;
 };
+
+export const modelPool = (state: Shared): Option[] => (state.models.status === 'ready' ? state.models.options : []);
+
+/** The models a tier can pick, the likeliest first: all of them, or one provider's. */
+export function tierOptions(state: Shared, row: ModelTierRow, account?: string): Option[] {
+  const options = modelPool(state);
+  return sortOptionsForTier(account ? options.filter((option) => parseTarget(option.value)?.account === account) : options, row);
+}
 
 export const highlightedIn = (options: Option[], highlighted: string | null): string | null => (options.some((option) => option.value === highlighted) ? highlighted : (options[0]?.value ?? null));
 
@@ -50,18 +59,18 @@ export function movePicker(focus: PickerFocus, press: KeyPress, options: Option[
   const direction = key === 'up' ? -1 : key === 'down' ? 1 : 0;
   if ('text' in press || key === 'backspace') {
     const filter = 'text' in press ? focus.filter + press.text.replace(/[\x00-\x1f\x7f]/g, '') : focus.filter.slice(0, -1);
-    const next = { ...focus, filter, browsingProviders: false, selectedProvider: undefined };
+    const next: PickerFocus = { ...focus, filter, column: 'models', selectedProvider: undefined };
     const result = view(next);
     const exact = result.models.find((model) => model.label.toLowerCase() === filter.trim().toLowerCase());
     return { focus: { ...next, selectedProvider: result.active?.account, option: exact?.value ?? result.selected } };
   }
-  if (focus.browsingProviders) {
-    if (key === 'right' || key === 'enter') return { focus: { ...focus, browsingProviders: false } };
+  if (focus.column === 'providers') {
+    if (key === 'right' || key === 'enter') return { focus: { ...focus, column: 'models' as const } };
     const group = active && direction ? accounts[accounts.indexOf(active) + direction] : undefined;
     if (!group) return { focus };
     return { focus: { ...focus, selectedProvider: group.account, option: highlightedIn(group.models, current) } };
   }
-  if (key === 'left') return { focus: { ...focus, browsingProviders: true, selectedProvider: active?.account } };
+  if (key === 'left') return { focus: { ...focus, column: 'providers' as const, selectedProvider: active?.account } };
   if (direction && selected) {
     const index = models.findIndex((model) => model.value === selected);
     return { focus: { ...focus, option: models[index + direction]?.value ?? selected } };
@@ -70,6 +79,6 @@ export function movePicker(focus: PickerFocus, press: KeyPress, options: Option[
 }
 
 export function pickerHints(focus: PickerFocus, action: string) {
-  if (focus.browsingProviders) return '↑↓ provider  → models  esc close';
+  if (focus.column === 'providers') return '↑↓ provider  → models  esc close';
   return '← providers  ↑↓ move  ↵ ' + action + '  esc close';
 }
