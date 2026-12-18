@@ -72,6 +72,12 @@ function leadsToFolder(p: string): boolean {
   }
 }
 
+function sameFolder(first: string, second: string): boolean {
+  const firstFound = statSync(first);
+  const secondFound = statSync(second);
+  return firstFound.dev === secondFound.dev && firstFound.ino === secondFound.ino;
+}
+
 function namesIn(folder: string): string[] | null {
   try {
     return readdirSync(folder);
@@ -114,7 +120,8 @@ function planFor(config: string): Plan {
   const inNew = namesIn(current);
   if (inNew === null) return keepOld(`${current} is not a folder phantom can read`, 'Move or rename it, then run phantom again.');
   if (inNew.some(isPhantoms)) {
-    const oldToo = (namesIn(old) ?? []).some(isPhantoms);
+    // Another phantom may have moved the folder since phantom looked and left a link at the old name, so compare the two after listing.
+    const oldToo = (namesIn(old) ?? []).some(isPhantoms) && !sameFolder(old, current);
     const notice = `phantom: ${old} is no longer read. phantom keeps its settings in ${current}. Copy anything you still need from the old folder, then delete it.`;
     return oldToo ? { step: 'none', use: current, notice } : { step: 'none', use: current };
   }

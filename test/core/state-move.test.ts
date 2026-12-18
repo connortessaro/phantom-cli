@@ -4,7 +4,19 @@ import { spawn, spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, renameSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
-const { keychainItems } = vi.hoisted(() => ({ keychainItems: new Map<string, string>() }));
+const { keychainItems, afterNextLstatOf } = vi.hoisted(() => ({ keychainItems: new Map<string, string>(), afterNextLstatOf: new Map<string, () => void>() }));
+vi.mock('node:fs', async (importOriginal) => {
+  const orig = await importOriginal<typeof import('node:fs')>();
+  const lstatSync = ((...args: Parameters<typeof orig.lstatSync>) => {
+    const found = orig.lstatSync(...args);
+    const file = String(args[0]);
+    const hook = afterNextLstatOf.get(file);
+    afterNextLstatOf.delete(file);
+    hook?.();
+    return found;
+  }) as typeof orig.lstatSync;
+  return { ...orig, lstatSync, default: { ...orig, lstatSync } };
+});
 vi.mock('node:child_process', async (importOriginal) => {
   const orig = await importOriginal<typeof import('node:child_process')>();
   const spawnSync = ((cmd: string, args: string[], opts: unknown) => {
@@ -27,6 +39,7 @@ import { cleanDirs, cli, tmp } from '../helpers/env.ts';
 afterEach(() => {
   vi.unstubAllEnvs();
   keychainItems.clear();
+  afterNextLstatOf.clear();
   cleanDirs();
 });
 
@@ -473,6 +486,18 @@ describe('several phantom processes moving at once', () => {
     const notice = moveOldStateFolder({}, config, (now) => {
       if (now === step && other === undefined) other = moveOldStateFolder({}, config);
     });
+    expect(other).toBeNull();
+    expect(notice).toBeNull();
+    expectMoved(config, before);
+    expect(whatPhantomReads(home)).toEqual(ALL_OF_IT);
+  });
+
+  it('another one finishing the move after this one saw the old folder and before it lists it: no notice, one folder and one link', () => {
+    const { home, config, old } = oldInstall();
+    const before = snapshot(old);
+    let other: string | null | undefined;
+    afterNextLstatOf.set(old, () => (other = moveOldStateFolder({}, config)));
+    const notice = moveOldStateFolder({}, config);
     expect(other).toBeNull();
     expect(notice).toBeNull();
     expectMoved(config, before);
