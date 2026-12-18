@@ -109,7 +109,7 @@ describe('the unified TUI app: Providers', () => {
 
   it('an account named with a key shows masked while it runs and after', async () => {
     const pastedName = 'planted-0123456789abcdefghij-name';
-    const env = plansEnv({}, { ...PLANS, accounts: { ...PLANS.accounts, [pastedName]: { provider: 'zai-coding-plan', signIn: { from: 'env', name: 'ZAI_API_KEY' } } } });
+    const env = plansEnv({}, { ...PLANS, accounts: { ...PLANS.accounts, [pastedName]: { provider: 'zai-coding-plan', signIn: { from: 'env', name: 'ZAI_API_KEY' }, host: null } } });
     let finish = () => {};
     const w = openApp(env, () => new Promise((resolve) => (finish = () => resolve(0))));
     await w.type('tab', { text: '/' }, { text: 'planted-0' }, 'enter', { text: 'c' }, { text: 'planted-typed-key-placeholder' }, 'enter');
@@ -264,7 +264,7 @@ describe('the unified TUI app: add provider flow', () => {
   it('no tab renders an env or saved key', async () => {
     const fromVariable = 'planted-zai-variable-placeholder-123456';
     const saved = 'planted-gateway-saved-placeholder-123456';
-    const env = plansEnv({ ZAI_API_KEY: fromVariable }, { ...PLANS, accounts: { ...PLANS.accounts, gateway: { provider: 'vercel', signIn: { from: 'saved' } } } });
+    const env = plansEnv({ ZAI_API_KEY: fromVariable }, { ...PLANS, accounts: { ...PLANS.accounts, gateway: { provider: 'vercel', signIn: { from: 'saved' }, host: null } } });
     writeSecret(env, savedKeyPath(env, 'gateway'), saved);
     const w = openApp(env);
     await w.type('tab', 'down', 'tab', 'down', 'tab', 'right');
@@ -290,7 +290,7 @@ describe('the unified TUI app: add provider flow', () => {
       if (argv[0] === 'settings' && argv[1] === 'key' && argv[2] === 'set' && argv[3] === 'deepseek') {
         const nextConfig = {
           ...PLANS,
-          accounts: { ...PLANS.accounts, deepseek: { provider: 'deepseek', signIn: { from: 'env', name: 'DEEPSEEK_API_KEY' } as const } },
+          accounts: { ...PLANS.accounts, deepseek: { provider: 'deepseek', signIn: { from: 'env', name: 'DEEPSEEK_API_KEY' } as const, host: null } },
         };
         env.DEEPSEEK_API_KEY = key;
         writeLocalConfig(env, nextConfig);

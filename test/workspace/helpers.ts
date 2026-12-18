@@ -8,8 +8,8 @@ export const PLANS: LocalConfig = {
   sensitivity: 'balanced',
   improveAiModel: false,
   accounts: {
-    zai: { provider: 'zai-coding-plan', signIn: { from: 'env', name: 'ZAI_API_KEY' } },
-    gateway: { provider: 'vercel', signIn: { from: 'env', name: 'AI_GATEWAY_API_KEY' } },
+    zai: { provider: 'zai-coding-plan', signIn: { from: 'env', name: 'ZAI_API_KEY' }, host: null },
+    gateway: { provider: 'vercel', signIn: { from: 'env', name: 'AI_GATEWAY_API_KEY' }, host: null },
   },
   tiers: {
     standard: { account: 'zai', model: 'glm-5.4' },

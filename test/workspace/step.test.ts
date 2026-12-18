@@ -239,7 +239,7 @@ describe('the workspace reducer: Providers', () => {
   });
 
   it('Remove is offered only to a saved-key account, not env or unconfigured', () => {
-    const env = plansEnv({}, { ...PLANS, accounts: { ...PLANS.accounts, zai: { provider: 'zai-coding-plan', signIn: null } } });
+    const env = plansEnv({}, { ...PLANS, accounts: { ...PLANS.accounts, zai: { provider: 'zai-coding-plan', signIn: null, host: null } } });
     expect(press(opened(env), providers('down', { text: 'x' })).effects).toEqual([]);
     expect(press(opened(env), providers('down', 'down', { text: 'x' })).effects).toEqual([]);
     expect(press(opened(plansEnv({}, SAVED_KEYS)), providers('down', 'down', { text: 'x' }, 'right', 'enter')).effects).toEqual([{ type: 'run', argv: ['settings', 'key', 'rm', 'gateway'] }]);
@@ -457,7 +457,7 @@ describe('the workspace reducer: adding a provider and picking its model', () =>
     const submitted = press(opened(env), providers({ text: 'a' }, { text: 'deepseek' }, 'enter', { text: 'sk-deepseek-test-placeholder' }, 'enter')).state;
     const afterEnv = plansEnv({ DEEPSEEK_API_KEY: 'sk-deepseek-test-placeholder' }, {
       ...PLANS,
-      accounts: { ...PLANS.accounts, deepseek: { provider: 'deepseek', signIn: { from: 'env', name: 'DEEPSEEK_API_KEY' } } },
+      accounts: { ...PLANS.accounts, deepseek: { provider: 'deepseek', signIn: { from: 'env', name: 'DEEPSEEK_API_KEY' }, host: null } },
     });
     const done = commandDone(submitted, readWorkspace(afterEnv, INSTALLED), { argv: ['settings', 'key', 'set', 'deepseek', '--stdin'], code: 0, output: 'Saved.' });
     expect(done.focus).toEqual({ at: 'pick-tier', account: 'deepseek', label: 'DeepSeek', choice: 'standard' });

@@ -4,7 +4,7 @@ import path from 'node:path';
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tracesFolder } from '../../src/local/traces.mts';
 import { startRouter } from '../../src/local/command.mts';
-import { tenv, tmp, cli, cleanDirs, type Env } from '../helpers/env.ts';
+import { tenv, cli, cleanDirs, type Env } from '../helpers/env.ts';
 import { localConfigPath, readLocalConfig, writeLocalConfig } from '../../src/local/config.mts';
 import { requestLogPaths } from '../../src/local/request-log.mts';
 import { startFakeOpenAI, routeFetch, signIn } from '../helpers/fake-openai.ts';
@@ -304,7 +304,6 @@ describe('phantom on this computer (startRouter, which phantom pi runs)', () => 
     return { asked, keysMade: () => keysMade, restore: () => void (globalThis.fetch = realFetch) };
   }
   const usage = () => json({ usage: { prompt_tokens: 5, completion_tokens: 1 } });
-  const hello = () => json({ choices: [{ message: { role: 'assistant', content: 'hello' }, finish_reason: 'stop' }] });
 
   it("asks PHANTOM's server for the tier on the PHANTOM key, with local.json's sensitivity and the agent's session, and saves its reason", async () => {
     const server = gatewayAndTier((body) => json({ tier: 'standard', reason: `router:${body.sensitivity}` }), usage);

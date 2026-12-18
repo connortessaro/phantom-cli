@@ -75,7 +75,8 @@ async function start(opts: { signedIn?: boolean; picker?: Picker; trace?: TraceL
     const login = await signIn(env, fake, realFetch);
     expect(login.code).toBe(0);
   }
-  requests = requestLog({ env, warn: (line) => warnings.push(line) });
+  const log = requestLog({ env, warn: (line) => warnings.push(line) });
+  requests = log;
   const parsed = parseLocalConfig(JSON.stringify(config));
   server = await startLocalServer({
     config: parsed,
@@ -90,7 +91,7 @@ async function start(opts: { signedIn?: boolean; picker?: Picker; trace?: TraceL
     warn: (line) => warnings.push(line),
     record: (r) => {
       logs.push(recordLine(r));
-      requests.write(r);
+      log.write(r);
     },
     trace: opts.trace,
     wait: opts.wait,

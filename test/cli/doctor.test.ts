@@ -142,7 +142,7 @@ describe('phantom doctor', () => {
   it('only warns about a missing key for an account no tier uses', async () => {
     serverUp();
     const env = healthyEnv();
-    writeLocalConfig(env, { ...STARTER, accounts: { ...STARTER.accounts, zai: { provider: 'zai-coding-plan', signIn: { from: 'env', name: 'ZAI_API_KEY' } } } });
+    writeLocalConfig(env, { ...STARTER, accounts: { ...STARTER.accounts, zai: { provider: 'zai-coding-plan', signIn: { from: 'env', name: 'ZAI_API_KEY' }, host: null } } });
     const r = await doctor(env);
     expect(r.code).toBe(0);
     expect(r.state('key:zai')).toBe('warn');
@@ -151,7 +151,7 @@ describe('phantom doctor', () => {
   it('finds a key saved in phantom without printing it', async () => {
     serverUp();
     const env = healthyEnv();
-    writeLocalConfig(env, { ...STARTER, accounts: { gateway: { provider: 'vercel', signIn: { from: 'saved' } } } });
+    writeLocalConfig(env, { ...STARTER, accounts: { gateway: { provider: 'vercel', signIn: { from: 'saved' }, host: null } } });
     const saved = path.join(env.PHANTOM_STATE_DIR!, 'local', 'keys');
     mkdirSync(saved, { recursive: true, mode: 0o700 });
     writeFileSync(path.join(saved, 'gateway'), GATEWAY_KEY, { mode: 0o600 });

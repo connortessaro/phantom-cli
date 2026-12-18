@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { request, DEFAULT_BASE_URL, REQUEST_TIMEOUT_MS, httpsOnly, apiBase, apiError, fetchAnswer } from '../../src/core/request.mts';
-import { PhantomApiError, CliError } from '../../src/core/errors.mts';
+import { CliError } from '../../src/core/errors.mts';
 
 describe('core/request', () => {
   const originalFetch = globalThis.fetch;
