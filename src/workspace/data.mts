@@ -4,8 +4,8 @@ import { AGENTS, ROUTES_HERE, onPath } from '../agents/command.mts';
 import { agentsLookedUp } from '../agents/found.mts';
 import { readLastAgentRun } from '../agents/last-run.mts';
 import { findModel, loadCatalog, type Catalog } from '../catalog/catalog.mts';
-import { providerHost, howToConnect, modelProblem, splitTarget, CHATGPT_PLAN, BUILT_IN_NAMES } from '../local/accounts.mts';
-import { NOTHING_SAVED, TIER_NAME, type LocalSettings, type Target, type Tier } from '../local/config.mts';
+import { providerHost, howToConnect, modelProblem, CHATGPT_PLAN, BUILT_IN_NAMES } from '../local/accounts.mts';
+import { NOTHING_SAVED, TIER_NAME, formatTarget, parseTarget, type LocalSettings, type Tier } from '../local/config.mts';
 import { listModels } from '../local/models.mts';
 import { readRequests, summarize, type Report } from '../local/report.mts';
 import type { RequestRecord } from '../local/request-log.mts';
@@ -66,33 +66,37 @@ export type WorkspaceData = {
 
 const DAY = 86_400_000;
 
-const flagValue = (target: Target) => `${target.account}:${target.model}`;
-
 export function savedRows(config: LocalSettings): Record<TierRow, string> {
   return {
-    standard: config.tiers ? flagValue(config.tiers.standard) : '',
-    frontier: config.tiers ? flagValue(config.tiers.frontier) : '',
+    standard: config.tiers ? formatTarget(config.tiers.standard) : '',
+    frontier: config.tiers ? formatTarget(config.tiers.frontier) : '',
     sensitivity: config.sensitivity,
     'improve-ai-model': config.improveAiModel ? 'on' : 'off',
   };
 }
 
-export const providerOfTarget = (value: string, providers: Provider[]) => providers.find((p) => p.name === value.slice(0, value.indexOf(':')));
+/** The provider a tier's value (`account:model`, or '' when none is chosen) routes to. */
+export const providerOfTarget = (value: string, providers: Provider[]) => {
+  const account = parseTarget(value)?.account;
+  return providers.find((p) => p.name === account);
+};
 
+function accountLabel(account: string, providers: Provider[]): string {
+  const provider = providers.find((p) => p.name === account);
+  return provider ? providerName(provider, providers) : shown(account);
+}
+
+/** A tier's value in words, `glm-5.4 · Z.AI Coding Plan`, or `not chosen` for ''. */
 export function targetLabel(value: string, providers: Provider[]): string {
-  const colon = value.indexOf(':');
-  const account = value.slice(0, colon);
-  const provider = providerOfTarget(value, providers);
-  const model = value.slice(colon + 1);
-  return `${model} · ${provider ? providerName(provider, providers) : shown(account)}`;
+  const target = parseTarget(value);
+  return target ? `${target.model} · ${accountLabel(target.account, providers)}` : 'not chosen';
 }
 
 export function typedTarget(text: string, providers: Provider[]): string | null {
-  const split = splitTarget(text);
-  const provider = split && providers.find((p) => p.state.ready && p.name === split.name);
-  if (!split || !provider) return null;
-  const model = split.model;
-  return model && !modelProblem(model) ? `${provider.name}:${model}` : null;
+  const target = parseTarget(text);
+  const ready = target && providers.some((p) => p.state.ready && p.name === target.account);
+  if (!target || !ready) return null;
+  return target.model && !modelProblem(target.model) ? formatTarget(target) : null;
 }
 
 function median(values: number[]): number | null {
@@ -105,8 +109,8 @@ export function homeFigures(config: LocalSettings, providers: Provider[], record
   const today = records.filter((r) => now - Date.parse(r.at) < DAY);
   const tierFigure = (tier: Tier): Figure => {
     if (!config.tiers) return { label: TIER_NAME[tier], value: '–', detail: 'not chosen' };
-    const [model, provider] = targetLabel(flagValue(config.tiers[tier]), providers).split(' · ');
-    return { label: TIER_NAME[tier], value: model, detail: provider };
+    const { account, model } = config.tiers[tier];
+    return { label: TIER_NAME[tier], value: model, detail: accountLabel(account, providers) };
   };
   const tokens = today.reduce((sum, r) => sum + (r.tokens ? r.tokens.in + r.tokens.out : 0), 0);
   const frontier = today.filter((r) => r.picked === 'frontier').length;
@@ -256,7 +260,7 @@ export async function loadModelOptions(env: Env, providers: Provider[]): Promise
       return;
     }
     const listed = list.models.filter((m) => !m.hidden);
-    options.push(...listed.map((m) => withPrice({ value: `${list.account}:${m.id}`, label: m.id, hint: name }, priceForModel(catalog, list.kind, m.id))));
+    options.push(...listed.map((m) => withPrice({ value: formatTarget({ account: list.account, model: m.id }), label: m.id, hint: name }, priceForModel(catalog, list.kind, m.id))));
   });
   return { status: 'ready', options, problems };
 }

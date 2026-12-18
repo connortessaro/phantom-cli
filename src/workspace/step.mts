@@ -19,7 +19,7 @@ import { consentFits } from './consent.mts';
 import { highlightedIn, movePicker, pickerHints, pickerView, type PickerFocus } from './picker.mts';
 import { ACCOUNT_STATE_WORD, type Provider } from '../cli/accounts.mts';
 import { CHATGPT_PLAN } from '../local/accounts.mts';
-import { SENSITIVITIES, TIER_NAME, type Sensitivity } from '../local/config.mts';
+import { SENSITIVITIES, TIER_NAME, parseTarget, type Sensitivity } from '../local/config.mts';
 import { shown } from '../local/redact.mts';
 
 export const TABS = ['agent', 'providers', 'settings', 'report'] as const;
@@ -252,7 +252,7 @@ export function connectableOptions(state: WorkspaceState, filter = ''): Option[]
 
 export function tierOptions(state: WorkspaceState, row: ModelTierRow, account?: string): Option[] {
   const options = modelPool(state);
-  return sortOptionsForTier(account ? options.filter(option => option.value.startsWith(account + ':')) : options, row);
+  return sortOptionsForTier(account ? options.filter((option) => parseTarget(option.value)?.account === account) : options, row);
 }
 
 function rowsOf(state: WorkspaceState): string[] {
@@ -443,8 +443,7 @@ function onRow(state: WorkspaceState, value: string, press: KeyPress): Step {
 }
 
 function providerNeedingConnection(state: WorkspaceState, row: ModelTierRow): Provider | undefined {
-  const target = rowValue(state, row);
-  const provider = target ? providerOfTarget(target, state.data.providers) : undefined;
+  const provider = providerOfTarget(rowValue(state, row), state.data.providers);
   return provider && !provider.state.ready ? provider : undefined;
 }
 

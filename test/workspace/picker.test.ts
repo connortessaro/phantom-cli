@@ -43,6 +43,11 @@ describe('the provider list counts what the filter shows', () => {
     expect(view.models).toEqual(view.accounts[0].models);
   });
 
+  it('groups a model under the account before the first colon, and leaves out an option that names no account', () => {
+    const options = [{ label: 'openai/gpt-5.5:thinking', value: 'gw:openai/gpt-5.5:thinking' }, { label: 'stray', value: 'stray' }];
+    expect(pickerView(options, [], START).accounts.map((group) => [group.account, group.models.map((model) => model.value)])).toEqual([['gw', ['gw:openai/gpt-5.5:thinking']]]);
+  });
+
   it('a group with matches comes before a group with none', () => {
     const options = [{ label: 'a-model', value: 'alpha:a-model' }, { label: 'z-model', value: 'zeta:z-model' }];
     expect(pickerView(options, [], { ...START, filter: 'z-' }).accounts.map((group) => group.account)).toEqual(['zeta', 'alpha']);

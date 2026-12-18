@@ -1,4 +1,5 @@
 import { providerName, type Provider } from '../cli/accounts.mts';
+import { parseTarget } from '../local/config.mts';
 import { typedTarget, type Option } from './data.mts';
 import type { KeyPress } from './step.mts';
 
@@ -10,8 +11,6 @@ export type PickerFocus = {
   selectedProvider?: string;
 };
 
-const accountOf = (value: string) => value.split(':', 1)[0];
-
 export const highlightedIn = (options: Option[], highlighted: string | null): string | null => (options.some((option) => option.value === highlighted) ? highlighted : (options[0]?.value ?? null));
 
 export function pickerView(options: Option[], providers: Provider[], focus: PickerFocus) {
@@ -20,10 +19,11 @@ export function pickerView(options: Option[], providers: Provider[], focus: Pick
     if (provider.state.ready && (!focus.account || provider.name === focus.account)) groups.set(provider.name, []);
   }
   for (const option of options) {
-    const account = accountOf(option.value);
-    const models = groups.get(account);
+    const target = parseTarget(option.value);
+    if (!target) continue;
+    const models = groups.get(target.account);
     if (models) models.push(option);
-    else groups.set(account, [option]);
+    else groups.set(target.account, [option]);
   }
   const query = focus.filter.trim().toLowerCase();
   const accounts = Array.from(groups, ([account, models]) => {
@@ -32,14 +32,14 @@ export function pickerView(options: Option[], providers: Provider[], focus: Pick
     const matches = models.filter((model) => !query || model.value.toLowerCase().includes(query) || model.label.toLowerCase().includes(query));
     return { account, name, models: matches };
   }).sort((a, b) => Number(!a.models.length) - Number(!b.models.length) || a.name.localeCompare(b.name));
-  const preferred = focus.selectedProvider ?? accountOf(focus.option ?? '');
+  const preferred = focus.selectedProvider ?? parseTarget(focus.option ?? '')?.account;
   const preferredGroup = accounts.find((group) => group.account === preferred);
   const active = preferredGroup?.models.length || focus.selectedProvider ? (preferredGroup ?? accounts[0]) : (accounts.find((group) => group.models.length) ?? preferredGroup ?? accounts[0]);
   const models = active?.models ?? [];
   const selected = highlightedIn(models, focus.option);
   const allowManual = focus.filter.includes(':') && !accounts.some((group) => group.models.length);
   const typed = allowManual ? typedTarget(focus.filter.trim(), providers) : null;
-  const manual = typed && (!focus.account || accountOf(typed) === focus.account) ? typed : null;
+  const manual = typed && (!focus.account || parseTarget(typed)?.account === focus.account) ? typed : null;
   return { accounts, active, models, selected, manual };
 }
 

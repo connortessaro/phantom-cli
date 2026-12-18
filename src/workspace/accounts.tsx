@@ -322,11 +322,11 @@ export function AccountsTab({ state, width }: { state: WorkspaceState; width: nu
                     <Rule width={rightWidth - 4} label="ROUTING NOW" indent={0} />
                     {(['standard', 'frontier'] as const).map((tier) => {
                       const target = rowValue(state, tier);
-                      const thisProvider = target ? providerOfTarget(target, state.data.providers)?.name === provider.name : false;
+                      const thisProvider = providerOfTarget(target, state.data.providers)?.name === provider.name;
                       return (
                         <Text key={tier}>
                           <Text bold color={thisProvider ? 'accentBright' : 'accentDim'}>{`${tier === 'standard' ? 'STANDARD ' : 'FRONTIER '} `}</Text>
-                          <Text color={thisProvider ? undefined : 'muted'}>{cut(target ? targetLabel(target, state.data.providers) : 'not chosen', rightWidth - 16)}</Text>
+                          <Text color={thisProvider ? undefined : 'muted'}>{cut(targetLabel(target, state.data.providers), rightWidth - 16)}</Text>
                           {thisProvider ? <Text color="accent">{'  ◀ this provider'}</Text> : null}
                         </Text>
                       );

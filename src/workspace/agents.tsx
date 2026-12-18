@@ -29,8 +29,7 @@ function Wordmark({ columns, rows }: { columns: number; rows: number }) {
 }
 
 function tierNeeds(data: WorkspaceData, tier: Tier): string | null {
-  const target = data.saved[tier];
-  const provider = target ? providerOfTarget(target, data.providers) : undefined;
+  const provider = providerOfTarget(data.saved[tier], data.providers);
   return provider ? accountStillNeeds(provider) : null;
 }
 

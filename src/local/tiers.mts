@@ -3,8 +3,8 @@ import { readSession } from '../chatgpt/session.mts';
 import { die } from '../core/errors.mts';
 import { out, type CommandInput } from '../core/helpers.mts';
 import type { Env } from '../core/state.mts';
-import { chatCompletionsUrl, howToConnect, modelProblem, notYetProblem, providerHost, providerLabel, providerNamed, splitTarget } from './accounts.mts';
-import { SENSITIVITIES, TIERS, TIER_NAME, accountsInUse, describeTier, hasTiers, isPlanAccount, savedOrNothing, writeLocalConfig, type Account, type LocalConfig, type LocalSettings, type Sensitivity, type Target, type Tier } from './config.mts';
+import { chatCompletionsUrl, howToConnect, modelProblem, notYetProblem, providerHost, providerLabel, providerNamed } from './accounts.mts';
+import { SENSITIVITIES, TIERS, TIER_NAME, accountsInUse, describeTier, hasTiers, isPlanAccount, parseTarget, savedOrNothing, writeLocalConfig, type Account, type LocalConfig, type LocalSettings, type Sensitivity, type Target, type Tier } from './config.mts';
 import { fixCommand, missingText, resolveKey } from './keys.mts';
 import { shown } from './redact.mts';
 import { listModels, type ModelList } from './models.mts';
@@ -95,15 +95,14 @@ function withFlags(base: LocalSettings, flags: CommandInput['flags'], catalog: C
   for (const tier of TIERS) {
     const value = flags[tier];
     if (value === undefined) continue;
-    const split = typeof value === 'string' ? splitTarget(value) : null;
-    const named = split && (Object.hasOwn(accounts, split.name) ? accounts[split.name].provider : providerNamed(catalog, split.name));
-    if (!split || !split.model) die(`--${tier} needs an account and a model, such as zai:glm-5.4.`, 'local_setup_usage');
-    const { name } = split;
+    const target = typeof value === 'string' ? parseTarget(value) : null;
+    if (!target || !target.model) die(`--${tier} needs an account and a model, such as zai:glm-5.4.`, 'local_setup_usage');
+    const { account: name, model } = target;
     if (!Object.hasOwn(accounts, name)) {
+      const named = providerNamed(catalog, name);
       if (!named) die(`--${tier} names account "${shown(name)}". Use an account in local.json, gateway, zai, zai-api, chatgpt or a provider id from models.dev's catalog, such as deepseek.`, 'local_setup_usage');
       accounts[name] = newAccount(catalog, accounts, named);
     }
-    const model = split.model;
     const problem = modelProblem(model);
     if (problem) die(`--${tier}: ${problem}.`, 'local_setup_usage');
     const account = accounts[name];
@@ -111,7 +110,6 @@ function withFlags(base: LocalSettings, flags: CommandInput['flags'], catalog: C
       const found = chatCompletionsUrl(catalog, account.provider, model);
       if ('code' in found && found.code !== 'local_provider_unknown') die(`--${tier}: ${found.why}. local.json is unchanged.`, found.code);
     }
-    const target = { account: name, model };
     picked[tier] = target;
     chosen.push(target);
   }
