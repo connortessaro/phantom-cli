@@ -45,6 +45,18 @@ describe('cli/run', () => {
     expect(r.error()).toMatchObject({ code: 'unknown_flag' });
     expect(r.error().message).toContain('--since?');
     expect((await cli(['settings', 'show', '--bogus'], tenv())).error().code).toBe('unknown_flag');
+    expect((await cli(['replay', '--improve-ai-model', 'on'], tenv())).error().code).toBe('unknown_flag');
+  });
+
+  it('each command declares its flags and its help shows every one; the agents pass theirs on', () => {
+    for (const command of COMMANDS) {
+      if (command.flags.kind === 'passed-to-agent') {
+        expect(['pi', 'opencode', 'codex', 'claude']).toContain(command.name);
+        continue;
+      }
+      for (const name of command.flags.names) expect(command.help, `phantom ${command.name} --${name}`).toMatch(new RegExp(`--${name}(?![a-z0-9-])`));
+    }
+    expect(COMMANDS.filter((command) => command.flags.kind === 'passed-to-agent').map((command) => command.name)).toEqual(['pi', 'opencode', 'codex', 'claude']);
   });
 
   it('main() runs the CLI from process.argv and exits with its code on failure', async () => {
