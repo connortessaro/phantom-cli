@@ -127,8 +127,6 @@ function SetupPrompt({ data, focused, hasProvider }: { data: WorkspaceData; focu
   );
 }
 
-const CHROME_ROWS = 4;
-const BANNER_MARGIN_ROWS = 2;
 const TALLEST_BANNER_ROWS = 10;
 const SPACIOUS_ROWS = 33;
 const SPACIOUS_RESERVED_ROWS = 23;
