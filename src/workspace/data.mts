@@ -11,7 +11,7 @@ import { readRequests, summarize, type Report } from '../local/report.mts';
 import type { RequestRecord } from '../local/request-log.mts';
 import { doNotTrack, improveAiModelAsk } from '../local/improve-ai-model.mts';
 import { tracesFolder } from '../local/traces.mts';
-import { shown } from '../local/keys.mts';
+import { shown } from '../local/redact.mts';
 import { dailyRequests, hourlyRequests, type HourColumn } from './chart.mts';
 import { compactCount, reportTableLines } from './report-table.mts';
 import { providerName, readSettings, type Provider } from '../cli/accounts.mts';

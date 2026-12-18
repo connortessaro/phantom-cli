@@ -26,7 +26,8 @@ vi.mock('node:child_process', async (importOriginal) => {
 
 import type { CliError } from '../../src/core/errors.mts';
 import { startRouter } from '../../src/local/command.mts';
-import { keyRowText, noKeyText, shown } from '../../src/local/keys.mts';
+import { keyRowText, noKeyText } from '../../src/local/keys.mts';
+import { shown } from '../../src/local/redact.mts';
 import { keychain } from '../../src/core/secrets.mts';
 import { localConfigPath, tiersSaved, writeLocalConfig } from '../../src/local/config.mts';
 import { readSettings } from '../../src/cli/accounts.mts';

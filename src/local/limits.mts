@@ -1,6 +1,6 @@
 import { CHATGPT_PLAN } from './accounts.mts';
 import { TIER_NAME, type Tier } from './config.mts';
-import { shown } from './keys.mts';
+import { shown } from './redact.mts';
 import { retryAfterMs } from './retry-after.mts';
 
 export type LimitAt = { tier: Tier; account: string; provider: string };

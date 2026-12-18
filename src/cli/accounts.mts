@@ -4,7 +4,8 @@ import { readSession } from '../chatgpt/session.mts';
 import { loadCatalog } from '../catalog/catalog.mts';
 import { BUILT_IN_NAMES, CHATGPT_PLAN, howToConnect, providerHost, providerLabel, providerNamed } from '../local/accounts.mts';
 import { NOTHING_SAVED, TIERS, TIER_NAME, hasTiers, isPlanAccount, localConfigPath, readLocalSettings, type Account, type KeySource, type LocalConfig, type LocalSettings, type Tier } from '../local/config.mts';
-import { keyRow, shown } from '../local/keys.mts';
+import { keyRow } from '../local/keys.mts';
+import { shown } from '../local/redact.mts';
 import { readRequests } from '../local/report.mts';
 import { requestLogPaths } from '../local/request-log.mts';
 

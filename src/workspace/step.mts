@@ -20,7 +20,7 @@ import { highlightedIn, movePicker, pickerHints, pickerView, type PickerFocus } 
 import { ACCOUNT_STATE_WORD, type Provider } from '../cli/accounts.mts';
 import { CHATGPT_PLAN } from '../local/accounts.mts';
 import { SENSITIVITIES, TIER_NAME, type Sensitivity } from '../local/config.mts';
-import { shown } from '../local/keys.mts';
+import { shown } from '../local/redact.mts';
 
 export const TABS = ['agent', 'providers', 'settings', 'report'] as const;
 export type Tab = (typeof TABS)[number];

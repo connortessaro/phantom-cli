@@ -15,7 +15,8 @@ import { TIERS, TIER_NAME, isPlanAccount, localConfigPath, readLocalSettings, ti
 import { accountLabel } from '../local/accounts.mts';
 import { colorOn, cutMiddle, paint, paintCommands, type Paint } from '../core/style.mts';
 import type { RequestRecord } from '../local/request-log.mts';
-import { fixCommand, shown } from '../local/keys.mts';
+import { fixCommand } from '../local/keys.mts';
+import { shown } from '../local/redact.mts';
 import { LOCAL_MODEL } from '../local/server.mts';
 import { codexLocalModelCatalog } from './codex-catalog.mts';
 import { lastAgentRunPath, rememberAgentRun } from './last-run.mts';

@@ -1,6 +1,6 @@
 import type { Tier } from './config.mts';
 import type { TierPick } from './decide.mts';
-import { shown } from './keys.mts';
+import { shown } from './redact.mts';
 import type { Outcome } from './request-log.mts';
 
 export type Answered = {

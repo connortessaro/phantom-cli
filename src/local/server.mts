@@ -6,7 +6,7 @@ import { VERSION } from '../core/version.mts';
 import { OVER_BODY_CAP, loopbackRefusal, readCappedBody, type LoopbackRefusal } from '../core/loopback.mts';
 import type { Session } from '../chatgpt/session.mts';
 import { CHATGPT_PLAN } from './accounts.mts';
-import { shown } from './keys.mts';
+import { shown } from './redact.mts';
 import { chatToPlanRequest, chunksToCompletion, classifyPlanError, readPlan, sessionProblem, signInAdvice, type ChatChunk } from './chatgpt-plan.mts';
 import { readChatAnswer, type AgentFormat, type AgentRequest, type Json } from './chat-answer.mts';
 import { ANTHROPIC_MESSAGES } from './anthropic-messages.mts';

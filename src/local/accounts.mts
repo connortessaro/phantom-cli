@@ -1,6 +1,6 @@
 import { findModel, type ApiName, type Catalog } from '../catalog/catalog.mts';
 import { OPENAI } from '../chatgpt/session.mts';
-import { shown } from './keys.mts';
+import { shown } from './redact.mts';
 
 /** The ChatGPT plan: https://developers.openai.com/siwc/token-sharing-open-source/models-and-inference */
 export const CHATGPT_PLAN = { provider: 'openai-chatgpt', label: 'ChatGPT plan', responsesUrl: OPENAI.responses };

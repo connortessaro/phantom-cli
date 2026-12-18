@@ -63,5 +63,5 @@ These are the places a bug counts as a vulnerability:
   agent's environment, arguments or files is a vulnerability.
 - **Keys in output.** No command prints a key: not `settings show`, not the
   screens, not the routing line, not the hidden prompt (dots only). A name the
-  person typed goes through `shown` in `src/local/keys.mts`, which masks a key
+  person typed goes through `shown` in `src/local/redact.mts`, which masks a key
   pasted where a name belongs. A command that prints a key has a bug.

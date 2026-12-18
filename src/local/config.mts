@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { die } from '../core/errors.mts';
 import { stateDir, writePrivate, type Env } from '../core/state.mts';
 import { CHATGPT_PLAN, OLD_KINDS, isEnvName, isKeyHost, modelProblem } from './accounts.mts';
-import { shown } from './keys.mts';
+import { shown } from './redact.mts';
 
 export type Tier = 'standard' | 'frontier';
 export const TIERS: readonly Tier[] = ['standard', 'frontier'];
