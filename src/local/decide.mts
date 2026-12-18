@@ -10,11 +10,11 @@ export type NoTierCause = 'key-refused' | 'rate-limited' | 'request-too-large' |
 
 export type NoTier = { cause: NoTierCause; sentence: string };
 
-export type TierPick = { tier: Tier; reason: string; noTier?: NoTier };
+export type TierPick = { tier: Tier; reason: string; heldRequests?: number; noTier?: NoTier };
 
-export type ServerTier = { tier: Tier; reason: string };
+export type ServerTier = { tier: Tier; reason: string; heldRequests?: number };
 
-export type AskForTier = (messages: unknown[], session: string | null, sensitivity: Sensitivity) => Promise<ServerTier>;
+export type AskForTier = (messages: unknown[], session: string | null, sensitivity: Sensitivity, heldRequests?: number) => Promise<ServerTier>;
 
 export type ReadsImages = boolean | 'unknown';
 
@@ -47,13 +47,13 @@ class TierCallRefused extends PhantomApiError {
 }
 
 export function askPhantomForTier(key: PhantomKeySource, baseUrl: string): AskForTier {
-  return async (messages, session, sensitivity) => {
+  return async (messages, session, sensitivity, heldRequests) => {
     const apiKey = await key.get();
     const { res, answer } = await fetchAnswer(
       `${apiBase(baseUrl)}/tier`,
       {
         method: 'POST',
-        headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json', ...(session ? { 'x-phantom-session': session.slice(0, 200) } : {}) },
+        headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json', ...(heldRequests !== undefined && { 'x-phantom-held-requests': String(heldRequests) }), ...(session ? { 'x-phantom-session': session.slice(0, 200) } : {}) },
         body: JSON.stringify(tierRequestBodyUnderCap(messages, sensitivity)),
       },
       'POST /tier',
@@ -67,7 +67,10 @@ export function askPhantomForTier(key: PhantomKeySource, baseUrl: string): AskFo
       throw new TierCallRefused(refusal, message, res.status === 429 ? retryAfterMs(res.headers.get('retry-after')) : null);
     }
     const { tier, reason } = (answer.json ?? {}) as { tier?: unknown; reason?: unknown };
-    if ((tier === 'standard' || tier === 'frontier') && typeof reason === 'string' && reason) return { tier, reason };
+    if ((tier === 'standard' || tier === 'frontier') && typeof reason === 'string' && reason) {
+      const remaining = res.headers.get('x-phantom-held-requests');
+      return { tier, reason, ...(remaining !== null && /^[0-8]$/.test(remaining) && { heldRequests: Number(remaining) }) };
+    }
     throw new CliError('PHANTOM answered without a tier.', 'tier_answer_invalid');
   };
 }
@@ -116,7 +119,7 @@ function causeOfStatus(status: number): NoTierCause {
   return status >= 500 ? 'server-error' : 'bad-answer';
 }
 
-function remember(memory: Map<string, Tier>, convo: string, tier: Tier): void {
+function remember<T>(memory: Map<string, T>, convo: string, tier: T): void {
   memory.delete(convo);
   memory.set(convo, tier);
   if (memory.size > MAX_REMEMBERED) memory.delete(memory.keys().next().value!);
@@ -132,6 +135,8 @@ export function phantomPicker(opts: {
   const sensitivity = opts.sensitivity ?? 'balanced';
   const maxMoveUpTokens = opts.maxMoveUpTokens ?? MAX_MOVE_UP_TOKENS;
   const lastTier = new Map<string, Tier>();
+  // Only the next distinct request in the same task consumes a hold.
+  const holds = new Map<string, { digest: string; before: number; after: number; expires: number }>();
   const warned = new Set<string>();
   const warnOnce = (line: string) => {
     if (warned.has(line)) return;
@@ -146,7 +151,17 @@ export function phantomPicker(opts: {
     const keptOrStandard = (noTier: NoTier): TierPick => ({ tier: (convo && lastTier.get(convo)) || 'standard', reason: UNAVAILABLE, noTier });
     if (tierCallsPaused && Date.now() < tierCallsPaused.until) return keptOrStandard(tierCallsPaused.noTier);
     try {
-      return await opts.askForTier(Array.isArray(messages) ? messages : [], agentSession(headers), sensitivity);
+      const history = Array.isArray(messages) ? messages : [];
+      const session = agentSession(headers);
+      if (!convo) return await opts.askForTier(history, session, sensitivity);
+      const digest = createHmac('sha256', SALT).update(JSON.stringify(history)).digest('hex');
+      const previous = holds.get(convo);
+      const before = previous && previous.expires > Date.now() ? (previous.digest === digest ? previous.before : previous.after) : 0;
+      const answer = await opts.askForTier(history, session, sensitivity, before);
+      if (answer.heldRequests !== undefined) {
+        remember(holds, convo, {digest, before, after: answer.heldRequests, expires: Date.now() + 3_600_000});
+      }
+      return answer;
     } catch (err) {
       const noTier = noTierFrom(err);
       const pauseMs = err instanceof TierCallRefused && err.retryAfterMs !== null && err.retryAfterMs > 0 ? err.retryAfterMs : TIER_CALL_PAUSE_MS;

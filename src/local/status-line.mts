@@ -52,7 +52,7 @@ function where(answered: Answered): string {
   return `${shown(answered.model)} on ${shown(answered.account)}`;
 }
 
-function whyInWords(pick: TierPick): string {
+function whyInWords(pick: TierPick, fallback = pick.reason): string {
   switch (pick.reason) {
     case 'helper':
       return 'a helper agent';
@@ -75,7 +75,7 @@ function whyInWords(pick: TierPick): string {
     case 'image':
       return `an image ${pick.tier === 'frontier' ? 'Standard' : 'Frontier'}'s model can't read`;
     default:
-      return pick.reason;
+      return fallback;
   }
 }
 
@@ -87,4 +87,17 @@ function failureInWords(answered: Answered): string {
 
 function headerSafe(text: string): string {
   return text.replace(/[^\x20-\x7e]/g, '?');
+}
+
+
+// Only successful, non-helper responses establish the last displayed model.
+export function switchNotices(write: (text: string) => void) {
+  let last: { tier: Tier; model: string } | undefined;
+  return (record: Pick<import('./request-log.mts').RequestRecord, 'picked' | 'model' | 'reason' | 'outcome'>) => {
+    const {picked: tier, model, reason} = record;
+    if (record.outcome !== 'ok' || reason === 'helper' || (last?.tier === tier && last.model === model)) return;
+    const from = last ? TIER_NAMES[last.tier] + ' -> ' : '';
+    last = {tier, model};
+    write(headerSafe(`PHANTOM | ${from}${TIER_NAMES[tier]} | ${shown(model)} | ${whyInWords({tier,reason},'router decision')}`) + '\n');
+  };
 }

@@ -156,7 +156,7 @@ describe('the workspace reducer: Report', () => {
     from: '2026-12-06T03:00:00.000Z',
     to: '2026-12-06T16:00:00.000Z',
     tiers: { standard: 36, frontier: 54 },
-    models: Array.from({ length: 8 }, (_, k) => ({ account: 'gateway', model: `vendor/model-${k}`, requests: 15, tokens_in: 500_000, tokens_out: 30_000, total_ms_p50: 2200, total_ms_p95: 3600, first_byte_ms_p50: 600 })),
+    models: Array.from({ length: 8 }, (_, k) => ({ account: 'gateway', model: `vendor/model-${k}`, requests: 15, measured_requests: 15, tokens_in: 500_000, tokens_out: 30_000, total_ms_p50: 2200, total_ms_p95: 3600, first_byte_ms_p50: 600 })),
     reasons: ['short', 'long', 'tools'].map((reason) => ({ reason, requests: 30 })),
     conversations: { count: 23, started_on_frontier: 5, moved_up: 4, came_back_down: 1 },
     failures: [],
@@ -488,4 +488,24 @@ describe('the workspace reducer: adding a provider and picking its model', () =>
     expect(openedTier.state.tab).toBe('settings');
     expect(openedTier.state.focus).toMatchObject({ at: 'dropdown', row: 'frontier', account: 'zai' });
   });
+});
+
+it('gives keyboard guidance for reachable focus states without running effects', () => {
+  const keys: Press[] = ['up','down','left','right','tab','shift-tab','enter','escape','ctrl-k','backspace',...['?','/','a','m','x'].map(text=>({text}))];
+  for (const env of [plansEnv(),tenv()]) {
+    const queue = [opened(env)];
+    const visited = new Set<string>();
+    for(const state of queue) {
+      const key = JSON.stringify([state.tab,state.focus.at,'value' in state.focus ? state.focus.value : '', 'purpose' in state.focus ? state.focus.purpose : '', !!state.filter]);
+      if(visited.has(key)) continue;
+      visited.add(key);
+      expect(hintText(state).trim().length,key).toBeGreaterThan(0);
+      expect(step(state,{key:'ctrl-c'}).effect).toEqual({type:'exit',code:130});
+      for(const input of keys) {
+        const next = press(state,[input]);
+        if(!next.effects.length) queue.push(next.state);
+      }
+    }
+    expect([...visited].some(key=>key.includes('range'))).toBe(true);
+  }
 });

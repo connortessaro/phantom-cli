@@ -60,7 +60,7 @@ describe("local/decide: phantom asks PHANTOM's server for the tier", () => {
       {
         url: `${SERVER}/tier`,
         method: 'POST',
-        headers: { Authorization: 'Bearer sk-phantom-test', 'Content-Type': 'application/json', 'x-phantom-session': 'session-7' },
+        headers: { Authorization: 'Bearer sk-phantom-test', 'Content-Type': 'application/json', 'x-phantom-held-requests': '0', 'x-phantom-session': 'session-7' },
         body: { messages, sensitivity: 'strict' },
       },
     ]);
@@ -514,4 +514,23 @@ describe('local/decide: the size estimate behind the move-up limit', () => {
     expect(await pick(none, 'short')).toEqual({ tier: 'frontier', reason: 'router:auto' });
     expect(await pick(none, 'x'.repeat(200_000))).toEqual({ tier: 'standard', reason: 'too-large' });
   });
+});
+
+it('carries holds across servers, retries the same step and isolates tasks', async () => {
+  const sent: number[] = [];
+  const pick = phantomPicker({warn:vi.fn(),askForTier:async (messages,session,preset,remaining=0)=>{
+    sent.push(remaining);
+    return {tier:'frontier',reason:'router:override',heldRequests: remaining ? remaining-1 : 2};
+  }});
+  for(const step of [toolError,[...toolError,agent('a')],[...toolError,agent('a')],[user('other')],[...toolError,agent('b')]]) await pick(new Headers(),step);
+  expect(sent).toEqual([0,2,2,0,1]);
+});
+
+it('round trips the optional remaining count and ignores invalid responses', async () => {
+  const fetched = stubFetch(() => new Response(JSON.stringify(AUTO),{headers:{'x-phantom-held-requests':'2'}}));
+  const ask = askPhantomForTier(KEY, 'https://phantom.test/v1');
+  expect(await ask(toolError, null, 'balanced',3)).toEqual({...AUTO,heldRequests:2});
+  expect(calls(fetched)[0].headers['x-phantom-held-requests']).toBe('3');
+  stubFetch(() => new Response(JSON.stringify(AUTO),{headers:{'x-phantom-held-requests':'-1'}}));
+  expect(await ask(toolError, null, 'balanced',3)).toEqual(AUTO);
 });

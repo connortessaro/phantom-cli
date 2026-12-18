@@ -16,12 +16,28 @@ curl -fsSL https://phantom.codes/install | sh
 
 ## Quick start
 
+For each routing decision the CLI sends message history, including tool results, to the hosted PHANTOM tier API. This happens even with **Improve AI model** off. That setting controls sharing for training. Your provider handles the model request.
+
 1. Run `phantom`. Under **PROVIDERS**, connect the accounts you want to use: a key for a provider such as Z.AI or the Vercel AI Gateway, or your ChatGPT plan.
 2. Under **SETTINGS**, pick a model for Standard and one for Frontier.
 3. Under **AGENT**, pick an agent and press Enter. Or start one with `phantom pi`, `phantom opencode`, `phantom claude` or `phantom codex`.
 4. Under **REPORT**, or with `phantom report`, see which tier each request went to and what it cost in tokens and time.
 
 `phantom doctor` checks the setup and says how to fix each problem it finds.
+
+### See a switch
+
+Run `PHANTOM_SWITCHES=1 phantom pi` to print the first model and each change to stderr. After the run, open **REPORT** or run `phantom report --since 1h`. The report counts only tokens your providers reported. It marks partial totals and shows “usage unavailable” when none were measured.
+
+Here’s the [synthetic build demo](https://github.com/connortessaro/phantom/blob/main/examples/routing.mjs) on Balanced. Run `pnpm demo` in the router checkout to step through it without making model calls.
+
+```text
+Start the build task | standard | fall_open | hold 0
+Build runs out of memory | frontier | critical_error | hold 2
+Read the build settings | frontier | capable_hold | hold 1
+Reduce parallelism | frontier | capable_hold | hold 0
+Build succeeds | standard | dimensions | hold 0
+```
 
 ## The workspace
 

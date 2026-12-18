@@ -58,7 +58,7 @@ describe('the Home figures', () => {
     const env = plansEnv();
     const figures = homeFigures(PLANS, readWorkspace(env, INSTALLED).providers, records, NOW);
     expect(figure(figures, 'Requests').value).toBe('4');
-    expect(figure(figures, 'Tokens').value).toBe('1.0M');
+    expect(figure(figures, 'Tokens')).toMatchObject({value:'1.0M',detail:'3/4 measured'});
     expect(figure(figures, 'On Frontier').value).toBe('50%');
     expect(figure(figures, 'Latency').value).toBe('1.5 s');
   });
@@ -71,7 +71,7 @@ describe('the Home figures', () => {
       frontier: { label: 'Frontier', value: 'anthropic/claude-sonnet-5.5', detail: 'Vercel AI Gateway' },
     });
     expect(figure(figures, 'Requests').value).toBe('0');
-    expect(figure(figures, 'Tokens').value).toBe('0');
+    expect(figure(figures, 'Tokens').value).toBe('–');
     expect(figure(figures, 'On Frontier').value).toBe('–');
     expect(figure(figures, 'Latency').value).toBe('–');
   });
@@ -214,4 +214,14 @@ describe('sortOptionsForTier', () => {
     expect(sortOptionsForTier(opts, 'frontier').map((o) => o.label)).toEqual(['claude-opus-4', 'gpt-4.1-mini', 'claude-haiku-4']);
     expect(sortOptionsForTier(opts, 'sensitivity')).toBe(opts);
   });
+});
+
+it('labels the last run at the report time and ignores a future clock', async () => {
+  const {rememberAgentRun}=await import('../../src/agents/last-run.mts');
+  const env=plansEnv();
+  rememberAgentRun(env,'pi',new Date(NOW));
+  for(const [offset,ago] of [[0,'0s ago'],[60000,'1m ago'],[HOUR,'1h ago'],[24*HOUR,'1d ago']] as const){
+    expect(readWorkspace(env,INSTALLED,NOW+offset).lastRun).toEqual({agent:'pi',ago});
+  }
+  expect(readWorkspace(env,INSTALLED,NOW-1).lastRun).toBeNull();
 });

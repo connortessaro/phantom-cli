@@ -9,8 +9,8 @@ const BUSY_REPORT: Report = {
   to: '2026-12-16T22:46:00.000Z',
   tiers: { standard: 81, frontier: 12 },
   models: [
-    { account: 'zai', model: 'glm-5.4', requests: 81, tokens_in: 972_900, tokens_out: 96_300, total_ms_p50: 5000, total_ms_p95: 8500, first_byte_ms_p50: 570 },
-    { account: 'gateway', model: 'anthropic/claude-sonnet-5.5', requests: 12, tokens_in: 143_000, tokens_out: 14_000, total_ms_p50: 5000, total_ms_p95: 8500, first_byte_ms_p50: null },
+    { account: 'zai', model: 'glm-5.4', requests: 81, measured_requests: 81, tokens_in: 972_900, tokens_out: 96_300, total_ms_p50: 5000, total_ms_p95: 8500, first_byte_ms_p50: 570 },
+    { account: 'gateway', model: 'anthropic/claude-sonnet-5.5', requests: 12, measured_requests: 12, tokens_in: 143_000, tokens_out: 14_000, total_ms_p50: 5000, total_ms_p95: 8500, first_byte_ms_p50: null },
   ],
   reasons: [
     { reason: 'short', requests: 47 },
@@ -54,7 +54,7 @@ describe('the TUI Report tables', () => {
 
   it('lists failures and the task counts on one line each', () => {
     const all = texts(110).join('\n');
-    expect(all).toContain('9 · 1 started on Frontier · 3 moved up partway · 2 came back down');
+    expect(all).toContain('9 · 1 first seen on Frontier · 3 moved up partway · 2 came back down');
     expect(all).toContain('2 upstream-error (503)');
     expect(reportTableLines({ ...BUSY_REPORT, failures: [] }, 110, 'UTC').at(-1)?.text).toBe('none');
   });
@@ -81,4 +81,14 @@ describe('the TUI Report tables', () => {
   it('compactCount reads thousands and millions', () => {
     expect([0, 999, 1000, 1500, 972_900, 1_200_000].map(compactCount)).toEqual(['0', '999', '1.0K', '1.5K', '972.9K', '1.2M']);
   });
+});
+
+it('labels missing or partial counts even when token columns are hidden', () => {
+  const models=[{...BUSY_REPORT.models[0],measured_requests:0,tokens_in:null,tokens_out:null},{...BUSY_REPORT.models[1],measured_requests:3}];
+  for(const width of [40,110]){
+    const lines=reportTableLines({...BUSY_REPORT,models,failures:[{outcome:'unreachable',status:null,requests:2}]},width).map(line=>line.text).join('\n');
+    expect(lines).toContain('usage unavailable');
+    expect(lines).toContain('3/12 measured');
+    expect(lines).toContain('2 unreachable');
+  }
 });

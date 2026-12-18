@@ -19,6 +19,7 @@ export type RequestRecord = {
   stream: boolean;
   picked: Tier;
   reason: string;
+  held_requests?: number;
   account: string;
   model: string;
   because?: string;

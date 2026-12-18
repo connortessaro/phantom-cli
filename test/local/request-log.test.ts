@@ -121,3 +121,12 @@ describe('local/request-log', () => {
     expect(existsSync(requestLogPaths(env).current)).toBe(false);
   });
 });
+
+it('round trips the synthetic v2 records shared with downstream readers',async()=>{
+  const env=tenv();
+  const fixture=readFileSync(path.join(import.meta.dirname,'fixtures/routing-v2.jsonl'),'utf8').trim().split('\n').map(line=>JSON.parse(line));
+  const log=requestLog({env,warn:line=>{throw new Error(line)}});
+  for(const request of fixture) log.write(request);
+  await log.idle();
+  expect(lines(requestLogPaths(env).current)).toEqual(fixture);
+});

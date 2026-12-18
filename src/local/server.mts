@@ -392,6 +392,7 @@ export async function startLocalServer(opts: LocalServerOptions): Promise<LocalS
         stream: agentBody.stream === true,
         picked: pick.tier,
         reason: pick.reason,
+        ...(pick.heldRequests !== undefined && { held_requests: pick.heldRequests }),
         ...(pick.noTier && { because: pick.noTier.cause }),
         account: target.account,
         model: target.model,
