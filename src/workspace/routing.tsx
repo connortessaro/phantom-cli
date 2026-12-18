@@ -5,7 +5,8 @@ import { CONSENT_SIDE_COLUMNS } from './consent.mts';
 import { accountStillNeeds } from '../cli/accounts.mts';
 import { SENSITIVITIES, type Sensitivity } from '../local/config.mts';
 import { CHECKBOX_ROW, providerOfTarget, targetLabel } from './data.mts';
-import { Buttons, Notice, Rule, cut } from './parts.tsx';
+import { cut } from '../core/style.mts';
+import { Buttons, Notice, Rule } from './parts.tsx';
 import { ModelPicker } from './model-picker.tsx';
 import { rowValue, tierOptions, type SettingsRow, type WorkspaceState } from './step.mts';
 

@@ -1,5 +1,6 @@
 import { TIERS, type Tier } from '../local/config.mts';
 import { causeInWords, reportText, type Report } from '../local/report.mts';
+import { cut } from '../core/style.mts';
 
 export type ReportLineKind = 'title' | 'header' | 'row' | 'plain';
 export type ReportLine = { kind: ReportLineKind; text: string };
@@ -32,8 +33,6 @@ const REASON_WORDS: Record<string, string> = {
 };
 
 const reasonInWords = (reason: string) => REASON_WORDS[reason] ?? reason.replaceAll('-', ' ').replace(':', ': ');
-
-const cut = (text: string, width: number) => (text.length <= width ? text : width > 1 ? `${text.slice(0, width - 1)}…` : text.slice(0, width));
 
 const barOf = (share: number, width: number) => {
   const filled = Math.round(share * width);

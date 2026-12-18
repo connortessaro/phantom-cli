@@ -3,7 +3,8 @@ import { wordmark } from '../core/brand.mts';
 import { TIERS, type Tier } from '../local/config.mts';
 import { Box, Text, type ExactColor } from './colors.tsx';
 import { providerOfTarget, type WorkspaceData } from './data.mts';
-import { Rule, cut } from './parts.tsx';
+import { cut } from '../core/style.mts';
+import { Rule } from './parts.tsx';
 import { orderedStartableAgents } from './step.mts';
 
 const WORDMARK_TOP_RGB = [0xb8, 0xff, 0xe4] as const;

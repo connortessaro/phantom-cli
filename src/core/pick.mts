@@ -1,6 +1,6 @@
 import { emitKeypressEvents } from 'node:readline';
 import type { Env } from './state.mts';
-import { colorOn, paint, type Paint } from './style.mts';
+import { colorOn, cut, paint, type Paint } from './style.mts';
 
 export type Choice<T> = { label: string; hint?: string; value: T };
 
@@ -11,7 +11,7 @@ export type PickIo = { write: (s: string) => void; env: Env; keys?: () => KeySou
 
 const fitHint = (hint: string, used: number, columns?: number) => {
   const room = (columns ?? process.stderr.columns ?? 100) - used - 1;
-  return hint.length <= room ? hint : room > 3 ? hint.slice(0, room - 1) + '…' : '';
+  return hint.length <= room ? hint : room > 3 ? cut(hint, room) : '';
 };
 
 export class Cancelled extends Error {

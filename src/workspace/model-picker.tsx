@@ -1,7 +1,8 @@
 import type { Provider } from '../cli/accounts.mts';
 import { Box, Text } from './colors.tsx';
 import { modelInputPrice, targetLabel, type ModelOptions, type Option } from './data.mts';
-import { cut, windowAround } from './parts.tsx';
+import { cut } from '../core/style.mts';
+import { windowAround } from './parts.tsx';
 import { pickerView, type PickerFocus } from './picker.mts';
 import type { Size } from './step.mts';
 

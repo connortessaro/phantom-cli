@@ -2,7 +2,8 @@ import { Box, Text, type Role } from './colors.tsx';
 import { CHATGPT_PLAN } from '../local/accounts.mts';
 import { TIER_NAME } from '../local/config.mts';
 import { ACCOUNT_STATE_WORD, providerName, type Provider } from '../cli/accounts.mts';
-import { Buttons, Dropdown, FilterLine, LEFT_BAR, Notice, Rule, Table, TextBox, cut, windowAround } from './parts.tsx';
+import { cut } from '../core/style.mts';
+import { Buttons, Dropdown, FilterLine, LEFT_BAR, Notice, Rule, Table, TextBox, windowAround } from './parts.tsx';
 import { providerOfTarget, targetLabel } from './data.mts';
 import { accountActions, connectableOptions, rowValue, visibleAccounts, type AccountAction, type WorkspaceState } from './step.mts';
 

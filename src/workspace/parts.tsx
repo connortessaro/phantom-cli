@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { cut } from '../core/style.mts';
 import { VERSION } from '../core/version.mts';
 import { Box, Text, useColorsOn, type Role } from './colors.tsx';
 import type { ChartLine, ChartTone } from './chart.mts';
@@ -57,7 +58,6 @@ export function KeyHints({ text }: { text: string }) {
   );
 }
 
-export const cut = (text: string, width: number) => (text.length <= width ? text : width <= 1 ? '…'.slice(0, width) : text.slice(0, width - 1) + '…');
 
 const TAB_GAP = 1;
 const TAB_PADDING = 1;
