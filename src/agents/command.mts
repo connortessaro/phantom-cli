@@ -1,3 +1,4 @@
+import { switchNotices } from '../local/status-line.mts';
 import os from 'node:os';
 import { randomBytes } from 'node:crypto';
 import path from 'node:path';
@@ -393,6 +394,7 @@ async function routeOnThisComputer(name: Agent, agentArgs: string[], input: Comm
   const warning = (line: string) => `  ${p.yellow('!')} ${paintCommands(p, line.replace(/^phantom: /, ''))}`;
   const token = runToken();
   const records: RequestRecord[] = [];
+  const notice = env.PHANTOM_SWITCHES === '1' ? switchNotices((line) => io.stderr(line)) : null;
   const atStart: string[] = [];
   const afterRun = new Set<string>();
   let router: Awaited<ReturnType<typeof startRouter>>;
@@ -403,7 +405,7 @@ async function routeOnThisComputer(name: Agent, agentArgs: string[], input: Comm
       notify: (line) => atStart.push(line),
       warn: (line) => afterRun.add(line),
       warnAfterRun: (line) => afterRun.add(line),
-      onRequest: (record) => records.push(record),
+      onRequest: (record) => { records.push(record); notice?.(record); },
     });
   } catch (err) {
     if (atStart.length) io.stderr(atStart.map(warning).join('\n') + '\n');

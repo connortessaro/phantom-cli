@@ -42,7 +42,8 @@ export function UsageTab({ state }: { state: WorkspaceState }) {
   const layout = reportLayout(state.size);
 
   const report = state.data.usage[state.usageDays];
-  const tokens = report.models.reduce((sum, m) => sum + m.tokens_in + m.tokens_out, 0);
+  const measured = report.models.reduce((sum, m) => sum + m.measured_requests, 0);
+  const tokens = report.models.reduce((sum, m) => sum + (m.tokens_in ?? 0) + (m.tokens_out ?? 0), 0);
   const frontierPct = report.requests ? `${Math.round((100 * report.tiers.frontier) / report.requests)}%` : '–';
 
   const chart = layout.chartHeight > 0 && report.requests > 0 ? usageChart(state.data.charts[state.usageDays], innerWidth, layout.chartHeight, state.usageDays) : null;
@@ -79,7 +80,7 @@ export function UsageTab({ state }: { state: WorkspaceState }) {
           <Text bold color="accentBright">{String(report.requests)}</Text>
           <Text color="muted">{' REQUESTS'}</Text>
           <Text color="accentDeep">{'   │   '}</Text>
-          <Text bold color="accentBright">{compactCount(tokens)}</Text>
+          <Text bold color="accentBright">{measured ? compactCount(tokens) + (measured < report.requests ? '+' : '') : '–'}</Text>
           <Text color="muted">{' TOKENS'}</Text>
           <Text color="accentDeep">{width >= 80 ? '   │   ' : '\n'}</Text>
           <Text bold color="accentBright">{frontierPct}</Text>

@@ -14,7 +14,7 @@ export { run } from './cli/run.mts';
 export async function main(): Promise<void> {
   const code = await run();
   if (code !== 0) {
-    process.exit(code);
+    process.exitCode = code;
   }
 }
 

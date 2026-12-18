@@ -53,6 +53,7 @@ describe('cli/run', () => {
     const errSpy = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
     const exit = vi.spyOn(process, 'exit').mockImplementation((() => undefined) as never);
     const origArgv = process.argv;
+    const originalExitCode = process.exitCode;
     try {
       process.argv = ['node', 'phantom', '--version'];
       await main();
@@ -61,10 +62,12 @@ describe('cli/run', () => {
 
       process.argv = ['node', 'phantom', 'bogus'];
       await main();
-      expect(exit).toHaveBeenCalledWith(1);
+      expect(exit).not.toHaveBeenCalled();
+      expect(process.exitCode).toBe(1);
       expect(errSpy).toHaveBeenCalledWith(expect.stringContaining('Unknown command'));
     } finally {
       process.argv = origArgv;
+      process.exitCode = originalExitCode;
     }
   });
 
