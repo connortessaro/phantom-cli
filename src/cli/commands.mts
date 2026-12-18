@@ -1,5 +1,5 @@
 import type { CommandInput } from '../core/helpers.mts';
-import { agentCommand } from '../agents/command.mts';
+import { AGENTS, agentCommand, type Agent } from '../agents/command.mts';
 import { CLAIMS } from '../core/claims.mts';
 import { feedbackCommand } from './feedback.mts';
 import { replayCommand, reportCommand, settingsCommand } from '../local/command.mts';
@@ -16,67 +16,10 @@ export type CommandDefinition = {
   help: string;
 };
 
+const AGENTS_IN_HELP: readonly Agent[] = ['pi', 'opencode', 'codex', 'claude'];
+
 export const COMMANDS: readonly CommandDefinition[] = [
-  {
-    name: 'pi', handler: agentCommand,
-    help: `  pi [-- <pi arguments>]
-                                    start pi. With routing set up (phantom
-                                    settings), phantom on this computer asks
-                                    PHANTOM for each request's tier, with this
-                                    computer's PHANTOM key (made the first time,
-                                    with no account), and sends the request to
-                                    the account and model local.json names for
-                                    that tier. phantom/phantom joins your pi model
-                                    scope for the run. Ctrl+S in /scoped-models
-                                    saves it into pi's settings.json; remove it
-                                    there for plain pi`,
-  },
-  {
-    name: 'opencode', handler: agentCommand,
-    help: `  opencode [-- <opencode arguments>]
-                                    start OpenCode, the same way phantom pi starts
-                                    pi: with routing set up (phantom settings),
-                                    phantom on this computer sends each request to
-                                    the account and model local.json names for its
-                                    tier. OpenCode gets a provider for this run
-                                    only, and your OpenCode config file is left as
-                                    it is. phantom stops before starting it when
-                                    your OpenCode settings (in this folder, a
-                                    folder you name, or the folder of a session
-                                    named with -s) would let it call another
-                                    provider, even one with no key yet, or would
-                                    change the run's provider. Not covered:
-                                    OpenCode plugins run their own code and can
-                                    make their own calls, and config you change
-                                    during the run (opencode reload) isn't
-                                    checked. A later plain opencode -c, outside
-                                    phantom, continues on your own default model.
-                                    For one answer:
-                                    phantom opencode -- run "<prompt>"`,
-  },
-  {
-    name: 'codex', handler: agentCommand,
-    help: `  codex [-- <codex arguments>]
-                                    start Codex, the same way phantom pi starts
-                                    pi: with routing set up (phantom settings),
-                                    phantom on this computer answers Codex's
-                                    Responses requests from the account and model
-                                    local.json names for each tier. Codex gets a
-                                    provider for this run only. For one answer:
-                                    phantom codex -- exec "<prompt>"`,
-  },
-  {
-    name: 'claude', handler: agentCommand,
-    help: `  claude [-- <claude arguments>]
-                                    start Claude Code, the same way phantom pi
-                                    starts pi: with routing set up (phantom
-                                    settings), phantom on this computer answers
-                                    Claude Code's Anthropic Messages requests from
-                                    the account and model local.json names for
-                                    each tier, not from a Claude Pro or Max
-                                    sign-in. For one answer:
-                                    phantom claude -- -p "<prompt>"`,
-  },
+  ...AGENTS_IN_HELP.map((agent) => ({ name: agent, handler: agentCommand, help: AGENTS[agent].help })),
   {
     name: 'settings', otherNames: ['config'], handler: settingsCommand,
     help: `  settings                          the workspace, at a terminal, open on
