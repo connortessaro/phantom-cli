@@ -109,6 +109,33 @@ describe('connected session activity', () => {
     expect((await cli(['status', '--local'], nextProcess)).json()).toMatchObject({ enabled_here: [], needs_review_here: ['codex'] });
   });
 
+  it('supports both output formats for provider detection and folder approvals', async () => {
+    const env = plansEnv({ OPENAI_API_KEY: 'fixture-private-key' });
+    const detected = await cli(['connect', '--json'], env);
+    expect(detected.json().detected_providers).toContain('OpenAI');
+    expect(detected.out).not.toContain('fixture-private-key');
+    expect((await cli(['connect', '--table'], env)).out).toContain('Detected provider variables');
+
+    const status = async () => (await cli(['status', '--local', '--json'], env)).json();
+    const preview = await cli(['connect', 'codex', '--json', '--frontier-limit=2'], env, { isTTY: true, stdoutIsTTY: true });
+    expect(preview.json()).toMatchObject({ agent: 'codex', approved: false, standard: 'zai:glm-5.4', frontier_limit: 2 });
+    expect((await status()).enabled_here).toEqual([]);
+    const args = ['connect', 'codex', '--frontier-limit', '2', '--confirm', '--json'];
+    const confirmed = await cli(args, env);
+    expect(confirmed.json()).toMatchObject({ agent: 'codex', approved: true, frontier_limit: 2 });
+    expect((await cli(args, env)).json()).toEqual(confirmed.json());
+    expect((await status()).enabled_here).toEqual(['codex']);
+
+    expect((await cli(['disconnect', 'codex', '--json', 'extra'], env)).error().code).toBe('connection_usage');
+    expect((await status()).enabled_here).toEqual(['codex']);
+    const disconnected = await cli(['disconnect', 'codex', '--json'], env);
+    expect(disconnected.json()).toMatchObject({ agent: 'codex', approved: false });
+    expect((await cli(['disconnect', 'codex', '--json'], env)).json()).toEqual(disconnected.json());
+    expect((await status()).enabled_here).toEqual([]);
+    expect((await cli(['connect', 'codex', '--confirm', '--table'], env)).out).toContain('Enabled here');
+    expect((await cli(['disconnect', 'codex', '--table'], env)).out).toContain('Disconnected codex here.');
+  });
+
   it('previews known providers without reading out their values and validates commands', async () => {
     const env = tenv({ OPENAI_API_KEY: 'private-credential', AI_GATEWAY_API_KEY: 'other-secret' });
     const detected = await cli(['connect'], env);

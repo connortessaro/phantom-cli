@@ -136,37 +136,41 @@ export async function routingModeCommand(input: CommandInput): Promise<number> {
 
 export async function connectionCommand(input: CommandInput): Promise<number> {
   const { argv, env, flags, io } = input;
+  const commandArgs = argv.filter((arg) => !/^--(?:json|table)(?:=|$)/.test(arg));
+  const table = input.table || !flags.json;
   const project = realpathSync(process.cwd());
   const p = paint(env, colorOn(env, io.stdoutIsTTY));
-  if (argv.length === 1 && argv[0] === 'connect') {
+  if (commandArgs.length === 1 && commandArgs[0] === 'connect') {
     const providers = [];
     const catalog = loadCatalog(env);
     for (const [id, provider] of Object.entries(catalog)) {
       if (provider.keyEnv.some((key) => env[key]?.trim()) && howToConnect(catalog, id).by === 'key') providers.push(label(provider.name));
     }
-    io.stdout([
-      providers.length ? 'Detected provider variables for ' + [...new Set(providers)].sort().join(', ') + '.' : 'No supported provider variables detected.',
+    const detectedProviders = [...new Set(providers)].sort();
+    out({ detected_providers: detectedProviders }, table, () => [
+      detectedProviders.length ? 'Detected provider variables for ' + detectedProviders.join(', ') + '.' : 'No supported provider variables detected.',
       'Review your accounts with phantom settings. Preview a connection with phantom connect codex.',
-    ].join('\n') + '\n');
+    ].join('\n'), io.stdout);
     return 0;
   }
   const agent = selectedAgent(input);
   const file = approvalFile(env, agent, project);
   const limitOption = flags['frontier-limit'];
   const requestedLimit = limitOption === undefined ? undefined : limitOption === 'unlimited' ? null : attemptLimit(limitOption);
-  const extra = argv.slice(2).filter((arg) => arg !== '--confirm');
+  const extra = commandArgs.slice(2).filter((arg) => arg !== '--confirm');
   const expected = limitOption === undefined ? [] : ['--frontier-limit', String(limitOption)];
   if ((flags.confirm !== undefined && flags.confirm !== true) || (extra.join(' ') !== expected.join(' ') && extra.join(' ') !== expected.join('='))) {
     die('Use phantom connect <agent> [--frontier-limit N] [--confirm] or phantom disconnect <agent>.', 'connection_usage');
   }
-  if (argv[0] === 'disconnect') {
+  if (commandArgs[0] === 'disconnect') {
     rmSync(file, { force: true });
-    io.stdout('Disconnected ' + agent + ' here. Relaunch it to use its own settings.\n');
+    out({ agent, folder: label(project), approved: false }, table,
+      () => 'Disconnected ' + agent + ' here. Relaunch it to use its own settings.', io.stdout);
     return 0;
   }
   const connection = reviewConnection(env, agent, requestedLimit);
   const { frontierLimit: limit } = connection;
-  const review = [
+  if (table) io.stdout([
     '',
     '  ' + p.bold('PHANTOM') + '  ' + AGENTS[agent].name + '  ·  ' + connection.sensitivity,
     '  ' + p.muted('Folder     ') + label(project),
@@ -179,27 +183,36 @@ export async function connectionCommand(input: CommandInput): Promise<number> {
     '  ' + connection.routingOrigin + ' for routing. Both tiers may incur charges.',
     '  ' + (connection.improveAiModel ? p.yellow('Improve AI model is on. Check trace sharing in phantom settings.') : 'Improve AI model is off.'),
     '',
-  ];
-  const pick = io.stdoutIsTTY && !flags.confirm ? pickIo(input) : null;
-  io.stdout(review.join('\n') + '\n');
-  if (!flags.confirm) {
-    if (!pick) {
-      io.stdout('To enable this connection, run phantom connect ' + agent + (limitOption === undefined ? '' : ' --frontier-limit ' + limitOption) + ' --confirm.\n');
-      return 0;
-    }
-    const confirmed = await choose(pick, 'Connect ' + AGENTS[agent].name + ' here?', [
-      { label: 'Connect this folder', value: true },
-      { label: 'Cancel', value: false },
-    ]);
-    if (!confirmed) return 0;
+  ].join('\n') + '\n');
+  const pick = table && io.stdoutIsTTY && !flags.confirm ? pickIo(input) : null;
+  const approved = pick ? await choose(pick, 'Connect ' + AGENTS[agent].name + ' here?', [
+    { label: 'Connect this folder', value: true },
+    { label: 'Cancel', value: false },
+  ]) === true : flags.confirm === true;
+  if (approved) approveConnection(env, connection);
+  if (!table) {
+    io.stdout(JSON.stringify({
+      agent,
+      folder: label(project),
+      approved,
+      standard: connection.standard,
+      frontier: connection.frontier,
+      frontier_limit: limit,
+      routing_origin: connection.routingOrigin,
+      sensitivity: connection.sensitivity,
+      improve_ai_model: connection.improveAiModel,
+    }, null, 2) + '\n');
+    return 0;
   }
-  approveConnection(env, connection);
-  io.stdout([
+  if (approved) io.stdout([
     '  ' + p.lime('✓') + ' Enabled here. Run once in each Bash or Zsh terminal',
     '    ' + p.cyan('eval "$(phantom shell)"'),
     '',
     '  Start with ' + p.cyan(agent) + '  ·  Check with ' + p.cyan('phantom status --local'),
   ].join('\n') + '\n');
+  else if (!pick) {
+    io.stdout('To enable this connection, run phantom connect ' + agent + (limitOption === undefined ? '' : ' --frontier-limit ' + limitOption) + ' --confirm.\n');
+  }
   return 0;
 }
 
