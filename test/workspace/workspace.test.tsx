@@ -501,10 +501,10 @@ describe('the workspace as the terminal and saved state change', () => {
     const w = openApp(plansEnv({}, SAVED_KEYS));
     await w.type('tab', 'down', 'down', 'enter', 'right', 'right');
     await w.resize(70, 24);
-    expect(w.frame()).toMatch(/ACCOUNT +STATE +FROM +USED FOR/);
+    await vi.waitFor(() => expect(w.frame()).toMatch(/ACCOUNT +STATE +FROM +USED FOR/));
     expect(w.frame()).toContain('Remove (x)');
     await w.resize(190, 56);
-    expect(w.frame()).toContain('ROUTING NOW');
+    await vi.waitFor(() => expect(w.frame()).toContain('ROUTING NOW'));
     await w.type('enter');
     expect(w.frame()).toMatch(/REMOVE THE KEY FOR.*GATEWAY/);
     await w.type('right', 'left', 'enter');
