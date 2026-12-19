@@ -29,7 +29,6 @@ const actionLabel = (action: AccountAction, keychain: boolean): string => {
 };
 
 const ROOMY_PROVIDER_ROWS = 34;
-const MAX_AVAILABLE_TO_ADD = 10;
 
 const used = (p: Provider) => p.usedBy.length > 0;
 const signsIn = (p: Provider) => p.kind === CHATGPT_PLAN.provider;
@@ -204,16 +203,16 @@ export function AccountsTab({ state, width }: { state: TabState<'providers'>; wi
   }
 
   const account = focus.at === 'provider' || focus.at === 'action' || focus.at === 'key-entry' ? focus.account : null;
-  const provider = all.find((p) => p.name === account) ?? rows[0];
+  const provider = focus.at === 'add-button' ? undefined : all.find((p) => p.name === account) ?? rows[0];
 
   if (width >= 76) {
     const leftWidth = Math.min(34, Math.max(26, Math.floor(width * 0.36)));
     const rightWidth = Math.max(30, width - leftWidth - 7);
     const roomy = state.size.rows >= ROOMY_PROVIDER_ROWS;
     const listHeight = Math.max(4, Math.floor((state.size.rows - 9) / (roomy ? 3 : 1)));
-    const focusedIdx = Math.max(0, rows.findIndex((p) => p.name === account));
+    const focusedIdx = focus.at === 'add-button' ? rows.length - 1 : Math.max(0, rows.findIndex((p) => p.name === account));
     const win = windowAround(rows, focusedIdx, listHeight);
-    const dividerRows = roomy ? Math.max(win.shown.length * 3 + 4, 22) : Math.max(win.shown.length + 3 + (win.above > 0 ? 1 : 0) + (win.below > 0 ? 1 : 0), 10);
+    const dividerRows = roomy ? win.shown.length * 3 + 4 : Math.max(win.shown.length + 3 + (win.above > 0 ? 1 : 0) + (win.below > 0 ? 1 : 0), 10);
 
     return (
       <Box flexDirection="column">
@@ -337,27 +336,8 @@ export function AccountsTab({ state, width }: { state: TabState<'providers'>; wi
                     })}
                   </Box>
                 ) : null}
-                {roomy && focus.at !== 'key-entry' ? (
-                  <Box marginTop={2} flexDirection="column">
-                    <Rule width={rightWidth - 4} label="AVAILABLE TO ADD" indent={0} />
-                    {connectableOptions(state)
-                      .filter((option) => !state.data.providers.some((p) => p.name === option.value))
-                      .slice(0, MAX_AVAILABLE_TO_ADD)
-                      .map((option) => (
-                        <Text key={option.value}>
-                          <Text>{cut(option.label, 28).padEnd(30)}</Text>
-                          <Text color="muted">{option.hint?.split(' · ').slice(1).join(' · ')}</Text>
-                        </Text>
-                      ))}
-                    <Text color="muted">Press a to add one.</Text>
-                  </Box>
-                ) : null}
               </Box>
-            ) : (
-              <Box flexDirection="column" backgroundColor="surface" paddingX={1}>
-                <Text color="muted">Press Enter or a to connect a provider.</Text>
-              </Box>
-            )}
+            ) : null}
           </Box>
         </Box>
       </Box>
