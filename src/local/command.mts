@@ -172,7 +172,7 @@ type Router = {
 export type ConnectedSession = {
   blocked(): string | null;
   project: string;
-  verify(config: LocalConfig, catalog: Catalog): void;
+  verify(config: LocalConfig, catalog: Catalog): LocalConfig;
 };
 
 export async function startRouter(opts: {
@@ -186,9 +186,9 @@ export async function startRouter(opts: {
   onRequest?: (record: RequestRecord) => void;
 }): Promise<Router> {
   const { env, notify, warn } = opts;
-  const config = readLocalConfig(env);
+  const saved = readLocalConfig(env);
   const catalog = loadCatalog(env);
-  opts.connected?.verify(config, catalog);
+  const config = opts.connected?.verify(saved, catalog) ?? saved;
   const inUse = accountsInUse(config);
   const endpoints = keyTargetEndpoints(env, config, catalog, notify);
   const keys: Record<string, string> = {};

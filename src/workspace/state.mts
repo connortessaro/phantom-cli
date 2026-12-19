@@ -4,7 +4,7 @@ import type { ConnectableProvider, ModelOptions, UsageDays, WorkspaceData } from
 import type { Size } from './layout.mts';
 import type { PickerFocus } from './picker.mts';
 
-export const TAB_ORDER = ['agent', 'providers', 'settings', 'report'] as const;
+export const TAB_ORDER = ['agent', 'report', 'providers', 'settings'] as const;
 export type Tab = (typeof TAB_ORDER)[number];
 
 export const SETTINGS_ROWS = ['standard', 'frontier', 'sensitivity', 'log', 'improve-ai-model'] as const;
@@ -24,6 +24,7 @@ type AgentHomeFocus = ({ at: 'agent'; agent: Agent } | { at: 'set-up' }) & { ses
 
 export type AgentFocus = AgentHomeFocus
   | { at: 'session'; sessionId: string; backTo: AgentHomeFocus }
+  | { at: 'direct'; agent: Agent; highlighted: DialogButton }
   | { at: 'review-connection'; review: ConnectionReview; highlighted: DialogButton };
 
 /**
@@ -44,7 +45,7 @@ export type ProvidersFocus =
 
 export type SettingsFocus = { at: 'setting'; row: SettingsRow } | (PickerFocus & { at: 'model-picker'; row: ModelTierRow }) | { at: 'consent'; highlighted: DialogButton };
 
-export type ReportFocus = { at: 'tab-bar' } | { at: 'range' } | { at: 'lines'; top: number };
+export type ReportFocus = { at: 'live'; sessionId: string } | { at: 'tab-bar' } | { at: 'range' } | { at: 'lines'; top: number };
 
 export type TabFocus = { agent: AgentFocus; providers: ProvidersFocus; settings: SettingsFocus; report: ReportFocus };
 
@@ -89,7 +90,7 @@ export type Effect =
   | { type: 'cancel-oauth' }
   | { type: 'review-connection'; agent: Agent }
   | { type: 'approve-and-start'; review: ConnectionReview }
-  | { type: 'start-folder-agent'; agent: Agent }
+  | { type: 'start-folder-agent'; agent: Agent; direct?: boolean }
   | { type: 'load-models' }
   | { type: 'reload' }
   | { type: 'exit'; code: number };

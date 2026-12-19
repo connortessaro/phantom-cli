@@ -26,17 +26,18 @@ export function ResultBox({ result }: { result: CommandResult }) {
 
 const SHORTCUTS: readonly (readonly [keys: string, what: string])[] = [
   ['tab  shift+tab', 'Next and previous tab. ← → switch tabs too, except where they choose an option.'],
-  ['← →', 'Choose the Report range or a button when one is highlighted.'],
+  ['← →', 'Choose the history range or a button when one is highlighted.'],
   ['↑ ↓', 'Move up and down within a tab, a list or a picker.'],
   ['↵  space', 'Review or start an agent, open a picker, or press a button.'],
-  ['s', 'See the latest routing decision for a live session.'],
-  ['o  p', 'On Agent, turn routing on or off, or pause and resume.'],
-  ['1-4', 'Start that coding agent from the Agent tab.'],
+  ['s  h', 'Inspect live sessions. On Sessions, h opens history.'],
+  ['o  p', 'On Home, turn routing on or off, or pause and resume for all projects.'],
+  ['d', 'On Home, review a one-time launch without PHANTOM.'],
+  ['1-4', 'Choose an agent on Home.'],
   ['/  a', 'Filter providers. Add a provider.'],
   ['c  k  x', 'On Providers: connect with a key or sign in, use a Keychain item, remove a saved key (it asks first).'],
   ['m', 'Choose models for a provider.'],
   ['ctrl+k', 'While typing a key: switch between pasting a key and naming a Keychain item.'],
-  ['esc  r  q', 'Esc closes this help, or goes back to Agent. With help closed, r reloads and q quits.'],
+  ['esc  r  q', 'Esc closes this help, or goes back to Home. With help closed, r reloads and q quits.'],
 ];
 
 const SHORTCUT_KEY_COLUMN = 16;
@@ -104,7 +105,7 @@ export async function captureCommand(
   return { argv, code, output };
 }
 
-export type WorkspaceEnd = { type: 'exit'; code: number } | { type: 'agent'; agent: Agent };
+export type WorkspaceEnd = { type: 'exit'; code: number } | { type: 'agent'; agent: Agent; direct?: boolean };
 
 export function keyPress(input: string, key: Key): KeyPress | null {
   if (input === '\x03' || (key.ctrl && input === 'c')) return { key: 'ctrl-c' };
@@ -122,18 +123,26 @@ export function keyPress(input: string, key: Key): KeyPress | null {
   return { text: input };
 }
 
-type WorkspaceProps = { env: Env; runCommand: RunCommand; installed?: (bin: string) => boolean; initialTab?: Tab; onEnd: (end: WorkspaceEnd) => void };
+type WorkspaceProps = { env: Env; runCommand: RunCommand; installed?: (bin: string) => boolean; initialTab?: Tab; initialAgent?: Agent; onEnd: (end: WorkspaceEnd) => void };
 
 export function sizeOf(stdout: NodeJS.WritableStream): Size {
   const tty = stdout as Partial<NodeJS.WriteStream>;
   return { columns: tty.columns || 80, rows: tty.rows || 24 };
 }
 
-export function Workspace({ env, runCommand, installed = onPath, initialTab = 'agent', onEnd }: WorkspaceProps) {
+export function Workspace({ env, runCommand, installed = onPath, initialTab = 'agent', initialAgent, onEnd }: WorkspaceProps) {
   const { exit } = useApp();
   const { stdout } = useStdout();
   const read = () => readWorkspace(env, installed);
-  const [state, setState] = useState<WorkspaceState>(() => startState(read(), sizeOf(stdout), initialTab));
+  const [state, setState] = useState<WorkspaceState>(() => {
+    const initial = startState(read(), sizeOf(stdout), initialTab);
+    if (!initialAgent || initial.tab !== 'agent') return initial;
+    const selected = { ...initial, preferredAgent: initialAgent, focus: { at: 'agent' as const, agent: initialAgent } };
+    const next = step(selected, { key: 'enter' });
+    if (next.effect.type !== 'review-connection') return next.state;
+    const review = reviewConnection(env, initialAgent, true);
+    return { ...selected, focus: { at: 'review-connection', review, highlighted: 'cancel' } };
+  });
   const latest = useRef(state);
   const oauthAbort = useRef<AbortController | null>(null);
   const update = (change: (s: WorkspaceState) => WorkspaceState) => {
@@ -151,7 +160,7 @@ export function Workspace({ env, runCommand, installed = onPath, initialTab = 'a
 
   const visibleTab = state.tab;
   useEffect(() => {
-    if (visibleTab !== 'agent') return;
+    if (visibleTab !== 'agent' && visibleTab !== 'report') return;
     const refresh = () => {
       const live = readWorkspaceActivity(env);
       update((s) => withData(s, { ...s.data, live }));
@@ -198,7 +207,7 @@ export function Workspace({ env, runCommand, installed = onPath, initialTab = 'a
         oauthAbort.current = null;
         return update((s) => oauthCancelled(s));
       case 'review-connection': {
-        const review = reviewConnection(env, effect.agent);
+        const review = reviewConnection(env, effect.agent, true);
         return update((s) => s.tab === 'agent' ? { ...s, focus: { at: 'review-connection', review, highlighted: 'cancel' } } : s);
       }
       case 'approve-and-start':
@@ -206,7 +215,7 @@ export function Workspace({ env, runCommand, installed = onPath, initialTab = 'a
         onEnd({ type: 'agent', agent: effect.review.agent });
         return exit();
       case 'start-folder-agent':
-        onEnd({ type: 'agent', agent: effect.agent });
+        onEnd({ type: 'agent', agent: effect.agent, ...(effect.direct && { direct: true }) });
         return exit();
       case 'load-models': {
         const models = await loadModelOptions(env, latest.current.data.providers);
@@ -273,9 +282,9 @@ export async function openFullScreen(draw: (onEnd: (end: WorkspaceEnd) => void) 
   }
   const ended = end as WorkspaceEnd;
   if (ended.type === 'exit') return ended;
-  const argv = ['shell', ended.agent, '--require-connection', '--'];
+  const argv = ['shell', ended.agent, ended.direct ? '--direct' : '--require-connection', '--'];
   return { ...ended, code: await runCommand(argv) };
 }
 
-export const openWorkspace = (env: Env, runCommand: RunCommand, initialTab: Tab = 'agent') =>
-  openFullScreen((onEnd) => <Workspace env={env} runCommand={runCommand} initialTab={initialTab} onEnd={onEnd} />, runCommand);
+export const openWorkspace = (env: Env, runCommand: RunCommand, initialTab: Tab = 'agent', initialAgent?: Agent) =>
+  openFullScreen((onEnd) => <Workspace env={env} runCommand={runCommand} initialTab={initialTab} initialAgent={initialAgent} onEnd={onEnd} />, runCommand);

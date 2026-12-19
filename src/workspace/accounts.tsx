@@ -7,7 +7,6 @@ import { Buttons, Dropdown, FilterLine, LEFT_BAR, Notice, ProblemNotice, Rule, T
 import { providerOfTarget, targetLabel } from './data.mts';
 import { spareRow } from './layout.mts';
 import { accountActions, connectableOptions, visibleAccounts } from './providers-tab.mts';
-import { rowValue } from './settings-tab.mts';
 import type { AccountAction, TabState } from './state.mts';
 
 const actionLabel = (action: AccountAction, keychain: boolean): string => {
@@ -324,9 +323,9 @@ export function AccountsTab({ state, width }: { state: TabState<'providers'>; wi
                 )}
                 {roomy && focus.at !== 'key-entry' ? (
                   <Box marginTop={2} flexDirection="column">
-                    <Rule width={rightWidth - 4} label="ROUTING NOW" indent={0} />
+                    <Rule width={rightWidth - 4} label={state.data.recommended ? "RECOMMENDED" : "ROUTING NOW"} indent={0} />
                     {(['standard', 'frontier'] as const).map((tier) => {
-                      const target = rowValue(state, tier);
+                      const target = state.data.routing[tier];
                       const thisProvider = providerOfTarget(target, state.data.providers)?.name === provider.name;
                       return (
                         <Text key={tier}>

@@ -143,13 +143,13 @@ function onKey(state: SettingsState, focus: SettingsFocus, press: KeyPress): Ste
 }
 
 function settingHint(state: SettingsState, row: SettingsRow): string {
-  if (row === 'sensitivity') return '↑↓ move  ↵ cycle  ←→ tabs  esc agent  q quit';
-  if (row === 'log' || row === CHECKBOX_ROW) return '↑↓ move  space toggle  ←→ tabs  esc agent  q quit';
+  if (row === 'sensitivity') return '↑↓ move  ↵ cycle  ←→ tabs  esc home  q quit';
+  if (row === 'log' || row === CHECKBOX_ROW) return '↑↓ move  space toggle  ←→ tabs  esc home  q quit';
   if (!state.data.providers.some((provider) => provider.state.ready)) {
     const own = providerNeedingConnection(state, row);
-    return `↑↓ move  ↵ ${own ? `connect ${own.label}` : 'add provider'}  ←→ tabs  esc agent  q quit`;
+    return `↑↓ move  ↵ ${own ? `connect ${own.label}` : 'add provider'}  ←→ tabs  esc home  q quit`;
   }
-  return '↑↓ move  ↵ pick model  ←→ tabs  esc agent  q quit';
+  return '↑↓ move  ↵ pick model  ←→ tabs  esc home  q quit';
 }
 
 function hint(state: SettingsState, focus: SettingsFocus): string {

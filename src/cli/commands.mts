@@ -1,11 +1,11 @@
 import type { CommandInput } from '../core/helpers.mts';
-import { AGENTS, agentCommand, type Agent } from '../agents/command.mts';
+import { AGENTS, type Agent } from '../agents/command.mts';
 import { CLAIMS } from '../core/claims.mts';
 import { feedbackCommand } from './feedback.mts';
 import { replayCommand, reportCommand, settingsCommand } from '../local/command.mts';
 import { doctorCommand } from './doctor.mts';
 import { docsCommand } from './docs.mts';
-import { connectionCommand, routingModeCommand, shellCommand } from '../bridge/connection.mts';
+import { connectionCommand, launchAgent, routingModeCommand, shellCommand } from '../bridge/connection.mts';
 import { statusCommand } from './status.mts';
 
 const { defaultSetting, retentionDays } = CLAIMS.improveAiModel;
@@ -28,8 +28,9 @@ export type CommandDefinition = {
 const AGENTS_IN_HELP: readonly Agent[] = ['pi', 'opencode', 'codex', 'claude'];
 
 export const COMMANDS: readonly CommandDefinition[] = [
-  { name: 'connect', handler: connectionCommand, skipTelemetry: true, flags: { kind: 'checked', names: ['confirm'] },
+  { name: 'connect', handler: connectionCommand, skipTelemetry: true, flags: { kind: 'checked', names: ['confirm', 'project'] },
     help: `  connect                           detect provider variables without sending keys
+  connect --project [--confirm]      enable all agents in this project
   connect <agent> [--confirm]
                                     review the launch folder, models and sharing
                                     settings. --confirm enables this folder.
@@ -37,9 +38,12 @@ export const COMMANDS: readonly CommandDefinition[] = [
                                     Launch from this folder to use PHANTOM.
                                     This does not restrict files the agent can read.` },
   { name: 'disconnect', handler: connectionCommand, skipTelemetry: true, flags: { kind: 'checked', names: [] },
-    help: '  disconnect <agent>                unlink this folder and block new requests' },
-  { name: 'shell', handler: shellCommand, skipTelemetry: true, flags: { kind: 'checked', names: ['require-connection'] },
-    help: `  eval "$(phantom shell)"            enable connected agents in Bash or Zsh.
+    help: '  disconnect [agent]                disconnect a project or a single agent' },
+  { name: 'shell', handler: shellCommand, skipTelemetry: true, flags: { kind: 'checked', names: ['require-connection', 'direct', 'install', 'remove'] },
+    help: `  shell --install                   enable approved projects in new Bash or Zsh terminals
+  shell --remove                    remove the helper from your shell profile
+  shell <agent> --direct --         launch once without PHANTOM
+  eval "$(phantom shell)"            enable connected agents in Bash or Zsh.
                                     Add that line to your shell profile to keep it.
                                     Existing aliases and functions take precedence.
                                     Use command codex for a direct launch.
@@ -53,15 +57,15 @@ export const COMMANDS: readonly CommandDefinition[] = [
     help: '  pause                             temporarily block new routed requests' },
   { name: 'resume', handler: routingModeCommand, skipTelemetry: true, flags: { kind: 'checked', names: [] },
     help: '  resume                            resume paused routing' },
-  ...AGENTS_IN_HELP.map((agent): CommandDefinition => ({ name: agent, handler: agentCommand, help: AGENTS[agent].help, flags: { kind: 'passed-to-agent' } })),
+  ...AGENTS_IN_HELP.map((agent): CommandDefinition => ({ name: agent, handler: launchAgent, help: AGENTS[agent].help, flags: { kind: 'passed-to-agent' } })),
   {
     name: 'settings', otherNames: ['config'], handler: settingsCommand,
     flags: { kind: 'checked', names: ['standard', 'frontier', 'sensitivity', 'log', 'improve-ai-model', 'stdin', 'service', 'keychain-account', 'no-browser'] },
     help: `  settings                          the workspace, at a terminal, open on
                                     Settings (each tier's model, sensitivity,
                                     the request log and Improve AI model); its
-                                    other tabs are Agent, Providers
-                                    and Report. Each
+                                    other tabs are Home, Sessions
+                                    and Providers. Each
                                     choice runs one of the commands below
 
   For scripts and agents:

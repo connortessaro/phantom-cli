@@ -19,7 +19,7 @@ export function orderedStartableAgents(data: WorkspaceData): StartableAgentRow[]
 
 function firstFocus(state: Shared): AgentFocus {
   const startable = orderedStartableAgents(state.data);
-  if (!state.data.configured || state.data.problem || !startable.length) return { at: 'set-up' };
+  if ((!state.data.configured && !state.data.recommended) || state.data.problem || !startable.length) return { at: 'set-up' };
   const preferred = startable.find((row) => row.installed && row.agent === state.preferredAgent);
   const approved = startable.find((row) => row.installed && state.data.live.approvedHere.includes(row.agent));
   const selected = preferred ?? approved ?? startable.find((row) => row.installed) ?? startable[0];
@@ -30,7 +30,7 @@ function firstFocus(state: Shared): AgentFocus {
 function agentRows(state: Shared): AgentFocus[] {
   if (state.data.problem) return [{ at: 'set-up' }];
   const agents = orderedStartableAgents(state.data).map((row): AgentFocus => ({ at: 'agent', agent: row.agent }));
-  return state.data.configured ? agents : [...agents, { at: 'set-up' }];
+  return state.data.configured || state.data.recommended ? agents : [...agents, { at: 'set-up' }];
 }
 
 const sameRow = (a: AgentFocus, b: AgentFocus) => (a.at === 'agent' && b.at === 'agent' ? a.agent === b.agent : a.at === b.at);
@@ -43,23 +43,25 @@ export function openSetup(state: Shared): Step {
 }
 
 export const missingRoutingProvider = (data: WorkspaceData) =>
-  [data.saved.standard, data.saved.frontier]
+  [data.routing.standard, data.routing.frontier]
     .map((target) => providerOfTarget(target, data.providers))
     .find((provider) => provider && !provider.state.ready);
 
 export function agentRowAction(data: WorkspaceData, row: StartableAgentRow) {
   if (!row.installed) return { kind: 'unavailable', label: 'Not installed' } as const;
-  if (data.live.mode === 'off') return { kind: 'on', label: 'Turn routing on' } as const;
-  if (data.live.mode === 'paused') return { kind: 'resume', label: 'Resume routing' } as const;
+  if (data.live.mode !== 'on') return { kind: 'direct', label: 'Start without PHANTOM' } as const;
+  if (data.projectProblem && data.recommended) return { kind: 'setup', label: 'Choose defaults' } as const;
+  if (data.projectProblem) return { kind: 'unavailable', label: 'Check phantom.toml' } as const;
   if (data.live.approvalsUnavailable) return { kind: 'unavailable', label: 'Check state folder' } as const;
-  if (!data.configured || data.problem) {
+  if ((!data.configured && !data.recommended) || data.problem) {
     const label = data.providers.some((provider) => provider.state.ready) && !data.problem ? 'Choose models' : 'Connect provider';
     return { kind: 'setup', label } as const;
   }
   const provider = missingRoutingProvider(data);
+  if (data.retiredProvider) return { kind: 'setup', label: 'Replace models' } as const;
   if (provider) return { kind: 'provider', account: provider.name, label: `Connect ${provider.label}` } as const;
   if (data.live.approvedHere.includes(row.agent)) return { kind: 'start', label: 'Start' } as const;
-  return { kind: 'review', label: data.live.needsReview.includes(row.agent) ? 'Review changes' : 'Review connection' } as const;
+  return { kind: 'review', label: data.live.needsReview.includes(row.agent) ? 'Review changes' : 'Review & start' } as const;
 }
 
 function runMode(state: AgentState, command: 'on' | 'off' | 'pause' | 'resume') {
@@ -73,9 +75,8 @@ function enterOn(state: AgentState, agent: Agent): Step {
   const selected: AgentState = { ...state, preferredAgent: agent, focus: { at: 'agent', agent } };
   const action = agentRowAction(state.data, row);
   switch (action.kind) {
-    case 'on':
-    case 'resume':
-      return runMode(selected, action.kind);
+    case 'direct':
+      return at(selected, { at: 'direct', agent, highlighted: 'cancel' });
     case 'setup':
       return openSetup(selected);
     case 'provider':
@@ -102,11 +103,14 @@ export function agentLayout(size: Size, agentCount: number) {
 
 export function reviewLayout(review: ConnectionReview, size: Size) {
   const width = Math.min(72, size.columns - 4);
-  const originLines: string[] = [];
-  for (let offset = 0; offset < review.routingOrigin.length; offset += width) {
-    originLines.push(review.routingOrigin.slice(offset, offset + width));
+  const destination = 'Chat and tool results go to ' + review.routingOrigin;
+  const originLines = destination.length <= width ? [destination] : ['Chat and tool results go to'];
+  if (destination.length > width) {
+    for (let offset = 0; offset < review.routingOrigin.length; offset += width) {
+      originLines.push(review.routingOrigin.slice(offset, offset + width));
+    }
   }
-  const needed = 8 + originLines.length + Number(review.improveAiModel);
+  const needed = 9 + Number(review.recommended) + originLines.length + Number(review.improveAiModel);
   const rows = size.rows - SCREEN_CHROME_ROWS;
   return { width, originLines, fits: rows >= needed, gap: rows >= needed + 3 ? 1 : 0 };
 }
@@ -133,22 +137,32 @@ function sessionOffset(state: AgentState, offset: number) {
 
 function confirmConnection(state: AgentState, focus: Extract<AgentFocus, { at: 'review-connection' }>, press: KeyPress): Step {
   const { agent } = focus.review;
+  if (isText(press, 'm')) return { state: { ...state, tab: 'settings', focus: SETTINGS_TAB.firstFocus(state) }, effect: NONE };
   if (isKey(press, 'escape') || (isKey(press, 'enter') && focus.highlighted === 'cancel')) return at(state, { at: 'agent', agent });
   if (!reviewLayout(focus.review, state.size).fits) return { state, effect: NONE };
   if (isKey(press, 'left', 'right')) return at(state, { ...focus, highlighted: focus.highlighted === 'cancel' ? 'confirm' : 'cancel' });
   if (isKey(press, 'enter')) {
-    const argv = ['connect', agent];
+    const argv = ['connect', '--project'];
     return running({ ...state, focus: { at: 'agent', agent } }, argv, { type: 'approve-and-start', review: focus.review });
   }
   return { state, effect: NONE };
 }
 
 function onKey(state: AgentState, focus: AgentFocus, press: KeyPress): Step {
+  if (focus.at === 'direct') {
+    if (isKey(press, 'left', 'right')) return at(state, { ...focus, highlighted: focus.highlighted === 'confirm' ? 'cancel' : 'confirm' });
+    if (isKey(press, 'enter') && focus.highlighted === 'confirm') return { state, effect: { type: 'start-folder-agent', agent: focus.agent, direct: true } };
+    if (isKey(press, 'enter', 'escape')) return at(state, { at: 'agent', agent: focus.agent });
+    return { state, effect: NONE };
+  }
   if (focus.at === 'review-connection') return confirmConnection(state, focus, press);
   if (focus.at === 'session') return inspectSession(state, focus, press);
   if (isText(press, 's')) {
     const session = orderedSessions(state.data.live)[focus.sessionTop ?? 0];
     return session ? at(state, { at: 'session', sessionId: session.id, backTo: focus }) : { state, effect: NONE };
+  }
+  if (isText(press, 'd') && focus.at === 'agent' && orderedStartableAgents(state.data).some((row) => row.agent === focus.agent && row.installed)) {
+    return at(state, { at: 'direct', agent: focus.agent, highlighted: 'cancel' });
   }
   const { mode } = state.data.live;
   if (isText(press, 'o')) return runMode(state, mode === 'off' ? 'on' : 'off');
@@ -169,21 +183,23 @@ function onKey(state: AgentState, focus: AgentFocus, press: KeyPress): Step {
 }
 
 function hint(state: AgentState, focus: AgentFocus): string {
-  if (focus.at === 'review-connection') return reviewLayout(focus.review, state.size).fits ? '←→ choose  ↵ select  esc back' : 'esc back';
+  if (focus.at === 'direct') return '←→ choose  ↵ select  esc back';
+  if (focus.at === 'review-connection') return reviewLayout(focus.review, state.size).fits ? '←→ choose  ↵ select  m models  esc back' : 'esc back';
   if (focus.at === 'session') return state.data.live.sessions.length > 1 ? '↑↓ session  esc back' : 'esc back';
   const { mode, sessions } = state.data.live;
   const { sessionRows } = agentLayout(state.size, orderedStartableAgents(state.data).length);
   const hints = sessions.length ? ['s details'] : [];
-  hints.push(mode === 'off' ? 'o turn on' : 'o turn off');
-  if (mode !== 'off' && (sessions.length || mode === 'paused')) hints.push(mode === 'paused' ? 'p resume' : 'p pause');
+  hints.push(mode === 'off' ? 'o on for all' : 'o off for all');
+  if (mode !== 'off' && (sessions.length || mode === 'paused')) hints.push(mode === 'paused' ? 'p resume all' : 'p pause all');
   if (sessions.length > sessionRows) hints.push('j/k sessions');
+  if (focus.at === 'agent' && mode === 'on' && (state.data.problem || state.data.projectProblem || missingRoutingProvider(state.data))) hints.push('d direct');
   return ['↑↓ move', ...hints, 'tab next', '? help', 'q quit'].join('  ');
 }
 
 export const AGENT_TAB: TabLogic<'agent'> = {
   firstFocus,
   refit: (state, focus) => {
-    if (focus.at === 'review-connection') return focus;
+    if (focus.at === 'review-connection' || focus.at === 'direct') return focus;
     if (focus.at === 'session') {
       const top = sessionOffset(state, focus.backTo.sessionTop ?? 0);
       return { ...focus, backTo: { ...focus.backTo, sessionTop: top } };

@@ -12,13 +12,13 @@ const TALL = { columns: 190, rows: 56 };
 const COMPACT = { columns: 100, rows: 24 };
 
 const settingsFrame = (size: { columns: number; rows: number }) => {
-  const state = press(opened(plansEnv(), size), ['tab', 'tab']).state;
+  const state = press(opened(plansEnv(), size), ['shift-tab']).state;
   assert(state.tab === 'settings');
   return render(<RoutingTab state={state} width={size.columns - 4} />).lastFrame() ?? '';
 };
 
 const providersFrame = (size: { columns: number; rows: number }) => {
-  const state = press(opened(plansEnv(), size), ['tab']).state;
+  const state = press(opened(plansEnv(), size), ['tab', 'tab']).state;
   assert(state.tab === 'providers');
   return render(<AccountsTab state={state} width={size.columns - 4} />).lastFrame() ?? '';
 };
@@ -49,7 +49,7 @@ describe('tall windows fill with content instead of leaving the tab empty', () =
   });
 
   it('Providers does not offer a provider that is already in the list', () => {
-    const state = press(opened(plansEnv(), TALL), ['tab']).state;
+    const state = press(opened(plansEnv(), TALL), ['tab', 'tab']).state;
     assert(state.tab === 'providers');
     const alreadyListed = state.data.providers.map((provider) => provider.name);
     const frame = render(<AccountsTab state={state} width={TALL.columns - 4} />).lastFrame() ?? '';

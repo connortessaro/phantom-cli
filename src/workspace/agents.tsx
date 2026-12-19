@@ -6,10 +6,10 @@ import { accountStillNeeds } from '../cli/accounts.mts';
 import { wordmark } from '../core/brand.mts';
 import { TIERS, type Tier } from '../local/config.mts';
 import { Box, Text, type ExactColor } from './colors.tsx';
-import { providerOfTarget, type WorkspaceActivity, type WorkspaceData } from './data.mts';
+import { FRONTIER_USE, providerOfTarget, type WorkspaceActivity, type WorkspaceData } from './data.mts';
 import { cut, cutMiddle } from '../core/style.mts';
 import { Buttons, Notice, Rule } from './parts.tsx';
-import { agentLayout, agentRowAction, orderedSessions, orderedStartableAgents, reviewLayout } from './agent-tab.mts';
+import { agentLayout, agentRowAction, missingRoutingProvider, orderedSessions, orderedStartableAgents, reviewLayout } from './agent-tab.mts';
 import type { Size } from './layout.mts';
 import type { TabState } from './state.mts';
 
@@ -35,8 +35,8 @@ function Wordmark({ columns, rows }: { columns: number; rows: number }) {
 }
 
 function tierNeeds(data: WorkspaceData, tier: Tier): string | null {
-  const provider = providerOfTarget(data.saved[tier], data.providers);
-  return provider ? accountStillNeeds(provider) : null;
+  const provider = providerOfTarget(data.routing[tier], data.providers);
+  return provider ? accountStillNeeds(provider) : 'unavailable';
 }
 
 function AgentLauncher({ data, focused, width }: { data: WorkspaceData; focused: string | null; width: number }) {
@@ -47,8 +47,8 @@ function AgentLauncher({ data, focused, width }: { data: WorkspaceData; focused:
         const selected = agent.agent === focused;
         const { live } = data;
         const action = agentRowAction(data, agent);
-        const status = live.approvedHere.includes(agent.agent) ? 'Approved here'
-          : live.needsReview.includes(agent.agent) ? 'Review needed'
+        const status = live.approvedHere.length < ordered.length && live.approvedHere.includes(agent.agent) ? 'Approved here'
+          : live.needsReview.length < ordered.length && live.needsReview.includes(agent.agent) ? 'Review needed'
           : data.lastRun?.agent === agent.agent ? `last used ${data.lastRun.ago}` : '';
         const actionLabel = cut(action.label, Math.max(14, Math.min(28, width - 25)));
         return (
@@ -60,7 +60,7 @@ function AgentLauncher({ data, focused, width }: { data: WorkspaceData; focused:
               {width >= 70 && status ? <Text color="muted">{status}</Text> : null}
             </Text>
             <Text bold={selected} color={selected && agent.installed ? 'accent' : 'muted'}>
-              {action.kind === 'unavailable' ? actionLabel + '  ' : selected ? `${actionLabel} ↵  ` : ''}
+              {action.kind === 'unavailable' ? (!agent.installed || selected ? actionLabel + '  ' : '') : selected ? `${actionLabel} ↵  ` : ''}
             </Text>
           </Box>
         );
@@ -127,7 +127,7 @@ function SetupPrompt({ data, focused, hasProvider }: { data: WorkspaceData; focu
   return (
     <Box flexDirection="column">
       <Text color={data.problem ? 'warn' : 'muted'} wrap="truncate">
-        {data.problem ?? (hasProvider ? 'Pick a model for each tier to start agents.' : 'Connect an account, then pick a model for each tier.')}
+        {data.problem ?? (hasProvider ? 'Pick a model for each tier to start agents.' : 'Connect a provider to get started.')}
       </Text>
       <Text color="accent" bold>{focused ? '▸ ' : '  '}{hasProvider && !data.problem ? 'Open Settings' : 'Open Providers'}  ↵</Text>
     </Box>
@@ -142,7 +142,7 @@ function ReviewConnection({ review, size, highlighted }: { review: ConnectionRev
     return (
       <Notice title={`Review ${agent}`} color="warn">
         <Text>Enlarge the terminal to read the full review.</Text>
-        <Text color="muted">You can also run phantom connect {review.agent}.</Text>
+        <Text color="muted">You can also run phantom connect --project.</Text>
       </Notice>
     );
   }
@@ -152,18 +152,20 @@ function ReviewConnection({ review, size, highlighted }: { review: ConnectionRev
   ];
   return (
     <Box flexDirection="column" marginX={2} width={width}>
-      <Text bold wrap="truncate-end">Connect {agent} to {projectName}</Text>
+      <Text bold wrap="truncate-end">Start {agent} in {projectName}</Text>
       <Text color="muted" wrap="truncate-middle">{cutMiddle(label(review.project), width)}</Text>
-      <Rule width={width} indent={0} />
+      <Text color="accent">All agents · this project and its subfolders</Text>
+      <Text color="muted">Frontier use  {FRONTIER_USE[review.sensitivity]}</Text>
+      {review.recommended ? <Text color="warn">Save these models as your defaults</Text> : null}
       <Box flexDirection="column">
         {models.map(([name, value]) => (
           <Text key={name} wrap="truncate-middle"><Text color="muted">{name.padEnd(14)}</Text>{cutMiddle(value, width - 14)}</Text>
         ))}
       </Box>
       <Box flexDirection="column" marginTop={gap}>
-        <Text>Chat and tool results go to</Text>
         {originLines.map((line, index) => <Text key={index} color="command">{line}</Text>)}
         <Text color="muted">Your providers bill for model calls.</Text>
+        <Text color="muted">Optional shell setup   phantom shell --install</Text>
         {review.improveAiModel ? <Text color="warn">Improve AI model can share prompts and answers.</Text> : null}
       </Box>
       <Box marginTop={gap}>
@@ -173,17 +175,21 @@ function ReviewConnection({ review, size, highlighted }: { review: ConnectionRev
   );
 }
 
-function RoutingStatus({ live, width }: { live: WorkspaceActivity; width: number }) {
-  const pending = live.sessions
-    .filter((session) => session.projectKey === live.projectKey && !session.disconnected)
-    .reduce((total, session) => total + session.pending, 0);
-  const status = live.mode === 'on'
-    ? pending ? `Routing · ${pending} in flight` : 'Routing on'
-    : (live.mode === 'paused' ? 'Paused' : 'Routing off') + (pending ? ` · ${pending} finishing` : '');
+function RoutingStatus({ data, width }: { data: WorkspaceData; width: number }) {
+  const { live } = data;
+  const here = live.sessions.filter((session) => session.projectKey === live.projectKey && !session.disconnected);
+  const pending = here.reduce((total, session) => total + session.pending, 0);
+  const attention = data.retiredProvider || live.needsReview.length > 0 || data.problem || data.projectProblem || live.approvalsUnavailable || missingRoutingProvider(data)
+    || here.some((session) => session.lastBlocked || (session.last && session.last.outcome !== 'ok'));
+  const allApproved = live.approvedHere.length > 0 && live.approvedHere.length === orderedStartableAgents(data).length;
+  const project = live.projectName + (allApproved ? ' · All agents' : '');
+  const status = live.mode !== 'on'
+    ? (live.mode === 'paused' ? 'Paused' : 'Off') + ' · all projects' + (pending ? ` · ${pending} finishing` : '')
+    : pending ? `Routing · ${pending} in flight` : attention ? 'Attention' : !data.configured || !live.approvedHere.length && !here.length ? 'Setup needed' : 'Ready';
   return (
     <Box justifyContent="space-between" width={width}>
-      <Text bold>{cutMiddle(live.projectName, width - status.length - 3)}</Text>
-      <Text bold color={live.mode === 'on' ? 'accent' : 'warn'}>{status}</Text>
+      <Text bold>{cutMiddle(project, width - status.length - 3)}</Text>
+      <Text bold color={(pending && live.mode === 'on') || status === 'Ready' ? 'accent' : 'warn'}>{status}</Text>
     </Box>
   );
 }
@@ -200,7 +206,7 @@ function sessionStatus(session: LiveSession, mode: WorkspaceActivity['mode']) {
   return session.last.outcome === 'ok' ? 'Idle' : 'Request failed';
 }
 
-function SessionDetails({ live, id, width }: { live: WorkspaceActivity; id: string; width: number }) {
+export function SessionDetails({ live, id, width }: { live: WorkspaceActivity; id: string; width: number }) {
   const sessions = orderedSessions(live);
   const index = sessions.findIndex((session) => session.id === id);
   const session = sessions[index];
@@ -264,11 +270,17 @@ function LiveSessions({ live, top, count, width, gap }: { live: WorkspaceActivit
 
 export function AgentsTab({ state, width }: { state: TabState<'agent'>; width: number }) {
   const { data, focus } = state;
+  if (focus.at === 'direct') return (
+    <Notice title={'Start ' + AGENTS[focus.agent].name + ' without PHANTOM?'} color="warn">
+      <Text>The agent will use its own account and billing.</Text>
+      <Buttons focused={focus.highlighted} buttons={[{ value: 'cancel', label: 'Cancel' }, { value: 'confirm', label: 'Start directly' }]} />
+    </Notice>
+  );
   if (focus.at === 'session') return <SessionDetails live={data.live} id={focus.sessionId} width={width} />;
   if (focus.at === 'review-connection') return <ReviewConnection review={focus.review} size={state.size} highlighted={focus.highlighted} />;
   const { spacious, compact, bannerRows, gap, sessionRows } = agentLayout(state.size, orderedStartableAgents(data).length);
   const contentWidth = width - 4;
-  const setup = Boolean(!data.configured || data.problem);
+  const setup = Boolean((!data.configured && !data.recommended) || data.problem);
   const hasProvider = data.providers.some((provider) => provider.state.ready);
   const showsActivity = !compact && !setup && data.localLog && data.usage['1'].requests > 0;
 
@@ -279,13 +291,13 @@ export function AgentsTab({ state, width }: { state: TabState<'agent'>; width: n
       </Box>
       <Rule width={width} label="AGENTS" />
       <Box marginX={2} marginTop={spacious ? 1 : 0} flexDirection="column">
-        <RoutingStatus live={data.live} width={contentWidth} />
+        <RoutingStatus data={data} width={contentWidth} />
         <AgentLauncher data={data} focused={focus.at === 'agent' ? focus.agent : null} width={contentWidth} />
       </Box>
       <Box marginTop={gap} flexDirection="column">
-        <Rule width={width} label="ROUTING" />
+        <Rule width={width} label={data.projectOverrides ? "PROJECT ROUTING" : data.recommended ? "RECOMMENDED MODELS" : "ROUTING"} />
         <Box flexDirection="column" paddingX={2} marginTop={spacious && !setup ? 1 : 0}>
-          {setup ? <SetupPrompt data={data} focused={focus.at === 'set-up'} hasProvider={hasProvider} /> : <TierRows data={data} width={contentWidth} />}
+          {data.retiredProvider ? <Text color="warn">PHANTOM retired this provider. Choose new models.</Text> : data.projectProblem ? <Text color="warn">{data.projectProblem}</Text> : setup ? <SetupPrompt data={data} focused={focus.at === 'set-up'} hasProvider={hasProvider} /> : <TierRows data={data} width={contentWidth} />}
         </Box>
       </Box>
       {data.live.sessions.length > 0 ? <LiveSessions live={data.live} top={focus.at === 'help' ? 0 : focus.sessionTop ?? 0} count={sessionRows} width={width} gap={gap} /> : showsActivity ? (

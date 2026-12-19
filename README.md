@@ -18,16 +18,15 @@ curl -fsSL https://phantom.codes/install | sh
 
 For each routing decision the CLI sends message history, including tool results, to the hosted PHANTOM tier API. This happens even with **Improve AI model** off. That setting controls sharing for training. Your provider handles the model request.
 
-1. Run `phantom`. Under **PROVIDERS**, connect the accounts you want to use: a key for a provider such as Z.AI or the Vercel AI Gateway, or your ChatGPT plan.
-2. Under **SETTINGS**, pick a model for Standard and one for Frontier.
-3. Under **AGENT**, pick an agent and review the connection for this folder. Choose **Approve & start**.
-4. Under **REPORT**, or with `phantom report`, see which tier each request went to and what it cost in tokens and time.
+1. Run `phantom` in your project and pick an agent on **Home**. If PHANTOM finds a supported key, you can review a suggested pair of models. Otherwise, open **Providers** to connect an account.
+2. Check the models, billing account and routing destination. Press `m` to change the models or choose **Approve & start** to save the suggested defaults and approve this project for all four agents.
+3. Open **Sessions** in another terminal to see live requests. Press `h` for history or run `phantom report`.
 
 `phantom doctor` checks the setup and says how to fix each problem it finds.
 
 ### See a switch
 
-Run `PHANTOM_SWITCHES=1 phantom pi` to print the first model and each change to stderr. After the run, open **REPORT** or run `phantom report --since 1h`. The report counts only tokens your providers reported. It marks partial totals and shows “usage unavailable” when none were measured.
+Run `PHANTOM_SWITCHES=1 phantom pi` to print the first model and each change to stderr. After the run, open **Sessions** or run `phantom report --since 1h`. The report counts only tokens your providers reported. It marks partial totals and shows “usage unavailable” when none were measured.
 
 Here’s the [synthetic build demo](https://github.com/connortessaro/phantom/blob/main/examples/routing.mjs) on Balanced. Run `pnpm demo` in the router checkout to step through it without making model calls.
 
@@ -41,22 +40,32 @@ Build succeeds | standard | dimensions | hold 0
 
 ## The workspace
 
-`phantom` opens on **AGENT**. Use Tab or the arrow keys to change tabs. Press `?` for help and `q` to quit.
+`phantom` opens on **Home**. Tab and Shift+Tab change tabs. Press `?` for help or `q` to quit.
 
-- **AGENT** shows your folder, agents, models and live sessions. Press `s` to see why a live session used its last model. Press `o` to turn routing on or off. The macOS binary also opens a menu bar monitor.
-- **PROVIDERS**: connect and remove accounts. `✓` means PHANTOM found that account's key on this computer.
-- **SETTINGS**: the model for each tier, **Sensitivity** (how soon a task moves up to Frontier: balanced, conservative or strict), the local request log, and Improve AI model.
-- **REPORT**: requests per hour over 24 hours, or per day over 7 or 30 days, with the split between tiers and the tokens and latency for each model.
-
-`phantom settings` opens the workspace on SETTINGS.
+- **Home** shows your project, agents, models and live sessions. Press `s` to inspect a session or `d` to review a one-time launch with the agent’s own account. The macOS binary also opens a menu bar monitor.
+- **Sessions** shows the last routing decision for each live agent. Use ↑ and ↓ to switch sessions. Press `h` for aggregate history and `s` to return to live activity.
+- **Providers** shows connected accounts. A check mark means PHANTOM found credentials. A provider can still reject them.
+- **Settings** controls default models, Frontier use, the local request log and sharing. Balanced, More and Most correspond to the CLI presets `balanced`, `conservative` and `strict`.
 
 ## Use your usual agent command
 
-Run `phantom` in your project folder. Choose your agent, review the models and data sharing, then choose **Approve & start**.
+Run `phantom shell --install` to add the helper to your Zsh or Bash startup file, then open a new terminal. To try it in one terminal, run `eval "$(phantom shell)"`. Existing aliases and functions take precedence. Run `phantom shell --remove` to remove the installed line.
 
-To type plain `codex` from an approved folder, run `eval "$(phantom shell)"` in Bash or Zsh. The shell helper leaves existing aliases and functions in place. Use `phantom connect codex` to approve from the CLI, and `phantom status --local --json` to check for routed requests.
+In an approved project, `codex` with the helper uses the same routing as `phantom codex` and Home. Outside approved projects the helper starts agents directly. Explicit agent commands in scripts or with arguments retain one-time routing through your saved defaults when there is no approval.
 
-`phantom off` blocks new routed requests and lets model calls already underway finish. New shell launches go directly to the agent. Run `phantom on` to restore your approved connections, or `phantom disconnect codex` to remove approval for Codex in the current folder.
+Use `phantom connect --project` to review a project from the CLI. PHANTOM uses the nearest Git root, directory with `.agents/phantom.toml`, or previously approved project. With none of these, approval starts at the current directory. Subfolders inherit it until another project boundary. Existing single-agent approvals and `phantom connect codex` cover only that agent in that directory.
+
+For optional defaults, use `~/.agents/phantom.toml`. A project can override individual defaults in `.agents/phantom.toml`. Only these three fields are supported. Use account names you’ve already configured.
+
+```toml
+standard = "openai:gpt-5.4-mini"
+frontier = "openai:gpt-5.4"
+sensitivity = "balanced"
+```
+
+PHANTOM keeps credentials and approvals outside the project. A change to the effective routing settings requires review before the next connected launch.
+
+Press `o` on Home or run `phantom off` to block new routed requests across all projects. Model calls already underway can finish. New shell launches go directly to the agent. Run `phantom on` to restore routing. Use `phantom disconnect` to revoke project approval or `phantom disconnect codex` for one agent.
 
 ## Routing
 

@@ -1,3 +1,4 @@
+import { SessionDetails } from './agents.tsx';
 import { Box, Text } from './colors.tsx';
 import { usageChart } from './chart.mts';
 import { USAGE_DAYS, type UsageDays } from './data.mts';
@@ -36,6 +37,7 @@ function ReportLineText({ line }: { line: ReportLine }) {
 
 export function UsageTab({ state }: { state: TabState<'report'> }) {
   const focus = state.focus;
+  if (focus.at === 'live') return <SessionDetails live={state.data.live} id={focus.sessionId} width={state.size.columns} />;
   const rangeFocused = focus.at === 'range';
   const scrolling = focus.at === 'lines';
   const top = focus.at === 'lines' ? focus.top : 0;

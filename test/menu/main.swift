@@ -32,6 +32,7 @@ func press(_ name: String) {
     monitor.menuNeedsUpdate(monitor.menu)
 }
 try save(1)
+precondition(monitor.menu.item(withTitle: "PHANTOM  ·  1 active session") != nil)
 precondition(monitor.menu.item(withTitle: "Routing 1 request") != nil)
 precondition(monitor.menu.item(withTitle: "Codex  ·  calendar  ·  012345") != nil)
 try save(0)

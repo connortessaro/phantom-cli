@@ -16,8 +16,8 @@ export type TabDefinition<T extends Tab> = TabLogic<T> & {
 };
 
 export const TABS: { [T in Tab]: TabDefinition<T> } = {
-  agent: { ...AGENT_TAB, label: 'AGENT', View: AgentsTab },
+  agent: { ...AGENT_TAB, label: 'HOME', View: AgentsTab },
   providers: { ...PROVIDERS_TAB, label: 'PROVIDERS', View: AccountsTab },
   settings: { ...SETTINGS_TAB, label: 'SETTINGS', View: RoutingTab },
-  report: { ...REPORT_TAB, label: 'REPORT', View: UsageTab },
+  report: { ...REPORT_TAB, label: 'SESSIONS', View: UsageTab },
 };

@@ -1,0 +1,106 @@
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { approveConnection, folderConnections, reviewConnection } from '../../src/bridge/connection.mts';
+import { projectConfig, projectRoot } from '../../src/bridge/project.mts';
+import { localConfigPath, readLocalConfig } from '../../src/local/config.mts';
+import { readWorkspace } from '../../src/workspace/data.mts';
+import { cleanDirs, cli, tenv, tmp } from '../helpers/env.ts';
+import { PLANS, plansEnv } from '../workspace/helpers.ts';
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  cleanDirs();
+});
+
+function writePreferences(folder: string, body: string) {
+  const dir = path.join(folder, '.agents');
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(path.join(dir, 'phantom.toml'), body);
+}
+
+describe('project routing', () => {
+  it('inherits defaults, overrides individual fields and keeps the editable settings separate', () => {
+    const env = plansEnv();
+    const root = realpathSync(tmp());
+    const child = path.join(root, 'src');
+    mkdirSync(child);
+    writePreferences(env.HOME!, 'standard = "zai:glm-5.3"\nsensitivity = "conservative"');
+    writePreferences(root, 'frontier = "gateway:anthropic/claude-sonnet-4.6"\nsensitivity = "strict"');
+    vi.spyOn(process, 'cwd').mockReturnValue(child);
+    expect(projectRoot(env)).toBe(root);
+    const review = reviewConnection(env, 'pi', true);
+    expect(review).toMatchObject({ project: root, sensitivity: 'strict', standard: 'zai:glm-5.3', frontier: 'gateway:anthropic/claude-sonnet-4.6' });
+    expect(readWorkspace(env)).toMatchObject({ projectOverrides: true, saved: { sensitivity: 'balanced' }, routing: { sensitivity: 'strict' } });
+    approveConnection(env, review);
+    expect(readLocalConfig(env)).toEqual(PLANS);
+    writePreferences(root, 'sensitivity = "balanced"');
+    expect(folderConnections(env).needsReview).toHaveLength(4);
+    expect(() => approveConnection(env, reviewConnection(env, 'pi'))).toThrow('changed project');
+    expect(() => approveConnection(env, review)).toThrow('settings changed');
+    writePreferences(child, 'sensitivity = "strict"');
+    expect(projectRoot(env)).toBe(child);
+    expect(folderConnections(env).approvedHere).toEqual([]);
+  });
+
+  it.each(['sensitivity = "wrong"', 'standard = true', 'frontier = "unknown:model"', 'standard = "zai:"', 'frontier = "missing"', 'standard = "zai:two words"', 'improveAiModel = true', 'token = "private"', 'invalid toml', 'x'.repeat(8193)])('rejects an invalid preference without echoing its value %#', (body) => {
+    const env = plansEnv();
+    const root = realpathSync(tmp());
+    vi.spyOn(process, 'cwd').mockReturnValue(root);
+    writePreferences(root, body);
+    expect(() => projectConfig(env, root, PLANS)).toThrow(/phantom.toml/);
+    expect(readWorkspace(env).projectProblem).not.toContain(body);
+  });
+
+  it('shares an approved plain folder, keeps sibling folders separate and supports individual disconnect', async () => {
+    const env = plansEnv();
+    const root = realpathSync(tmp());
+    const child = path.join(root, 'src');
+    mkdirSync(child);
+    const cwd = vi.spyOn(process, 'cwd').mockReturnValue(root);
+    expect((await cli(['connect', '--project', '--confirm', '--json'], env)).json().agents).toHaveLength(4);
+    cwd.mockReturnValue(child);
+    expect(folderConnections(env).approvedHere).toHaveLength(4);
+    await cli(['disconnect', 'pi'], env);
+    expect(folderConnections(env).approvedHere).toEqual(['opencode', 'claude', 'codex']);
+    cwd.mockReturnValue(realpathSync(tmp()));
+    expect(folderConnections(env).approvedHere).toEqual([]);
+  });
+
+  it('never promotes a legacy approval to another agent or a child folder', () => {
+    const env = plansEnv();
+    const root = realpathSync(tmp());
+    mkdirSync(path.join(root, '.git'));
+    const child = path.join(root, 'shared');
+    mkdirSync(child);
+    const cwd = vi.spyOn(process, 'cwd').mockReturnValue(root);
+    approveConnection(env, reviewConnection(env, 'pi'));
+    expect(folderConnections(env).approvedHere).toEqual(['pi']);
+    cwd.mockReturnValue(child);
+    expect(folderConnections(env).approvedHere).toEqual([]);
+  });
+
+  it('keeps a project override from silently changing the defaults the user will save', async () => {
+    const env = tenv({ OPENAI_API_KEY: 'synthetic-key' });
+    const root = realpathSync(tmp());
+    vi.spyOn(process, 'cwd').mockReturnValue(root);
+    writePreferences(root, 'frontier = "openai:gpt-5.5"');
+    expect(readWorkspace(env).projectProblem).toContain('default models');
+    expect((await cli(['connect', '--project', '--confirm'], env)).error().code).toBe('project_defaults');
+    expect(existsSync(localConfigPath(env))).toBe(false);
+    expect(folderConnections(env).approvedHere).toEqual([]);
+  });
+
+  it('only saves an account reference and compatible model defaults after confirmation', async () => {
+    const env = tenv({ OPENAI_API_KEY: 'synthetic-key-value' });
+    const preview = await cli(['connect', '--project', '--json'], env);
+    expect(preview.json()).toMatchObject({ approved: false, standard: 'openai:gpt-5.4-mini', frontier: 'openai:gpt-5.4' });
+    expect(existsSync(localConfigPath(env))).toBe(false);
+    const args = ['connect', '--project', '--confirm', '--table'];
+    expect((await cli(args, env)).out).toContain('Save these models');
+    expect((await cli(args, env)).code).toBe(0);
+    expect(readFileSync(localConfigPath(env), 'utf8')).not.toContain(env.OPENAI_API_KEY);
+    expect(readLocalConfig(env).accounts.openai.signIn).toEqual({ from: 'env', name: 'OPENAI_API_KEY' });
+    expect(folderConnections(env).approvedHere).toHaveLength(4);
+  });
+});

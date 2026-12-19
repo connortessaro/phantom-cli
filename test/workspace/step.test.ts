@@ -23,9 +23,9 @@ import { INSTALLED, PLANS, SAVED_KEYS, opened, plansEnv, press, type Press } fro
 afterEach(cleanDirs);
 
 const ran = (effects: Effect[]) => effects.filter((e) => e.type === 'run' || e.type === 'run-with-input' || e.type === 'start-oauth');
-const providers = (...keys: Press[]): Press[] => ['tab', ...keys];
-const settings = (...keys: Press[]): Press[] => ['tab', 'tab', ...keys];
-const reportTab = (...keys: Press[]): Press[] => ['tab', 'tab', 'tab', 'down', ...keys];
+const providers = (...keys: Press[]): Press[] => ['tab', 'tab', ...keys];
+const settings = (...keys: Press[]): Press[] => ['shift-tab', ...keys];
+const reportTab = (...keys: Press[]): Press[] => ['tab', 'down', ...keys];
 
 const signedIn = (state: WorkspaceState): WorkspaceState => ({
   ...state,
@@ -41,9 +41,9 @@ describe('the workspace reducer: 3-layer navigation & leaving', () => {
       state = step(state, { key: 'tab' }).state;
       visited.push(state.tab);
     }
-    expect(visited).toEqual(['providers', 'settings', 'report', 'agent']);
-    expect(press(opened(env), ['shift-tab']).state.tab).toBe('report');
-    expect(press(opened(env), ['shift-tab', 'shift-tab']).state.tab).toBe('settings');
+    expect(visited).toEqual(['report', 'providers', 'settings', 'agent']);
+    expect(press(opened(env), ['shift-tab']).state.tab).toBe('settings');
+    expect(press(opened(env), ['shift-tab', 'shift-tab']).state.tab).toBe('providers');
 
     expect(press(opened(env), ['escape']).effects).toEqual([]);
     expect(press(opened(env), ['tab', 'tab', 'escape']).state.tab).toBe('agent');
@@ -54,11 +54,11 @@ describe('the workspace reducer: 3-layer navigation & leaving', () => {
 
   it('cycles through tabs with arrows and returns from the range to tab navigation', () => {
     const start = opened(plansEnv());
-    expect(press(start, ['right']).state.tab).toBe('providers');
-    expect(press(start, ['right', 'right']).state.tab).toBe('settings');
-    expect(press(start, ['left']).state.tab).toBe('report');
+    expect(press(start, ['right']).state.tab).toBe('report');
+    expect(press(start, ['right', 'right']).state.tab).toBe('providers');
+    expect(press(start, ['left']).state.tab).toBe('settings');
     expect(press(start, ['right', 'right', 'right', 'right']).state.tab).toBe('agent');
-    expect(press(start, ['left', 'down', 'right', 'up', 'left']).state.tab).toBe('settings');
+    expect(press(start, ['right', 'down', 'right', 'up', 'left']).state.tab).toBe('agent');
   });
 
   it('Ctrl+C leaves with 130 from anywhere, even while a command runs', () => {
@@ -71,7 +71,7 @@ describe('the workspace reducer: 3-layer navigation & leaving', () => {
 
   it('? opens Help overlay at any tab root, and Esc closes it without quitting', () => {
     const state = opened(plansEnv());
-    const openedHelp = press(state, ['tab', { text: '?' }]);
+    const openedHelp = press(state, providers({ text: '?' }));
     expect(openedHelp.state.focus.at).toBe('help');
     expect(press(openedHelp.state, [{ text: 'q' }]).effects).toEqual([]);
     const closed = press(openedHelp.state, ['escape']);
@@ -108,8 +108,8 @@ describe('the workspace reducer: routing controls', () => {
     const off = withData(state, { ...data, live: { ...data.live, mode: 'off' } });
     expect(step(off, { text: 'o' }).effect).toEqual({ type: 'run', argv: ['on', '--table'] });
     expect(step(off, { text: 'p' }).effect).toEqual({ type: 'none' });
-    expect(hintText(off)).toContain('o turn on');
-    expect(step(off, { key: 'enter' }).effect).toEqual({ type: 'run', argv: ['on', '--table'] });
+    expect(hintText(off)).toContain('o on for all');
+    expect(step(off, { key: 'enter' }).effect).toEqual({ type: 'none' });
   });
 });
 
@@ -141,8 +141,8 @@ describe('the workspace reducer: Agent', () => {
     expect(setup.state).toMatchObject({ tab: 'providers', preferredAgent: 'claude' });
 
     const withKey = startState(readWorkspace(tenv({ NO_COLOR: '1', ANTHROPIC_API_KEY: 'planted-anthropic' }), INSTALLED), { columns: 120, rows: 40 });
-    expect(withKey.focus).toEqual({ at: 'set-up' });
-    expect(press(withKey, ['enter']).state.tab).toBe('settings');
+    expect(withKey.focus).toEqual({ at: 'agent', agent: 'pi' });
+    expect(press(withKey, ['enter']).effects).toEqual([{ type: 'review-connection', agent: 'pi' }]);
   });
 
   it('lists detected-only agents in data without including them in the 1-4 launch cursor', () => {

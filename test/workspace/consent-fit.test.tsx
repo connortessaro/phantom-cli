@@ -19,7 +19,7 @@ const TOO_SHORT = { columns: 60, rows: 16 };
 const signedInEnv = () => plansEnv({ AI_GATEWAY_API_KEY: 'planted-gateway-placeholder', PHANTOM_API_KEY: 'sk-phantom-planted-consent-fit' });
 
 const toggleImproveAiModel = (size: { columns: number; rows: number }) =>
-  press(opened(signedInEnv(), size), ['tab', 'tab', 'down', 'down', 'down', 'down', { text: ' ' }]).state;
+  press(opened(signedInEnv(), size), ['shift-tab', 'down', 'down', 'down', 'down', { text: ' ' }]).state;
 
 describe('the Improve AI model consent dialog is never shown cut off', () => {
   it.each(FITS)('fits the whole text and both buttons at $columns x $rows', (size) => {

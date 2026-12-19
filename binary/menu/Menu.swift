@@ -40,11 +40,10 @@ final class Monitor: NSObject, NSMenuDelegate {
         for (id, update) in openRows { update(sessions.first { $0.id == id }) }
         let routing = sessions.contains { $0.pending > 0 && !$0.disconnected }
         let failed = sessions.contains { $0.disconnected || $0.lastBlocked != nil || ($0.last != nil && $0.last?.outcome != "ok") }
-        let observed = sessions.contains { $0.completed + $0.failed > 0 }
-        let state = mode == .off ? "Off" : mode == .paused ? "Paused" : routing ? "Routing" : failed ? "Check session" : sessions.isEmpty ? "On" : observed ? "Ready" : "Waiting"
+        let state = mode == .off ? "Off" : mode == .paused ? "Paused" : routing ? "Routing" : failed ? "Attention" : sessions.isEmpty ? "Idle" : "Ready"
         guard state != sign else { return }
         sign = state
-        let symbols = ["Routing": "arrow.triangle.branch", "Paused": "pause.circle", "Off": "power", "Check session": "exclamationmark.triangle", "On": "circle", "Waiting": "circle.dotted", "Ready": "checkmark.circle"]
+        let symbols = ["Routing": "arrow.triangle.branch", "Paused": "pause.circle", "Off": "power", "Attention": "exclamationmark.triangle", "Idle": "circle", "Ready": "checkmark.circle"]
         item.button?.image = NSImage(systemSymbolName: symbols[state]!, accessibilityDescription: state)
         item.button?.imagePosition = .imageLeading
         item.button?.title = " PHANTOM · " + state
@@ -79,9 +78,8 @@ final class Monitor: NSObject, NSMenuDelegate {
     }
 
     private func counts(_ sessions: [Session]) -> String {
-        let total = sessions.reduce(0) { $0 + $1.completed }
-        let failures = sessions.reduce(0) { $0 + $1.failed }
-        return "PHANTOM  ·  \(total) completed  ·  \(failures) failed"
+        let count = sessions.filter { !$0.disconnected }.count
+        return "PHANTOM  ·  \(count) active " + (count == 1 ? "session" : "sessions")
     }
 
     func menuDidClose(_ menu: NSMenu) {

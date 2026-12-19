@@ -4,7 +4,7 @@ import { wordWrap } from '../core/wrap.mts';
 import { consentParagraphGap, wrappedConsentParagraphs } from './layout.mts';
 import { accountStillNeeds } from '../cli/accounts.mts';
 import { SENSITIVITIES, type Sensitivity } from '../local/config.mts';
-import { CHECKBOX_ROW, providerOfTarget, targetLabel } from './data.mts';
+import { CHECKBOX_ROW, FRONTIER_USE, providerOfTarget, targetLabel } from './data.mts';
 import { cut } from '../core/style.mts';
 import { Buttons, Notice, ProblemNotice, Rule } from './parts.tsx';
 import { ModelPicker } from './model-picker.tsx';
@@ -20,21 +20,21 @@ export const ROUTING_GROUPS: readonly { label: string; rows: readonly SettingsRo
 export const ROW_NAMES: Record<SettingsRow, string> = {
   standard: 'STANDARD',
   frontier: 'FRONTIER',
-  sensitivity: 'SENSITIVITY',
+  sensitivity: 'FRONTIER USE',
   log: 'Local request log',
   'improve-ai-model': 'Improve AI model',
 };
 
 export const SENSITIVITY_HELP: Record<Sensitivity, string> = {
-  balanced: 'Balanced: moves up to Frontier after a second sign of trouble.',
-  conservative: 'Conservative: moves up on one hard error and stays on Frontier longer.',
-  strict: 'Strict: moves up on almost any error and stays longest. Costs more.',
+  balanced: 'Balanced uses Frontier after a second sign of trouble.',
+  conservative: 'More switches after one hard error and stays on Frontier longer.',
+  strict: 'Most switches after almost any error. Expect higher costs.',
 };
 
 export const ROW_HELP: Record<Exclude<SettingsRow, 'sensitivity'>, string> = {
   standard: 'Standard: choose a low-cost model for everyday work.',
   frontier: 'Frontier: choose a stronger model for hard steps and retries.',
-  log: 'Local request log: save per-request stats on this computer for Report (space to toggle).',
+  log: 'Local request log: save per-request stats on this computer for Sessions (space to toggle).',
   'improve-ai-model': "Improve AI model: share prompts and answers, with keys and token patterns removed, to improve PHANTOM's routing and models.",
 };
 
@@ -94,7 +94,7 @@ export function RoutingTab({ state, width }: { state: TabState<'settings'>; widt
             {SENSITIVITIES.map((s, k) => (
               <Text key={s}>
                 <Text color={s === current ? 'accent' : 'muted'}>{s === current ? '(●) ' : '( ) '}</Text>
-                <Text bold={s === current} color={s === current ? 'accentBright' : 'muted'}>{s}</Text>
+                <Text bold={s === current} color={s === current ? 'accentBright' : 'muted'}>{FRONTIER_USE[s]}</Text>
                 {k < SENSITIVITIES.length - 1 ? '     ' : ''}
               </Text>
             ))}
@@ -102,7 +102,7 @@ export function RoutingTab({ state, width }: { state: TabState<'settings'>; widt
         );
       } else if (row === 'log' || row === CHECKBOX_ROW) {
         const checked = rowValue(state, row) === 'on';
-        const note = row === 'log' ? 'saved on this computer for Report' : '';
+        const note = row === 'log' ? 'saved on this computer for Sessions' : '';
         value = (
           <Text>
             <Text bold color={checked ? 'accent' : 'muted'}>{checked ? '[✓] On' : '[ ] Off'}</Text>
@@ -141,7 +141,7 @@ export function RoutingTab({ state, width }: { state: TabState<'settings'>; widt
       <Box flexDirection="column">
         {ROUTING_GROUPS.map((group) => (
           <Box key={group.label} flexDirection="column" flexShrink={0} marginBottom={1}>
-            <Rule width={withSidePanel ? cardWidth + 4 : width} label={group.label} />
+            <Rule width={withSidePanel ? cardWidth + 4 : width} label={group.label === 'ROUTING' && state.data.projectOverrides ? 'DEFAULTS · .agents/phantom.toml overrides these' : group.label} />
             {group.rows.map(cardOf)}
           </Box>
         ))}
@@ -165,7 +165,7 @@ export function RoutingTab({ state, width }: { state: TabState<'settings'>; widt
             <Text color="muted">{'   hard steps and retries'}</Text>
           </Box>
           <Box marginTop={1} flexDirection="column">
-            <Rule width={sidePanelWidth} label="SENSITIVITY" indent={0} />
+            <Rule width={sidePanelWidth} label="FRONTIER USE" indent={0} />
             <Box marginTop={1} paddingLeft={2} flexDirection="column">
               <Text>{wordWrap(SENSITIVITY_HELP[sensitivity], sidePanelWidth - 4).join('\n')}</Text>
             </Box>
@@ -194,7 +194,7 @@ export function RoutingTab({ state, width }: { state: TabState<'settings'>; widt
     <Box flexDirection="column">
       {ROUTING_GROUPS.map((group, groupIndex) => (
         <Box key={group.label} flexDirection="column" flexShrink={0} marginTop={groupIndex > 0 && roomy ? 1 : 0}>
-          <Rule width={width} label={group.label} />
+          <Rule width={width} label={group.label === 'ROUTING' && state.data.projectOverrides ? 'DEFAULTS · .agents/phantom.toml overrides these' : group.label} />
           <Box flexDirection="column" marginTop={roomy ? 1 : 0}>
             {group.rows.map((row) => {
               const on = row === focusedRow;
@@ -212,7 +212,7 @@ export function RoutingTab({ state, width }: { state: TabState<'settings'>; widt
                         <Text key={s}>
                           <Text color={selected ? 'accent' : 'muted'}>{selected ? '(●) ' : '( ) '}</Text>
                           <Text bold={selected} color={selected ? 'accentBright' : 'muted'}>
-                            {s}
+                            {FRONTIER_USE[s]}
                           </Text>
                           {k < SENSITIVITIES.length - 1 ? '   ' : ''}
                         </Text>
@@ -223,7 +223,7 @@ export function RoutingTab({ state, width }: { state: TabState<'settings'>; widt
               }
               if (row === 'log' || row === CHECKBOX_ROW) {
                 const checked = rowValue(state, row) === 'on';
-                const note = row === 'log' ? 'saved locally for Report' : '';
+                const note = row === 'log' ? 'saved locally for Sessions' : '';
                 return (
                   <Text key={row} {...rowStyle(on)}>
                     {marker(on)}

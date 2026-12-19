@@ -41,14 +41,14 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 30));
 
 type Ran = { argv: string[]; input?: string };
 
-function openApp(env: Env, answer: (...args: Parameters<RunCommand>) => number | Promise<number> = () => 0, installed: (bin: string) => boolean = INSTALLED) {
+function openApp(env: Env, answer: (...args: Parameters<RunCommand>) => number | Promise<number> = () => 0, installed: (bin: string) => boolean = INSTALLED, initialAgent?: 'codex' | 'claude') {
   const ran: Ran[] = [];
   const ends: WorkspaceEnd[] = [];
   const runCommand: RunCommand = async (argv, options = {}) => {
     ran.push(options.input === undefined ? { argv } : { argv, input: options.input });
     return answer(argv, options);
   };
-  const app = render(<Workspace env={env} runCommand={runCommand} installed={installed} onEnd={(end) => ends.push(end)} />);
+  const app = render(<Workspace env={env} initialAgent={initialAgent} runCommand={runCommand} installed={installed} onEnd={(end) => ends.push(end)} />);
   const type = async (...keys: Typed[]) => {
     await settle();
     for (const key of keys) {
@@ -82,7 +82,7 @@ afterEach(() => vi.unstubAllGlobals());
 describe('the unified TUI app: Agent, Help, and Navigation', () => {
   it('Esc returns to Agent without quitting, and q quits cleanly', async () => {
     const w = openApp(plansEnv());
-    await w.type('tab', 'tab', 'escape');
+    await w.type('shift-tab', 'escape');
     expect(w.ends).toEqual([]);
     await w.type('escape');
     expect(w.ends).toEqual([]);
@@ -93,7 +93,7 @@ describe('the unified TUI app: Agent, Help, and Navigation', () => {
 
   it('? opens Help overlay and Esc closes back to current tab', async () => {
     const w = openApp(plansEnv());
-    await w.type('tab', { text: '?' });
+    await w.type('tab', 'tab', { text: '?' });
     expect(w.app.lastFrame() ?? '').toContain('KEYBOARD SHORTCUTS');
     await w.type('escape');
     expect(w.app.lastFrame() ?? '').toContain('PROVIDERS');
@@ -102,7 +102,7 @@ describe('the unified TUI app: Agent, Help, and Navigation', () => {
 
   it('Ctrl+C leaves with 130', async () => {
     const w = openApp(plansEnv());
-    await w.type('tab', 'down', 'ctrl-c');
+    await w.type('tab', 'tab', 'down', 'ctrl-c');
     expect(w.ends).toEqual([{ type: 'exit', code: 130 }]);
   });
 
@@ -110,8 +110,10 @@ describe('the unified TUI app: Agent, Help, and Navigation', () => {
     const w = openApp(tenv({ NO_COLOR: '1' }));
     await w.type();
     const home = w.app.lastFrame() ?? '';
-    expect(home).toContain('Connect an account, then pick a model for each tier.');
+    expect(home).toContain('Connect a provider to get started.');
     expect(home).toContain('Open Providers');
+    expect(home).toContain('Setup needed');
+    expect(home).not.toContain('Routing on');
     await w.type('enter');
     expect(w.ends).toEqual([]);
     expect(w.app.lastFrame() ?? '').toContain('ADD A MODEL PROVIDER');
@@ -125,14 +127,74 @@ describe('the Agent tab folder connection', () => {
     const w = openApp(tenv({ OPENAI_API_KEY: key, NO_COLOR: '1' }), undefined, (bin) => bin === 'codex');
     await w.type();
     expect(w.frame()).toContain('Codex');
-    expect(w.frame()).toContain('Open Settings');
+    expect(w.frame()).toContain('RECOMMENDED');
+    expect(w.frame()).toContain('gpt-5.4-mini');
     expect(w.frame()).not.toContain('OVERVIEW');
     expect(w.frame()).not.toContain('LIVE SESSIONS');
     expect(w.frame()).not.toContain(key);
     await w.type('enter');
-    expect(w.frame()).toContain('STANDARD');
-    expect(w.frame()).toContain('FRONTIER');
+    expect(w.frame()).toContain('Approve & start');
+    expect(w.frame()).toContain('All agents');
     expect(w.ran).toEqual([]);
+  });
+
+  it('requires an explicit choice before handing billing back to the agent', async () => {
+    const w = openApp(plansEnv(), undefined, (bin) => bin === 'codex');
+    await w.type({ text: 'd' }, 'right', 'left', 'enter');
+    expect(w.ends).toEqual([]);
+    await w.type({ text: 'd' }, 'right', 'enter');
+    expect(w.ends).toEqual([{ type: 'agent', agent: 'codex', direct: true }]);
+  });
+
+  it('opens an explicit launch on its review, with a way to customize or cancel', async () => {
+    const env = tenv({ OPENAI_API_KEY: 'synthetic' });
+    const w = openApp(env, undefined, (bin) => bin === 'codex', 'codex');
+    await w.resize(60, 16);
+    expect(w.frame()).toContain('Start Codex');
+    expect(w.frame()).toContain('Approve & start');
+    await w.type({ text: 'm' });
+    expect(w.frame()).toContain('STANDARD');
+    expect(w.ends).toEqual([]);
+    const missing = openApp(tenv(), undefined, INSTALLED, 'claude');
+    await missing.type();
+    expect(missing.frame()).toContain('ADD A MODEL PROVIDER');
+  });
+
+  it('shows current sessions alongside history and handles a session ending', async () => {
+    const env = plansEnv();
+    const first = trackSession(env, 'codex', realpathSync(process.cwd()), () => true, () => {});
+    const second = trackSession(env, 'pi', '/elsewhere', () => true, () => {});
+    try {
+      const w = openApp(env);
+      await w.type('tab');
+      expect(w.frame()).toContain('SESSION 1 OF 2');
+      await w.type('down');
+      expect(w.frame()).toContain('SESSION 2 OF 2');
+      await w.type('up', { text: 'h' });
+      expect(w.frame()).toContain('RANGE');
+      await w.type({ text: 's' });
+      expect(w.frame()).toContain('SESSION 1 OF 2');
+      first.close();
+      await w.type({ text: 'r' });
+      expect(w.frame()).toContain('SESSION 1 OF 1');
+      second.close();
+      await w.type({ text: 'r' });
+      expect(w.frame()).toContain('RANGE');
+    } finally {
+      first.close();
+      second.close();
+    }
+  });
+
+  it('sends an obsolete PHANTOM provider to model selection instead of asking for a key', async () => {
+    const old = { account: 'phantom', model: 'retired' };
+    const env = plansEnv({}, { ...PLANS, accounts: { ...PLANS.accounts, phantom: { provider: 'phantom', signIn: null, host: null } }, tiers: { standard: old, frontier: old } });
+    const w = openApp(env);
+    await w.type();
+    expect(w.frame()).toContain('Replace models');
+    expect(w.frame()).not.toContain('Connect phantom');
+    await w.type('enter');
+    expect(w.frame()).toContain('STANDARD');
   });
 
   it('offers provider repair when an approved folder cannot use a saved account', async () => {
@@ -152,7 +214,7 @@ describe('the Agent tab folder connection', () => {
     const w = openApp(env);
     await w.resize(60, 16);
     await w.type({ text: '3' });
-    expect(w.frame()).toContain('Connect Claude Code');
+    expect(w.frame()).toContain('Start Claude Code');
     expect(w.frame()).toContain('tool results');
     expect(w.frame()).toContain('Your providers bill for model calls.');
     expect(w.frame()).toContain('[ Approve & start ]');
@@ -160,7 +222,7 @@ describe('the Agent tab folder connection', () => {
     await w.type('enter');
     expect((await cli(['status', '--local'], env)).json().enabled_here).toEqual([]);
     await w.type('enter', 'right', 'enter');
-    expect((await cli(['status', '--local'], env)).json().enabled_here).toEqual(['claude']);
+    expect((await cli(['status', '--local'], env)).json().enabled_here).toEqual(['pi', 'opencode', 'claude', 'codex']);
     expect(w.ends).toEqual([{ type: 'agent', agent: 'claude' }]);
   });
 
@@ -172,13 +234,18 @@ describe('the Agent tab folder connection', () => {
       other.pending(1);
       const w = openApp(env, async (argv) => (await cli(argv, env)).code, (bin) => bin === 'codex');
       await w.type();
-      expect(w.frame()).toContain('Routing on');
+      expect(w.frame()).toContain('Ready');
       expect(w.frame()).toContain('Start ↵');
       expect(w.frame()).not.toContain('1 in flight');
       await w.type({ text: 'o' });
-      expect(w.frame()).toContain('Turn routing on');
+      expect(w.frame()).toContain('Off · all projects');
       await w.type('enter');
-      expect(w.frame()).toContain('Routing on');
+      expect(w.frame()).toContain('Start Codex without PHANTOM?');
+      await w.type('escape', { text: '4' }, 'enter');
+      expect(w.frame()).toContain('Off · all projects');
+      expect(w.ends).toEqual([]);
+      await w.type({ text: 'o' });
+      expect(w.frame()).toContain('Ready');
       await w.type('enter');
       expect(w.ends).toEqual([{ type: 'agent', agent: 'codex' }]);
     } finally {
@@ -249,7 +316,7 @@ describe('the Agent tab folder connection', () => {
       await w.type({ text: 'p' });
       expect(w.frame()).toContain('Paused');
       await w.type({ text: 'o' });
-      expect(w.frame()).toContain('Routing off');
+      expect(w.frame()).toContain('Off · all projects');
       expect(codex.blocked()).toContain('PHANTOM is off');
       await w.type({ text: 'o' });
       expect(w.frame()).toContain('1 in flight');
@@ -268,7 +335,7 @@ describe('the unified TUI app: Providers', () => {
   it('Connect via c hotkey records key set --stdin with typed key as input', async () => {
     const key = 'planted-typed-gateway-placeholder';
     const w = openApp(plansEnv());
-    await w.type('tab', 'down', 'down', { text: 'c' }, { text: key }, 'enter');
+    await w.type('tab', 'tab', 'down', 'down', { text: 'c' }, { text: key }, 'enter');
     expect(w.ran).toEqual([{ argv: ['settings', 'key', 'set', 'gateway', '--stdin'], input: key }]);
     expect(w.app.frames.join('')).not.toContain(key);
   });
@@ -278,7 +345,7 @@ describe('the unified TUI app: Providers', () => {
     const env = plansEnv({}, { ...PLANS, accounts: { ...PLANS.accounts, [pastedName]: { provider: 'zai-coding-plan', signIn: { from: 'env', name: 'ZAI_API_KEY' }, host: null } } });
     let finish = () => {};
     const w = openApp(env, () => new Promise((resolve) => (finish = () => resolve(0))));
-    await w.type('tab', { text: '/' }, { text: 'planted-0' }, 'enter', { text: 'c' }, { text: 'planted-typed-key-placeholder' }, 'enter');
+    await w.type('tab', 'tab', { text: '/' }, { text: 'planted-0' }, 'enter', { text: 'c' }, { text: 'planted-typed-key-placeholder' }, 'enter');
     finish();
     await w.type();
     expect(w.ran.map((r) => r.argv)).toEqual([['settings', 'key', 'set', pastedName, '--stdin']]);
@@ -288,7 +355,7 @@ describe('the unified TUI app: Providers', () => {
   it('a pasted key with a trailing newline stays whole until Enter saves it', async () => {
     const key = 'planted-pasted-gateway-placeholder';
     const w = openApp(plansEnv());
-    await w.type('tab', { text: '/' }, { text: 'gateway' }, 'enter', { text: 'c' }, { text: `\u001B[200~${key}\n\u001B[201~` });
+    await w.type('tab', 'tab', { text: '/' }, { text: 'gateway' }, 'enter', { text: 'c' }, { text: `\u001B[200~${key}\n\u001B[201~` });
     expect(w.ran).toEqual([]);
     await w.type('enter');
     expect(w.ran).toEqual([{ argv: ['settings', 'key', 'set', 'gateway', '--stdin'], input: key }]);
@@ -296,13 +363,13 @@ describe('the unified TUI app: Providers', () => {
 
   it('Sign in on ChatGPT starts settings chatgpt login in-TUI', async () => {
     const w = openApp(plansEnv());
-    await w.type('tab', 'enter', 'enter');
+    await w.type('tab', 'tab', 'enter', 'enter');
     expect(w.ran).toEqual([{ argv: ['settings', 'chatgpt', 'login'] }]);
   });
 
   it('the / filter narrows the focused provider for hotkeys', async () => {
     const w = openApp(plansEnv({}, SAVED_KEYS));
-    await w.type('tab', { text: '/' }, { text: 'zai' }, 'enter', { text: 'x' });
+    await w.type('tab', 'tab', { text: '/' }, { text: 'zai' }, 'enter', { text: 'x' });
     expect(w.ran).toEqual([]);
     expect(w.app.lastFrame() ?? '').toContain('REMOVE THE KEY FOR');
     await w.type('right', 'enter');
@@ -325,7 +392,7 @@ describe('the unified TUI app: Providers', () => {
       }
       await settle();
     };
-    await write(KEYS.tab, '/', 'zai', KEYS.enter, 'x', KEYS.right, KEYS.enter);
+    await write(KEYS.tab, KEYS.tab, '/', 'zai', KEYS.enter, 'x', KEYS.right, KEYS.enter);
     await write('q');
     expect(ran).toEqual([['settings', 'key', 'rm', 'zai']]);
     expect(ends).toEqual([]);
@@ -342,7 +409,7 @@ describe('the workspace app: failure recovery & CLI execution', () => {
       mkdirSync(requestLogPaths(env).current, { recursive: true });
       return 0;
     });
-    await w.type('tab', { text: '/' }, { text: 'zai' }, 'enter', { text: 'x' }, 'right', 'enter');
+    await w.type('tab', 'tab', { text: '/' }, { text: 'zai' }, 'enter', { text: 'x' }, 'right', 'enter');
     expect(w.ran).toEqual([{ argv: ['settings', 'key', 'rm', 'zai'] }]);
     await w.type({ text: 'q' });
     expect(w.ends).toEqual([{ type: 'exit', code: 0 }]);
@@ -369,16 +436,16 @@ describe('the unified TUI app: Settings instant-save', () => {
 
   it('picking glm-5.3 for Standard instant-saves settings --standard zai:glm-5.3', async () => {
     const w = openApp(zaiEnv());
-    await w.type('tab', 'tab', 'enter', { text: 'glm-5.3' }, 'enter');
+    await w.type('shift-tab', 'enter', { text: 'glm-5.3' }, 'enter');
     expect(w.ran).toEqual([{ argv: ['settings', '--standard', 'zai:glm-5.3'] }]);
   });
 
   it('draws ROUTING, inline Sensitivity radio, DATA checkboxes, and row help', async () => {
     const w = openApp(zaiEnv());
-    await w.type('tab', 'tab', 'down', 'down');
+    await w.type('shift-tab', 'down', 'down');
     const frame = w.app.lastFrame() ?? '';
     expect(frame).toMatch(/ROUTING ─+/);
-    expect(frame).toMatch(/SENSITIVITY +\(●\) balanced +\( \) conservative +\( \) strict/);
+    expect(frame).toMatch(/FRONTIER USE +\(●\) Balanced +\( \) More +\( \) Most/);
     expect(frame).toMatch(/DATA ─+/);
     expect(frame).toContain('[✓] Local request log');
     expect(frame).toContain('[ ] Improve AI model');
@@ -393,7 +460,7 @@ describe('the unified TUI app: Settings instant-save', () => {
 describe('the unified TUI app: what Routing explains and what it warns about', () => {
   const routingFrame = async (env: Env, ...keys: Typed[]) => {
     const w = openApp(env);
-    await w.type('tab', 'tab', ...keys);
+    await w.type('shift-tab', ...keys);
     return w.app.lastFrame() ?? '';
   };
   const lineOf = (frame: string, name: string) => frame.split('\n').find((line) => line.includes(name) && line.includes('▾')) ?? '';
@@ -433,7 +500,7 @@ describe('the unified TUI app: add provider flow', () => {
     const env = plansEnv({ ZAI_API_KEY: fromVariable }, { ...PLANS, accounts: { ...PLANS.accounts, gateway: { provider: 'vercel', signIn: { from: 'saved' }, host: null } } });
     writeSecret(env, savedKeyPath(env, 'gateway'), saved);
     const w = openApp(env);
-    await w.type('tab', 'down', 'tab', 'down', 'tab', 'right');
+    await w.type('tab', 'tab', 'down', 'tab', 'down', 'tab', 'right');
     const drawn = w.app.frames.join('');
     expect(drawn).not.toContain(fromVariable);
     expect(drawn).not.toContain(saved);
@@ -442,10 +509,10 @@ describe('the unified TUI app: add provider flow', () => {
   it('two accounts of one kind run commands independently via filter + x', async () => {
     const env = plansEnv({}, { ...SAVED_KEYS, accounts: { ...SAVED_KEYS.accounts, 'gateway-work': { provider: 'vercel', signIn: { from: 'saved' }, host: null } } });
     const work = openApp(env);
-    await work.type('tab', { text: '/' }, { text: 'gateway-work' }, 'enter', { text: 'x' }, 'right', 'enter');
+    await work.type('tab', 'tab', { text: '/' }, { text: 'gateway-work' }, 'enter', { text: 'x' }, 'right', 'enter');
     expect(work.ran).toEqual([{ argv: ['settings', 'key', 'rm', 'gateway-work'] }]);
     const plain = openApp(env);
-    await plain.type('tab', { text: '/' }, { text: 'gateway' }, 'enter', { text: 'x' }, 'right', 'enter');
+    await plain.type('tab', 'tab', { text: '/' }, { text: 'gateway' }, 'enter', { text: 'x' }, 'right', 'enter');
     expect(plain.ran).toEqual([{ argv: ['settings', 'key', 'rm', 'gateway'] }]);
   });
 
@@ -463,7 +530,7 @@ describe('the unified TUI app: add provider flow', () => {
       }
       return 0;
     });
-    await w.type('tab', { text: 'a' }, { text: 'deepseek' }, 'enter', { text: key }, 'enter');
+    await w.type('tab', 'tab', { text: 'a' }, { text: 'deepseek' }, 'enter', { text: key }, 'enter');
     await settle();
     expect(w.app.lastFrame() ?? '').toContain('Access has not been verified.');
     await w.type('enter');
@@ -496,20 +563,20 @@ describe('the workspace as the terminal and saved state change', () => {
     const w = openApp(env);
     await w.resize(59, 24);
     expect(w.frame()).toContain('Make the window at least');
-    await w.type('tab', 'enter');
+    await w.type('tab', 'tab', 'enter');
     expect(w.ran).toEqual([]);
     await w.resize(100, 30);
-    await w.type('tab', 'tab');
-    expect(w.frame()).toContain('(●) balanced');
+    await w.type('shift-tab');
+    expect(w.frame()).toContain('(●) Balanced');
     writeLocalConfig(env, { ...PLANS, sensitivity: 'strict', log: false });
     await w.type({ text: 'r' });
-    expect(w.frame()).toContain('(●) strict');
+    expect(w.frame()).toContain('(●) Most');
     expect(w.frame()).toContain('[ ] Local request log');
   });
 
   it('keeps the focused provider and its actions when the panes stack and split again', async () => {
     const w = openApp(plansEnv({}, SAVED_KEYS));
-    await w.type('tab', 'down', 'down', 'enter', 'right', 'right');
+    await w.type('tab', 'tab', 'down', 'down', 'enter', 'right', 'right');
     await w.resize(70, 24);
     expect(w.frame()).toMatch(/ACCOUNT +STATE +FROM +USED FOR/);
     expect(w.frame()).toContain('Remove (x)');
@@ -525,7 +592,7 @@ describe('the workspace as the terminal and saved state change', () => {
 
   it('restores the provider search after browsing the catalog and opening a key prompt', async () => {
     const w = openApp(plansEnv());
-    await w.type('tab', { text: '/' }, { text: 'gate' }, 'backspace', 'down', { text: 'a' });
+    await w.type('tab', 'tab', { text: '/' }, { text: 'gate' }, 'backspace', 'down', { text: 'a' });
     expect(w.frame()).toContain('ADD A MODEL PROVIDER');
     await w.type('down', 'up', { text: 'deepseek' }, 'enter');
     await w.type('ctrl-k', { text: 'example-service' }, 'backspace');
@@ -554,7 +621,7 @@ describe('the workspace as the terminal and saved state change', () => {
       }
       return new Promise((resolve) => { finishSignIn = resolve; });
     });
-    await w.type('tab', 'enter', 'enter');
+    await w.type('tab', 'tab', 'enter', 'enter');
     expect(w.frame()).toContain('ABCD-EFGH');
     expect(w.frame()).toContain('https://auth.openai.com/codex/device');
     await w.type('down', { text: 'q' }, 'escape');
@@ -579,7 +646,7 @@ describe('the workspace as the terminal and saved state change', () => {
     });
     const w = openApp(env);
     await w.resize(120, 40);
-    await w.type('tab');
+    await w.type('tab', 'tab');
     expect(w.frame()).toContain('ChatGPT plan use is not allowed');
     expect(w.frame()).toContain('Sign out (x)');
     await w.type({ text: 'x' }, 'enter');
@@ -594,7 +661,7 @@ describe('the workspace as the terminal and saved state change', () => {
     vi.stubGlobal('fetch', vi.fn(async () => Response.json(GATEWAY_LIST)));
     const w = openApp(env);
     await w.resize(120, 34);
-    await w.type('tab', 'tab', 'enter');
+    await w.type('shift-tab', 'enter');
     expect(w.frame()).toContain('STANDARD MODEL');
     expect(w.frame()).toContain('glm-5.4');
     await w.type('left', 'up', 'down', 'right');
@@ -613,7 +680,7 @@ describe('the workspace as the terminal and saved state change', () => {
     vi.stubGlobal('fetch', vi.fn(async () => Response.json({ error: { message: 'Unavailable' } }, { status: 503 })));
     const w = openApp(env);
     await w.resize(120, 34);
-    await w.type('tab', 'tab', 'down', 'enter');
+    await w.type('shift-tab', 'down', 'enter');
     expect(w.frame()).toContain('FRONTIER MODEL');
     await w.type({ text: 'gateway:vendor/custom-model' });
     expect(w.frame()).toContain('Use gateway:vendor/custom-model');
@@ -626,7 +693,7 @@ describe('the workspace as the terminal and saved state change', () => {
     writeLocalConfig(env, { ...PLANS, tiers: null });
     saveCatalog(env, modelsDevCatalog(ZAI_PLAN));
     const w = openApp(env);
-    await w.type('enter', 'enter', { text: 'glm-5.3' }, 'enter');
+    await w.type('shift-tab', 'enter', { text: 'glm-5.3' }, 'enter');
     expect(w.ran).toEqual([]);
     expect(w.frame()).toContain('glm-5.3');
     await w.type('up', 'down', 'enter', { text: 'glm-5.4' }, 'enter');
@@ -647,7 +714,7 @@ describe('the workspace as the terminal and saved state change', () => {
       writeLocalConfig(env, { ...PLANS, improveAiModel: argv.at(-1) === 'on' });
       return 0;
     });
-    await w.type('tab', 'tab', 'down', 'down', 'down', 'down', { text: ' ' });
+    await w.type('shift-tab', 'down', 'down', 'down', 'down', { text: ' ' });
     expect(w.frame()).toContain('Turn on');
     await w.type('right', 'left', 'enter');
     expect(w.ran).toEqual([]);
@@ -669,7 +736,7 @@ describe('the workspace as the terminal and saved state change', () => {
       return 1;
     });
     await w.resize(100, 36);
-    await w.type('tab', 'tab', 'down', 'down', 'enter');
+    await w.type('shift-tab', 'down', 'down', 'enter');
     expect(w.frame()).toContain('Could not save.');
     expect(w.frame()).toContain('The folder is read-only.');
     await w.type('down');
@@ -705,7 +772,7 @@ describe('the workspace as the terminal and saved state change', () => {
     await w.resize(70, 20);
     expect(w.frame()).toContain('PHANTOM');
     expect(w.frame()).not.toContain('LAST 24 HOURS');
-    await w.type('tab', 'tab', 'tab', 'enter', 'right');
+    await w.type('tab', 'enter', 'right');
     expect(w.frame()).toContain('8 REQUESTS');
     expect(w.frame()).toContain('1 FAILED');
     expect(w.frame()).toMatch(/\(●\) 7 days/);

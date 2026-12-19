@@ -1,7 +1,10 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { readFileSync, realpathSync, rmSync } from 'node:fs';
 import path from 'node:path';
-import { AGENTS, ROUTES_HERE, routeOnThisComputer, waitFor, type Agent } from '../agents/command.mts';
+import { readSettings } from '../cli/accounts.mts';
+import { projectRoot, projectConfig, projectApprovals } from './project.mts';
+import { recommendedConfig } from './recommend.mts';
+import { AGENTS, agentCommand, ROUTES_HERE, routeOnThisComputer, waitFor, type Agent } from '../agents/command.mts';
 import { loadCatalog, type Catalog } from '../catalog/catalog.mts';
 import { die } from '../core/errors.mts';
 import { out, pickIo, type CommandInput } from '../core/helpers.mts';
@@ -10,7 +13,8 @@ import { colorOn, paint } from '../core/style.mts';
 import { apiBase } from '../core/request.mts';
 import { stateDir, writePrivate, type Env } from '../core/state.mts';
 import { CHATGPT_PLAN, chatCompletionsUrl, howToConnect } from '../local/accounts.mts';
-import { TIERS, formatTarget, hasTiers, isPlanAccount, readLocalConfig, savedOrNothing, type LocalConfig } from '../local/config.mts';
+import { TIERS, formatTarget, hasTiers, isPlanAccount, readLocalConfig, savedOrNothing, writeLocalConfig, type LocalConfig } from '../local/config.mts';
+import { updateShellProfile } from './shell-profile.mts';
 import { startMenu } from './menu.mts';
 import { checkCodex } from './codex-check.mts';
 import { folderKey, label, trackSession } from './live.mts';
@@ -18,8 +22,8 @@ import { changeRoutingMode, routingBlock, routingMode, type RoutingMode } from '
 
 const digest = (value: string) => createHash('sha256').update(value).digest('hex');
 
-function approvalFile(env: Env, agent: Agent, project: string) {
-  return path.join(stateDir(env), 'connections', folderKey(project) + '-' + agent);
+function approvalFile(env: Env, agent: Agent, project: string, shared = false) {
+  return shared ? path.join(projectApprovals(env, project), agent) : path.join(stateDir(env), 'connections', folderKey(project) + '-' + agent);
 }
 
 function readApproval(file: string): string | null {
@@ -47,17 +51,25 @@ function selectedAgent(input: CommandInput): Agent {
   return name;
 }
 
+function approvalFor(env: Env, agent: Agent, project: string) {
+  const shared = approvalFile(env, agent, project, true);
+  const approval = readApproval(shared);
+  if (approval !== null) return { file: shared, approval: approval || null };
+  const file = approvalFile(env, agent, realpathSync(process.cwd()));
+  return { file, approval: readApproval(file) };
+}
+
 export function folderConnections(env: Env) {
-  const project = realpathSync(process.cwd());
+  const project = projectRoot(env);
   const approvedHere: Agent[] = [];
   const needsReview: Agent[] = [];
   const saved = ROUTES_HERE.flatMap((agent) => {
-    const approval = readApproval(approvalFile(env, agent, project));
+    const { approval } = approvalFor(env, agent, project);
     return approval ? [{ agent, approval }] : [];
   });
   if (saved.length) {
     const settings = savedOrNothing(env);
-    const fingerprint = hasTiers(settings) ? policy(env, settings) + ':' : null;
+    const fingerprint = hasTiers(settings) ? policy(env, projectConfig(env, project, settings)) + ':' : null;
     for (const { agent, approval } of saved) {
       (fingerprint && approval.startsWith(fingerprint) ? approvedHere : needsReview).push(agent);
     }
@@ -68,6 +80,8 @@ export function folderConnections(env: Env) {
 export type ConnectionReview = {
   agent: Agent;
   project: string;
+  shared: boolean;
+  recommended: boolean;
   fingerprint: string;
   standard: string;
   frontier: string;
@@ -76,13 +90,18 @@ export type ConnectionReview = {
   improveAiModel: boolean;
 };
 
-export function reviewConnection(env: Env, agent: Agent): ConnectionReview {
-  const project = realpathSync(process.cwd());
-  const settings = savedOrNothing(env);
-  if (!hasTiers(settings)) return die('Run phantom settings to choose both models first.', 'local_tiers_missing');
-  return {
+function prepareReview(env: Env, agent: Agent, shared: boolean) {
+  const root = projectRoot(env);
+  const saved = savedOrNothing(env);
+  const recommendation = shared && !hasTiers(saved) ? recommendedConfig(env, readSettings(env)) : null;
+  const config = recommendation ?? saved;
+  if (!hasTiers(config)) return die('Run phantom settings to choose both models first.', 'local_tiers_missing');
+  const settings = projectConfig(env, root, config);
+  const review: ConnectionReview = {
     agent,
-    project,
+    shared,
+    recommended: Boolean(recommendation),
+    project: shared ? root : realpathSync(process.cwd()),
     fingerprint: policy(env, settings),
     standard: label(formatTarget(settings.tiers.standard)),
     frontier: label(formatTarget(settings.tiers.frontier)),
@@ -90,16 +109,37 @@ export function reviewConnection(env: Env, agent: Agent): ConnectionReview {
     sensitivity: settings.sensitivity,
     improveAiModel: settings.improveAiModel,
   };
+  return { review, recommendation };
+}
+
+export function reviewConnection(env: Env, agent: Agent, shared = false): ConnectionReview {
+  return prepareReview(env, agent, shared).review;
 }
 
 export function approveConnection(env: Env, reviewed: ConnectionReview): void {
-  const current = reviewConnection(env, reviewed.agent);
-  if (current.project !== reviewed.project || current.fingerprint !== reviewed.fingerprint) {
+  const { review: current, recommendation } = prepareReview(env, reviewed.agent, reviewed.shared);
+  if (current.project !== reviewed.project || current.fingerprint !== reviewed.fingerprint || current.recommended !== reviewed.recommended) {
     die('Routing settings changed. Review this connection again.', 'connection_changed');
   }
-  const file = approvalFile(env, reviewed.agent, reviewed.project);
-  const approval = current.fingerprint + ':';
-  if (!readApproval(file)?.startsWith(approval)) writePrivate(env, file, approval + randomUUID());
+  if (!current.shared) {
+    const shared = readApproval(approvalFile(env, current.agent, projectRoot(env), true));
+    if (shared && !shared.startsWith(current.fingerprint + ':')) die('Review the changed project with phantom connect --project.', 'connection_changed');
+  }
+  if (recommendation) {
+    if (current.standard !== formatTarget(recommendation.tiers.standard) || current.frontier !== formatTarget(recommendation.tiers.frontier)) {
+      die('Choose default models in Settings before applying project overrides.', 'project_defaults');
+    }
+    writeLocalConfig(env, recommendation);
+  }
+  for (const agent of current.shared ? ROUTES_HERE : [current.agent]) {
+    const file = approvalFile(env, agent, current.project, current.shared);
+    const approval = current.fingerprint + ':';
+    if (!readApproval(file)?.startsWith(approval)) writePrivate(env, file, approval + randomUUID());
+    if (!current.shared) {
+      const shared = approvalFile(env, agent, projectRoot(env), true);
+      if (readApproval(shared) === '') rmSync(shared, { force: true });
+    }
+  }
 }
 
 const modeMessages: Record<RoutingMode, string> = {
@@ -124,7 +164,8 @@ export async function connectionCommand(input: CommandInput): Promise<number> {
   const { argv, env, flags, io } = input;
   const commandArgs = argv.filter((arg) => !/^--(?:json|table)(?:=|$)/.test(arg));
   const table = input.table || !flags.json;
-  const project = realpathSync(process.cwd());
+  const shared = flags.project === true || (argv[0] === 'disconnect' && commandArgs.length === 1);
+  const project = shared ? projectRoot(env) : realpathSync(process.cwd());
   const p = paint(env, colorOn(env, io.stdoutIsTTY));
   if (commandArgs.length === 1 && commandArgs[0] === 'connect') {
     const providers = [];
@@ -139,40 +180,46 @@ export async function connectionCommand(input: CommandInput): Promise<number> {
     ].join('\n'), io.stdout);
     return 0;
   }
-  const agent = selectedAgent(input);
-  const file = approvalFile(env, agent, project);
-  if ((flags.confirm !== undefined && flags.confirm !== true) || commandArgs.slice(2).some((arg) => arg !== '--confirm')) {
-    die('Use phantom connect <agent> [--confirm] or phantom disconnect <agent>.', 'connection_usage');
+  if ((flags.confirm !== undefined && flags.confirm !== true) || commandArgs.slice(shared ? 1 : 2).some((arg) => arg !== '--confirm' && arg !== '--project')) {
+    die('Use phantom connect --project or phantom connect <agent> [--confirm].', 'connection_usage');
   }
+  const agent = shared ? 'codex' : selectedAgent(input);
   if (commandArgs[0] === 'disconnect') {
-    rmSync(file, { force: true });
-    out({ agent, folder: label(project), approved: false }, table,
-      () => 'Disconnected ' + agent + ' here. Relaunch it to use its own settings.', io.stdout);
+    for (const name of shared ? ROUTES_HERE : [agent]) {
+      const file = approvalFile(env, name, projectRoot(env), true);
+      if (readApproval(file)) writePrivate(env, file, '');
+      rmSync(approvalFile(env, name, realpathSync(process.cwd())), { force: true });
+    }
+    out({ agent: shared ? null : agent, folder: label(project), approved: false }, table,
+      () => 'Disconnected ' + (shared ? 'all agents' : agent) + ' here. Relaunch to use native settings.', io.stdout);
     return 0;
   }
-  const connection = reviewConnection(env, agent);
+  const connection = reviewConnection(env, agent, shared);
+  const subject = shared ? 'All agents' : AGENTS[agent].name;
   if (table) io.stdout([
     '',
-    '  ' + p.bold('PHANTOM') + '  ' + AGENTS[agent].name + '  ·  ' + connection.sensitivity,
+    '  ' + p.bold('PHANTOM') + '  ' + subject + '  ·  ' + connection.sensitivity,
     '  ' + p.muted('Folder     ') + label(project),
     '  ' + p.muted('Standard   ') + connection.standard,
     '  ' + p.muted('Frontier   ') + connection.frontier,
     '',
-    '  Only launches from this folder use this connection.',
+    shared ? '  All agents in this project and its subfolders. Nested projects stay separate.' : '  Only launches from this folder use this connection.',
+    ...(connection.recommended ? ['  Save these models as your defaults.'] : []),
     '  PHANTOM sends message history and tool results to',
     '  ' + connection.routingOrigin + ' for routing. Both tiers may incur charges.',
     '  ' + (connection.improveAiModel ? p.yellow('Improve AI model is on. Check trace sharing in phantom settings.') : 'Improve AI model is off.'),
     '',
   ].join('\n') + '\n');
   const pick = table && io.stdoutIsTTY && !flags.confirm ? pickIo(input) : null;
-  const approved = pick ? await choose(pick, 'Connect ' + AGENTS[agent].name + ' here?', [
+  const approved = pick ? await choose(pick, 'Connect ' + subject + ' here?', [
     { label: 'Connect this folder', value: true },
     { label: 'Cancel', value: false },
   ]) === true : flags.confirm === true;
   if (approved) approveConnection(env, connection);
   if (!table) {
     io.stdout(JSON.stringify({
-      agent,
+      agent: shared ? null : agent,
+      ...(shared && { agents: ROUTES_HERE }),
       folder: label(project),
       approved,
       standard: connection.standard,
@@ -187,16 +234,22 @@ export async function connectionCommand(input: CommandInput): Promise<number> {
     '  ' + p.lime('✓') + ' Enabled here. Run once in each Bash or Zsh terminal',
     '    ' + p.cyan('eval "$(phantom shell)"'),
     '',
-    '  Start with ' + p.cyan(agent) + '  ·  Check with ' + p.cyan('phantom status --local'),
+    '  Start with ' + p.cyan(shared ? 'phantom' : agent) + '  ·  Check with ' + p.cyan('phantom status --local'),
   ].join('\n') + '\n');
   else if (!pick) {
-    io.stdout('To enable this connection, run phantom connect ' + agent + ' --confirm.\n');
+    io.stdout('To enable this connection, run phantom connect ' + (shared ? '--project' : agent) + ' --confirm.\n');
   }
   return 0;
 }
 
 export async function shellCommand(input: CommandInput): Promise<number> {
   const { argv, env, io } = input;
+  if (argv.length === 2 && (argv[1] === '--install' || argv[1] === '--remove')) {
+    const install = argv[1] === '--install';
+    const file = updateShellProfile(env, install);
+    io.stdout((install ? 'Enabled' : 'Removed') + ' the PHANTOM helper in ' + label(file) + '. Open a new terminal.\n');
+    return 0;
+  }
   if (argv.length === 1) {
     for (const agent of ROUTES_HERE) {
       io.stdout('if ! alias ' + agent + ' >/dev/null 2>&1 && ! typeset -f ' + agent + ' >/dev/null 2>&1; then\n' +
@@ -205,6 +258,7 @@ export async function shellCommand(input: CommandInput): Promise<number> {
     return 0;
   }
   const agent = selectedAgent(input);
+  if (argv[2] === '--direct' && argv[3] === '--') return waitFor(AGENTS[agent], argv.slice(4), env);
   const required = argv[2] === '--require-connection';
   const boundary = required ? 3 : 2;
   if (argv[boundary] !== '--') die('Run eval "$(phantom shell)" to enable your shell.', 'connection_usage');
@@ -213,9 +267,8 @@ export async function shellCommand(input: CommandInput): Promise<number> {
     || (agent === 'codex' && ['help', 'login', 'logout', 'mcp', 'plugin', 'doctor', 'completion', 'update'].includes(args[0]))
     || (agent === 'opencode' && ['auth', 'mcp', 'plugin', 'update', 'upgrade'].includes(args[0]));
   if (!required && (native || routingMode(env) === 'off')) return waitFor(AGENTS[agent], args, env);
-  const project = realpathSync(process.cwd());
-  const file = approvalFile(env, agent, project);
-  const approval = readApproval(file);
+  const project = projectRoot(env);
+  const { file, approval } = approvalFor(env, agent, project);
   if (!approval) {
     if (required) die('Approve this folder in PHANTOM before starting the agent.', 'connection_required');
     return waitFor(AGENTS[agent], args, env);
@@ -226,8 +279,10 @@ export async function shellCommand(input: CommandInput): Promise<number> {
   if (agent === 'codex' && args.some((arg) => /^(?:-c|-p|--(?:config|profile|oss|local-provider|remote|cloud|env|worktree)(?:=|$))/.test(arg))) die('Codex connection overrides can bypass PHANTOM. Remove the override or run command codex directly.', 'connection_override');
   if (agent === 'opencode' && args.some((arg) => /^--server(?:=|$)/.test(arg))) die('OpenCode needs its local PHANTOM connection. Remove --server or run command opencode directly.', 'connection_override');
   if (agent === 'opencode' && args.some((arg) => arg === '--continue' || arg === '-c')) die('Use --session to continue an OpenCode session in this folder, or run command opencode directly.', 'connection_folder');
-  const verify = (config: LocalConfig, catalog?: Catalog) => {
-    if (!approval.startsWith(policy(env, config, catalog) + ':')) die('Routing settings changed. Review phantom connect ' + agent + ' again.', 'connection_changed');
+  const verify = (saved: LocalConfig, catalog?: Catalog) => {
+    const config = projectConfig(env, project, saved);
+    if (!approval.startsWith(policy(env, config, catalog) + ':')) die('Routing settings changed. Run phantom to review this project.', 'connection_changed');
+    return config;
   };
   verify(readLocalConfig(env));
   const version = agent === 'codex' ? await checkCodex(env, io.stderr) : undefined;
@@ -241,8 +296,16 @@ export async function shellCommand(input: CommandInput): Promise<number> {
   }, (line) => io.stderr(line + '\n'), version);
   try {
     if (io.isTTY) startMenu(env, io.stderr);
-    return await routeOnThisComputer(agent, args, input, session, { ...session, project, verify });
+    return await routeOnThisComputer(agent, args, input, session, { ...session, project: realpathSync(process.cwd()), verify });
   } finally {
     session.close();
   }
+}
+
+export async function launchAgent(input: CommandInput): Promise<number> {
+  const agent = input.argv[0] as Agent;
+  const { approval } = approvalFor(input.env, agent, projectRoot(input.env));
+  if (!approval) return agentCommand(input);
+  const args = input.argv.slice(input.argv[1] === '--' ? 2 : 1);
+  return shellCommand({ ...input, subcommand: agent, argv: ['shell', agent, '--require-connection', '--', ...args] });
 }

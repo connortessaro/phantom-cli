@@ -1,6 +1,7 @@
+import { orderedSessions } from './agent-tab.mts';
 import { USAGE_DAYS, reportLines } from './data.mts';
 import { reportRows, reportWidth } from './layout.mts';
-import { NONE, isKey, type KeyPress, type ReportFocus, type Shared, type Step, type TabLogic, type TabState } from './state.mts';
+import { NONE, isKey, isText, type KeyPress, type ReportFocus, type Shared, type Step, type TabLogic, type TabState } from './state.mts';
 
 type ReportState = TabState<'report'>;
 
@@ -25,7 +26,15 @@ function onRange(state: ReportState, press: KeyPress): Step {
 }
 
 function onKey(state: ReportState, focus: ReportFocus, press: KeyPress): Step {
+  const sessions = orderedSessions(state.data.live);
+  if (isText(press, 's') && sessions.length) return at(state, { at: 'live', sessionId: sessions[0].id });
   switch (focus.at) {
+    case 'live': {
+      if (isText(press, 'h')) return at(state, { at: 'tab-bar' });
+      const index = sessions.findIndex(({ id }) => id === focus.sessionId);
+      const next = sessions[index + (isKey(press, 'up') ? -1 : isKey(press, 'down') ? 1 : 0)];
+      return next ? at(state, { at: 'live', sessionId: next.id }) : { state, effect: NONE };
+    }
     case 'tab-bar':
       return isKey(press, 'down', 'enter') ? at(state, { at: 'range' }) : { state, effect: NONE };
     case 'range':
@@ -42,6 +51,7 @@ function onKey(state: ReportState, focus: ReportFocus, press: KeyPress): Step {
 }
 
 function refit(state: ReportState, focus: ReportFocus): ReportFocus {
+  if (focus.at === 'live' && !state.data.live.sessions.some((session) => session.id === focus.sessionId)) return firstFocus(state);
   if (focus.at !== 'lines') return focus;
   const last = lastReportTop(state);
   return last > 0 ? { at: 'lines', top: Math.min(focus.top, last) } : { at: 'range' };
@@ -50,9 +60,11 @@ function refit(state: ReportState, focus: ReportFocus): ReportFocus {
 function hint(state: ReportState, focus: ReportFocus): string {
   switch (focus.at) {
     case 'tab-bar':
-      return '←→ tabs  ↓ range  ? help  q quit';
+      return (state.data.live.sessions.length ? 's live  ' : '') + '←→ tabs  ↓ range  ? help  q quit';
+    case 'live':
+      return '↑↓ session  h history  ←→ tabs  esc home  q quit';
     case 'range':
-      return lastReportTop(state) > 0 ? '←→ range  ↑ tabs  ↓ report  ? help  q quit' : '←→ range  ↑ tabs  esc agent  ? help  q quit';
+      return lastReportTop(state) > 0 ? '←→ range  ↑ tabs  ↓ report  ? help  q quit' : '←→ range  ↑ tabs  esc home  ? help  q quit';
     case 'lines':
       return '↑↓ scroll  ←→ tabs  esc back  ? help  q quit';
     default: {
@@ -62,8 +74,13 @@ function hint(state: ReportState, focus: ReportFocus): string {
   }
 }
 
+function firstFocus(state: Shared): ReportFocus {
+  const session = orderedSessions(state.data.live)[0];
+  return session ? { at: 'live', sessionId: session.id } : { at: 'tab-bar' };
+}
+
 export const REPORT_TAB: TabLogic<'report'> = {
-  firstFocus: () => ({ at: 'tab-bar' }),
+  firstFocus,
   refit,
   keyShare: (focus) => (focus.at === 'range' ? 'choices' : 'list'),
   onEscape: (state, focus) => (focus.at === 'lines' ? at(state, { at: 'range' }) : null),

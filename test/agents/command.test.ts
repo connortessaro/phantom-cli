@@ -196,6 +196,39 @@ describe('agents/command', () => {
     expect(agent.calls).toHaveLength(0);
   });
 
+  it('uses the agent’s own settings only when a direct launch was requested', async () => {
+    const env = localEnv();
+    await cli(['connect', '--project', '--confirm'], env);
+    expect((await cli(['shell', 'claude', '--direct', '--'], env)).code).toBe(0);
+    expect(agent.calls.pop()?.env.PHANTOM_AGENT_TOKEN).toBeUndefined();
+  });
+
+  it('shares one project across agents and subfolders but stops at a nested repository', async () => {
+    const env = localEnv();
+    const root = realpathSync(tmp('project-'));
+    const child = path.join(root, 'src');
+    mkdirSync(child);
+    mkdirSync(path.join(root, '.git'));
+    const cwd = vi.spyOn(process, 'cwd').mockReturnValue(root);
+    try {
+      for (let i = 0; i < 2; i++) expect((await cli(['connect', '--project', '--confirm'], env)).code).toBe(0);
+      const enabled = async () => (await cli(['status', '--local'], env)).json().enabled_here;
+      cwd.mockReturnValue(child);
+      expect(await enabled()).toEqual(['pi', 'opencode', 'claude', 'codex']);
+      for (const argv of [['claude'], ['shell', 'claude', '--'], ['shell', 'claude', '--require-connection', '--']]) {
+        expect((await cli(argv, env)).err).toContain('waiting for first request');
+        expect(agent.calls.pop()?.env.PHANTOM_AGENT_TOKEN).toBeTruthy();
+      }
+      mkdirSync(path.join(child, '.git'));
+      expect(await enabled()).toEqual([]);
+      cwd.mockReturnValue(root);
+      for (let i = 0; i < 2; i++) expect((await cli(['disconnect'], env)).code).toBe(0);
+      expect(await enabled()).toEqual([]);
+    } finally {
+      cwd.mockRestore();
+    }
+  });
+
   it('requires approval for a dashboard launch and keeps that launch routed or stopped', async () => {
     const env = localEnv();
     const launch = ['shell', 'claude', '--require-connection', '--'];
