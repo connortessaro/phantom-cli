@@ -46,9 +46,11 @@ class TierCallRefused extends PhantomApiError {
   }
 }
 
-export function askPhantomForTier(key: PhantomKeySource, baseUrl: string): AskForTier {
+export function askPhantomForTier(key: PhantomKeySource, baseUrl: string, blocked?: () => string | null): AskForTier {
   return async (messages, session, sensitivity, heldRequests) => {
     const apiKey = await key.get();
+    const block = blocked?.();
+    if (block) throw new CliError(block, 'routing_blocked');
     const { res, answer } = await fetchAnswer(
       `${apiBase(baseUrl)}/tier`,
       {
@@ -163,6 +165,7 @@ export function phantomPicker(opts: {
       }
       return answer;
     } catch (err) {
+      if (err instanceof CliError && err.code === 'routing_blocked') throw err;
       const noTier = noTierFrom(err);
       const pauseMs = err instanceof TierCallRefused && err.retryAfterMs !== null && err.retryAfterMs > 0 ? err.retryAfterMs : TIER_CALL_PAUSE_MS;
       tierCallsPaused = { until: Date.now() + pauseMs, noTier };

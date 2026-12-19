@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState, type ReactElement, type ReactNode } from 'react';
 import { render, useApp, useInput, usePaste, useStdout, type Key } from 'ink';
+import { approveConnection, reviewConnection } from '../bridge/connection.mts';
 import { refreshCatalogInBackground } from '../catalog/catalog.mts';
 import type { RunCommand } from '../core/helpers.mts';
 import type { Env } from '../core/state.mts';
 import { colorOn } from '../core/style.mts';
 import { onPath, type Agent } from '../agents/command.mts';
-import { loadModelOptions, readWorkspace } from './data.mts';
+import { loadModelOptions, readWorkspace, readWorkspaceActivity } from './data.mts';
 import { Box, ColorsOn, Text } from './colors.tsx';
 import { KeyLine, Notice, TabBar } from './parts.tsx';
 import { MIN_COLUMNS, MIN_ROWS, contentTopPadding, tooSmall, type Size } from './layout.mts';
@@ -24,10 +25,12 @@ export function ResultBox({ result }: { result: CommandResult }) {
 }
 
 const SHORTCUTS: readonly (readonly [keys: string, what: string])[] = [
-  ['tab  shift+tab', 'Next and previous tab: Agent, Providers, Settings, Report. ← → switch tabs too, except where they choose an option.'],
+  ['tab  shift+tab', 'Next and previous tab. ← → switch tabs too, except where they choose an option.'],
   ['← →', 'Choose the Report range or a button when one is highlighted.'],
   ['↑ ↓', 'Move up and down within a tab, a list or a picker.'],
-  ['↵  space', 'Open a picker, start an agent, press a button, or change the highlighted setting. ↵ or space cycles Sensitivity.'],
+  ['↵  space', 'Review or start an agent, open a picker, or press a button.'],
+  ['s', 'See the latest routing decision for a live session.'],
+  ['o  p', 'On Agent, turn routing on or off, or pause and resume.'],
   ['1-4', 'Start that coding agent from the Agent tab.'],
   ['/  a', 'Filter providers. Add a provider.'],
   ['c  k  x', 'On Providers: connect with a key or sign in, use a Keychain item, remove a saved key (it asks first).'],
@@ -127,7 +130,7 @@ export function sizeOf(stdout: NodeJS.WritableStream): Size {
 }
 
 export function Workspace({ env, runCommand, installed = onPath, initialTab = 'agent', onEnd }: WorkspaceProps) {
-  const { exit, suspendTerminal } = useApp();
+  const { exit } = useApp();
   const { stdout } = useStdout();
   const read = () => readWorkspace(env, installed);
   const [state, setState] = useState<WorkspaceState>(() => startState(read(), sizeOf(stdout), initialTab));
@@ -145,6 +148,18 @@ export function Workspace({ env, runCommand, installed = onPath, initialTab = 'a
     stdout.on('resize', onResize);
     return () => void stdout.off('resize', onResize);
   }, [stdout]);
+
+  const visibleTab = state.tab;
+  useEffect(() => {
+    if (visibleTab !== 'agent') return;
+    const refresh = () => {
+      const live = readWorkspaceActivity(env);
+      update((s) => withData(s, { ...s.data, live }));
+    };
+    refresh();
+    const timer = setInterval(refresh, 1000);
+    return () => clearInterval(timer);
+  }, [env, visibleTab]);
 
   const finish = (result: CommandResult) => update((s) => commandDone(s, read(), result));
 
@@ -182,22 +197,23 @@ export function Workspace({ env, runCommand, installed = onPath, initialTab = 'a
         oauthAbort.current?.abort();
         oauthAbort.current = null;
         return update((s) => oauthCancelled(s));
-      case 'hand-back': {
-        let code = 1;
-        await suspendTerminal(async () => {
-          code = await runCommand(effect.argv);
-        });
-        return finish({ argv: effect.argv, code, output: '' });
+      case 'review-connection': {
+        const review = reviewConnection(env, effect.agent);
+        return update((s) => s.tab === 'agent' ? { ...s, focus: { at: 'review-connection', review, highlighted: 'cancel' } } : s);
       }
+      case 'approve-and-start':
+        approveConnection(env, effect.review);
+        onEnd({ type: 'agent', agent: effect.review.agent });
+        return exit();
+      case 'start-folder-agent':
+        onEnd({ type: 'agent', agent: effect.agent });
+        return exit();
       case 'load-models': {
         const models = await loadModelOptions(env, latest.current.data.providers);
         return update((s) => withModels(s, models));
       }
       case 'reload':
         return update((s) => withData(s, read()));
-      case 'start-agent':
-        onEnd({ type: 'agent', agent: effect.agent });
-        return exit();
       case 'exit':
         onEnd({ type: 'exit', code: effect.code });
         return exit();
@@ -257,7 +273,8 @@ export async function openFullScreen(draw: (onEnd: (end: WorkspaceEnd) => void) 
   }
   const ended = end as WorkspaceEnd;
   if (ended.type === 'exit') return ended;
-  return { ...ended, code: await runCommand([ended.agent]) };
+  const argv = ['shell', ended.agent, '--require-connection', '--'];
+  return { ...ended, code: await runCommand(argv) };
 }
 
 export const openWorkspace = (env: Env, runCommand: RunCommand, initialTab: Tab = 'agent') =>

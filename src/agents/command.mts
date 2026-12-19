@@ -10,7 +10,7 @@ import type { Env } from '../core/state.mts';
 import { PHANTOM_KEY_PREFIX } from './phantom-key.mts';
 import { runToken } from '../core/loopback.mts';
 import { loadCatalog } from '../catalog/catalog.mts';
-import { startRouter } from '../local/command.mts';
+import { startRouter, type ConnectedSession } from '../local/command.mts';
 import { openCodeRoutingProblem } from './opencode-check.mts';
 import { TIERS, TIER_NAME, isPlanAccount, localConfigPath, readLocalSettings, tiersSaved, type LocalConfig } from '../local/config.mts';
 import { accountLabel } from '../local/accounts.mts';
@@ -20,6 +20,9 @@ import { fixCommand } from '../local/keys.mts';
 import { shown } from '../local/redact.mts';
 import { LOCAL_MODEL } from '../local/server.mts';
 import { codexLocalModelCatalog } from './codex-catalog.mts';
+import { routingBlock } from '../bridge/mode.mts';
+import { trackSession } from '../bridge/live.mts';
+import { startMenu } from '../bridge/menu.mts';
 import { lastAgentRunPath, rememberAgentRun } from './last-run.mts';
 
 export function onPath(bin: string): boolean {
@@ -41,7 +44,7 @@ type AgentSpec = {
   /** Its lines in phantom --help. */
   help: string;
   /** Checks before the agent starts, and stops with the reason when the run could go around phantom. */
-  preflight?(args: string[], env: Env): Promise<void>;
+  preflight?(args: string[], env: Env, approvedFolder?: string): Promise<void>;
   launch(
     proxy: string,
     args: string[],
@@ -223,9 +226,9 @@ export const AGENTS: Record<Agent, AgentSpec> = {
         'model_provider="phantom_run"',
         ...provider.map(([k, v]) => `model_providers.phantom_run.${k}=${JSON.stringify(v)}`),
         `model_catalog_json=${JSON.stringify(localModelCatalog)}`,
-        ...(hasModel(args) ? [] : [`model=${JSON.stringify(LOCAL_MODEL)}`]),
       ];
-      return { args: [...config.flatMap((c) => ['-c', c]), ...args], env: { ...withoutKeys(env), OPENAI_BASE_URL: base, PHANTOM_AGENT_TOKEN: token } };
+      const model = hasModel(args) ? [] : ['--model', LOCAL_MODEL];
+      return { args: [...config.flatMap((c) => ['-c', c]), ...model, ...args], env: { ...withoutKeys(env), OPENAI_BASE_URL: base, PHANTOM_AGENT_TOKEN: token } };
     },
   },
   pi: {
@@ -296,9 +299,9 @@ export const AGENTS: Record<Agent, AgentSpec> = {
                                     phantom, continues on your own default model.
                                     For one answer:
                                     phantom opencode -- run "<prompt>"`,
-    async preflight(args, env) {
+    async preflight(args, env, approvedFolder) {
       const run = AGENTS.opencode.launch('http://127.0.0.1:9', args, env, '', 'not-a-token');
-      const problem = await openCodeRoutingProblem(run.env, args, process.cwd()).catch((err: NodeJS.ErrnoException) => {
+      const problem = await openCodeRoutingProblem(run.env, args, process.cwd(), undefined, approvedFolder).catch((err: NodeJS.ErrnoException) => {
         throw err.code === 'ENOENT' ? new Error(notInstalled(AGENTS.opencode)) : err;
       });
       if (problem) die(problem, 'opencode_config');
@@ -369,7 +372,7 @@ function piExtension(provider: object): string {
   ].join('\n');
 }
 
-function waitFor(spec: AgentSpec, args: string[], env: Env): Promise<number> {
+export function waitFor(spec: AgentSpec, args: string[], env: Env): Promise<number> {
   const pipeOut = !process.stdout.isTTY;
   const pipeErr = !process.stderr.isTTY;
   return new Promise((resolve, reject) => {
@@ -432,11 +435,19 @@ function waitFor(spec: AgentSpec, args: string[], env: Env): Promise<number> {
 export const ROUTES_HERE: readonly Agent[] = ['pi', 'opencode', 'claude', 'codex'];
 
 export async function agentCommand(input: CommandInput): Promise<number> {
-  const { argv, env } = input;
+  const { argv, env, io } = input;
   const name = argv[0] as Agent;
   const agentArgs = argv[1] === '--' ? argv.slice(2) : argv.slice(1);
+  const block = routingBlock(env);
+  if (block) die(block, 'routing_blocked');
   if (!tiersSaved(env)) die(`phantom ${name} has no routing set up yet. Run phantom settings to choose your accounts and models, then phantom ${name} again.`, 'no_key');
-  return routeOnThisComputer(name, agentArgs, input);
+  const session = trackSession(env, name, process.cwd(), () => true, (line) => io.stderr(line + '\n'));
+  try {
+    if (io.isTTY) startMenu(env, io.stderr);
+    return await routeOnThisComputer(name, agentArgs, input, session);
+  } finally {
+    session.close();
+  }
 }
 
 function saveLastAgentRun(name: Agent, { env, io }: CommandInput, say: (line: string) => string = (line) => `phantom: ${line}`): void {
@@ -447,10 +458,10 @@ function saveLastAgentRun(name: Agent, { env, io }: CommandInput, say: (line: st
   }
 }
 
-async function routeOnThisComputer(name: Agent, agentArgs: string[], input: CommandInput): Promise<number> {
+export async function routeOnThisComputer(name: Agent, agentArgs: string[], input: CommandInput, activity: ReturnType<typeof trackSession>, connected?: ConnectedSession): Promise<number> {
   const { env, io } = input;
   const spec = AGENTS[name];
-  await spec.preflight?.(agentArgs, env);
+  await spec.preflight?.(agentArgs, env, connected?.project);
   const p = paint(env, colorOn(env, io.isTTY));
   const warning = (line: string) => `  ${p.yellow('!')} ${paintCommands(p, line.replace(/^phantom: /, ''))}`;
   const token = runToken();
@@ -461,6 +472,8 @@ async function routeOnThisComputer(name: Agent, agentArgs: string[], input: Comm
   let router: Awaited<ReturnType<typeof startRouter>>;
   try {
     router = await startRouter({
+      activity,
+      connected,
       env,
       token,
       notify: (line) => atStart.push(line),
@@ -473,7 +486,7 @@ async function routeOnThisComputer(name: Agent, agentArgs: string[], input: Comm
     throw err;
   }
   const labelOf = (account: string) => accountLabel(loadCatalog(env), router.config.accounts, account);
-  io.stderr([...startLines(p, name, router.config, labelOf, router.tracesFolder, io.isTTY ? io.columns : undefined), ...atStart.map(warning)].join('\n') + '\n');
+  io.stderr([...startLines(p, name, router.config, labelOf, router.tracesFolder, io.isTTY ? io.columns : undefined, Boolean(connected)), ...atStart.map(warning)].join('\n') + '\n');
   const tmp = mkdtempSync(path.join(os.tmpdir(), 'phantom-agent-'));
   try {
     const launched = spec.launch(router.url, agentArgs, env, tmp, token);
@@ -482,7 +495,11 @@ async function routeOnThisComputer(name: Agent, agentArgs: string[], input: Comm
     const startedAt = Date.now();
     const code = await waitFor(spec, launched.args, launched.env);
     await router.close();
-    const summary = runSummary(p, name, records, Date.now() - startedAt, router.config, labelOf, router.logFile, router.tracesFolder, io.isTTY ? io.columns : undefined);
+    const denied = activity.denials();
+    const summary = connected && records.length === 0 && denied === 0
+      ? ['  ○ PHANTOM  No requests observed from ' + name + '. Routing unverified.']
+      : runSummary(p, name, records, Date.now() - startedAt, router.config, labelOf, router.logFile, router.tracesFolder, io.isTTY ? io.columns : undefined);
+    if (denied) summary.push(`  PHANTOM blocked ${denied} ${denied === 1 ? 'request' : 'requests'}.`);
     io.stderr([...summary, ...[...afterRun, ...largeToolSchemasNotice(name, records)].map(warning)].join('\n') + '\n');
     return code;
   } finally {
@@ -516,9 +533,9 @@ function tierLines(p: Paint, config: LocalConfig, labelOf: (account: string) => 
   return parts.map((part) => UNDER_PHANTOM + text(part, Math.max(MIN_MODEL, columns - 1 - UNDER_PHANTOM.length - part.name.length - 4 - part.account.length)));
 }
 
-function startLines(p: Paint, name: Agent, config: LocalConfig, labelOf: (account: string) => string, tracesFolder: string | null, columns: number | undefined): string[] {
+function startLines(p: Paint, name: Agent, config: LocalConfig, labelOf: (account: string) => string, tracesFolder: string | null, columns: number | undefined, connected: boolean): string[] {
   return [
-    `  ${p.lime('●')} ${p.bold('phantom')}  ${name} routes on this computer`,
+    connected ? `  ○ PHANTOM  ${name} · waiting for first request · phantom status --local` : `  ${p.lime('●')} ${p.bold('phantom')}  ${name} routes on this computer`,
     ...tierLines(p, config, labelOf, columns),
     ...(tracesFolder ? [`${UNDER_PHANTOM}${p.muted(`Improve AI model on: each request's full prompt and answer is saved in ${tracesFolder}.`)}`] : []),
   ];

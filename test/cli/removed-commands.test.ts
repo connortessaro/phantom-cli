@@ -19,8 +19,8 @@ describe('removed commands', () => {
   beforeEach(() => cleanDirs());
   afterEach(() => cleanDirs());
 
-  it('the CLI has the agents, settings, report, replay, doctor, status, docs, feedback and bug, and nothing else', () => {
-    expect(COMMANDS.map((c) => c.name).sort()).toEqual(['bug', 'claude', 'codex', 'docs', 'doctor', 'feedback', 'opencode', 'pi', 'replay', 'report', 'settings', 'status']);
+  it('the CLI exposes only supported commands', () => {
+    expect(COMMANDS.map((c) => c.name).sort()).toEqual(['bug', 'claude', 'codex', 'connect', 'disconnect', 'docs', 'doctor', 'feedback', 'off', 'on', 'opencode', 'pause', 'pi', 'replay', 'report', 'resume', 'settings', 'shell', 'status']);
   });
 
   it.each(REMOVED)('phantom %s is an unknown command', async (name) => {

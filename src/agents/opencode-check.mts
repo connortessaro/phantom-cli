@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { spawn } from 'node:child_process';
-import { statSync } from 'node:fs';
+import { realpathSync, statSync } from 'node:fs';
 import type { Env } from '../core/state.mts';
 
 const ANSWER_LIMIT_MS = 30_000;
@@ -18,7 +18,7 @@ const ANSWER_LIMIT_MS = 30_000;
  * The run's provider and models are read from the run's config in `env`. Returns the message to stop with, or null
  * when every folder is clean. Rejects with the spawn error when OpenCode can't be started (not installed).
  */
-export async function openCodeRoutingProblem(env: Env, args: string[], cwd: string, limitMs = ANSWER_LIMIT_MS): Promise<string | null> {
+export async function openCodeRoutingProblem(env: Env, args: string[], cwd: string, limitMs = ANSWER_LIMIT_MS, approvedFolder?: string): Promise<string | null> {
   const run = runProvider(env);
   const folders = foldersOpenCodeReads(args, cwd);
   const session = sessionNamed(args);
@@ -26,6 +26,9 @@ export async function openCodeRoutingProblem(env: Env, args: string[], cwd: stri
     const found = await sessionFolder(session, env, cwd, limitMs);
     if ('problem' in found) return found.problem;
     folders.push(found.folder);
+  }
+  if (approvedFolder && folders.some((folder) => realpathSync(folder) !== approvedFolder)) {
+    return 'PHANTOM needs approval in the folder OpenCode opens. Start OpenCode from that folder or run command opencode to launch directly.';
   }
   for (const folder of new Set(folders)) {
     const problem = await folderProblem(run, env, folder, limitMs);

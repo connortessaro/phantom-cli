@@ -12,6 +12,7 @@ import type { Picker, TierPick } from '../../src/local/decide.mts';
 import { requestLog, requestLogPaths, type RequestLog, type RequestRecord } from '../../src/local/request-log.mts';
 import { stateDir, type Env } from '../../src/core/state.mts';
 import { tenv, cleanDirs } from '../helpers/env.ts';
+import type { Session } from '../../src/chatgpt/session.mts';
 import { VERSION } from '../../src/core/version.mts';
 import { traceLog, tracesFolder, type TraceLog } from '../../src/local/traces.mts';
 import { endpointsFor } from '../helpers/endpoints.ts';
@@ -218,6 +219,48 @@ describe('local/server: where each request goes', () => {
     expect(h['x-api-key']).toBeUndefined();
     expect(h.authorization).toBe(`Bearer ${ZAI_KEY}`);
   });
+});
+
+it('blocks a model call if routing turns off while the plan session is being read', async () => {
+  const started = Promise.withResolvers<void>();
+  const credentials = Promise.withResolvers<Session>();
+  let blocked = false;
+  const deny = vi.fn();
+  await start({
+    ...CONFIG,
+    accounts: { ...CONFIG.accounts, plan: { kind: 'chatgpt-plan' } },
+    tiers: { ...CONFIG.tiers, standard: { account: 'plan', model: 'fixture' } },
+  }, {
+    chatgpt: () => {
+      started.resolve();
+      return credentials.promise;
+    },
+    blocked: () => blocked ? 'PHANTOM is off.' : null,
+    policyDenied: deny,
+  });
+  const answer = chat(simple);
+  await started.promise;
+  blocked = true;
+  credentials.resolve({
+    kind: 'signed-in',
+    account: {
+      email: 'fixture@example.test',
+      issuer: 'https://example.test',
+      subject: 'test',
+      client_id: 'test',
+      ext_agent_host_id: 'test',
+      id_token: 'fixture-id',
+      access_token: 'fixture-access',
+      refresh_token: 'fixture-refresh',
+      token_type: 'Bearer',
+      expires_in: 3600,
+      scopes: [],
+      saved_at: '2026-01-01T00:00:00Z',
+    },
+  });
+  expect((await answer).status).toBe(403);
+  expect(globalThis.fetch).not.toHaveBeenCalled();
+  expect(deny).toHaveBeenCalledOnce();
 });
 
 describe('local/server: what passes through unchanged', () => {

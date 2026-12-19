@@ -77,6 +77,7 @@ describe("tui-in-browser: what the TUI's environment holds", () => {
       });
       expect(Object.keys(environment).sort()).toEqual([
         "COLORTERM",
+        "DO_NOT_TRACK",
         "HOME",
         "LANG",
         "PATH",

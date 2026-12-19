@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { applyEdits, modify } from 'jsonc-parser';
+import { CliError } from '../core/errors.mts';
 import { VERSION } from '../core/version.mts';
 import { OVER_BODY_CAP, loopbackRefusal, readCappedBody, type LoopbackRefusal } from '../core/loopback.mts';
 import type { Session } from '../chatgpt/session.mts';
@@ -25,11 +26,15 @@ export type LocalServer = {
 };
 
 export type LocalServerOptions = {
+  connected?: boolean;
+  blocked?: () => string | null;
+  pendingChanged?: (count: number) => void;
+  policyDenied?: (message: string) => void;
   config: LocalConfig;
   keys: Record<string, string>;
   endpoints: Record<string, string>;
   picker: Picker;
-  record?: (record: RequestRecord) => void;
+  record?: (record: RequestRecord, actualTier: Tier) => void;
   warn: (line: string) => void;
   takeSaveProblems?: () => string[];
   targetReadsImages?: (target: Target) => Promise<ReadsImages>;
@@ -265,6 +270,7 @@ export async function startLocalServer(opts: LocalServerOptions): Promise<LocalS
   const run = `run_${randomBytes(4).toString('hex')}`;
   let port = 0;
   const inFlight = new Set<Promise<void>>();
+  let pending = 0;
 
   async function tryKeyAccount(target: Target, raw: string, accept: string | undefined, signal: AbortSignal): Promise<Attempt> {
     let answer: Response;
@@ -281,8 +287,7 @@ export async function startLocalServer(opts: LocalServerOptions): Promise<LocalS
     return { kind: 'pipe', answer };
   }
 
-  async function tryPlan(target: Target, body: Record<string, unknown>, signal: AbortSignal): Promise<Attempt> {
-    const session: Session = (await opts.chatgpt?.()) ?? { kind: 'signed-out' };
+  async function tryPlan(target: Target, body: Record<string, unknown>, signal: AbortSignal, session: Session): Promise<Attempt> {
     if (session.kind !== 'signed-in') {
       const reply = JSON.stringify(errorBody('chatgpt_not_signed_in', sessionProblem(session)));
       return { kind: 'reply', status: 503, body: reply, outcome: 'not-signed-in', logStatus: null };
@@ -340,6 +345,14 @@ export async function startLocalServer(opts: LocalServerOptions): Promise<LocalS
       res.writeHead(status, { 'content-type': 'application/json' });
       res.end(format ? format.error(status, JSON.stringify(reply)) : JSON.stringify(reply));
     };
+    const refusePolicy = (code: string, message: string) => {
+      opts.policyDenied?.(message);
+      if (format !== RESPONSES) return refuse(403, code, message);
+      res.writeHead(400, { 'content-type': 'text/plain; charset=utf-8' });
+      res.end(message);
+    };
+    const block = opts.blocked?.();
+    if (block) return refusePolicy('routing_blocked', block);
     const bytes = await readCappedBody(req);
     if (bytes === OVER_BODY_CAP) return refuse(413, 'request_too_large', 'phantom takes a request body of up to 32 MB.');
     let agentBody: Json;
@@ -354,8 +367,21 @@ export async function startLocalServer(opts: LocalServerOptions): Promise<LocalS
     const raw = translated ? JSON.stringify(translated.chat) : bytes.toString('utf8');
     const headers = headersOf(req);
     const convo = conversationId(headers, body.messages);
+    const stopped = opts.blocked?.();
+    if (stopped) return refusePolicy('routing_blocked', stopped);
+    const pendingChanged = opts.pendingChanged;
+    if (pendingChanged) {
+      pendingChanged(++pending);
+      res.once('close', () => pendingChanged(--pending));
+    }
     const decideStart = performance.now();
-    const pick: TierPick = await opts.picker(headers, body.messages);
+    let pick: TierPick;
+    try {
+      pick = await opts.picker(headers, body.messages);
+    } catch (error) {
+      if (error instanceof CliError && error.code === 'routing_blocked') return refusePolicy(error.code, error.message);
+      throw error;
+    }
     const decide = msSince(decideStart);
     let tier: Tier = pick.tier;
     let target = config.tiers[tier];
@@ -401,7 +427,7 @@ export async function startLocalServer(opts: LocalServerOptions): Promise<LocalS
         tokens: end.tokens,
         signals: signalsOf(body.messages, body.tools),
       };
-      opts.record?.(record);
+      opts.record?.(record, tier);
       opts.trace?.({ record, tiers: config.tiers, request: body, received: { sse: received.sse, text: received.parts.join('') } });
     };
     const noAnswer = (outcome: Outcome) => ({ status: null, outcome, firstByte: null, tokens: null });
@@ -432,8 +458,13 @@ export async function startLocalServer(opts: LocalServerOptions): Promise<LocalS
     for (;;) {
       const imagesLeftOut = hasImages && Array.isArray(body.messages) && (await opts.targetReadsImages?.(target)) === false;
       const sentBody = imagesLeftOut ? { ...body, messages: withTaskImagesAsNotes(body.messages as unknown[]) } : body;
-      const attempt = await inPlainWords(account.provider === CHATGPT_PLAN.provider
-        ? await tryPlan(target, sentBody, abort.signal)
+      const isChatGptPlan = account.provider === CHATGPT_PLAN.provider;
+      const planSession: Session | undefined = isChatGptPlan ? (await opts.chatgpt?.()) ?? { kind: 'signed-out' } : undefined;
+      if (abort.signal.aborted) return finish(noAnswer('client-closed'));
+      const blocked = opts.blocked?.();
+      if (blocked) return refusePolicy('routing_blocked', blocked);
+      const attempt = await inPlainWords(planSession
+        ? await tryPlan(target, sentBody, abort.signal, planSession)
         : await tryKeyAccount(target, imagesLeftOut ? JSON.stringify(sentBody) : raw, accept, abort.signal));
       if (abort.signal.aborted) {
         if (attempt.kind !== 'reply') await attempt.answer.body?.cancel().catch(() => {});
@@ -442,7 +473,7 @@ export async function startLocalServer(opts: LocalServerOptions): Promise<LocalS
       const refusedStatus = keyRefusalStatus(attempt);
       const otherTier: Tier = tier === 'standard' ? 'frontier' : 'standard';
       const other = config.tiers[otherTier];
-      if (refusedStatus !== null && (keyRefusedBy || other.account !== target.account)) {
+      if (!opts.connected && refusedStatus !== null && (keyRefusedBy || other.account !== target.account)) {
         if (attempt.kind !== 'reply') await attempt.answer.body?.cancel().catch(() => {});
         const refusal: KeyRefusal = { account: target.account, tier, status: refusedStatus };
         if (keyRefusedBy) {

@@ -52,7 +52,7 @@ function where(answered: Answered): string {
   return `${shown(answered.model)} on ${shown(answered.account)}`;
 }
 
-function whyInWords(pick: TierPick, fallback = pick.reason): string {
+export function whyInWords(pick: TierPick, fallback = pick.reason): string {
   switch (pick.reason) {
     case 'helper':
       return 'a helper agent';

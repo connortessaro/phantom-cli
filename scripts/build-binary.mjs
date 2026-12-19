@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, readFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -25,6 +25,14 @@ if (bunVersion !== wantedBun) stop(`Bun ${bunVersion} is installed and binary/bu
 const outFolder = path.join(cliFolder, 'dist-binary');
 mkdirSync(outFolder, { recursive: true });
 const outFile = path.join(outFolder, `phantom-${system}-${process.arch}${system === 'windows' ? '.exe' : ''}`);
+
+const menu = path.join(outFolder, 'menu.bin');
+if (process.platform === 'darwin') {
+  const architecture = process.arch === 'arm64' ? 'arm64' : 'x86_64';
+  execFileSync('xcrun', ['swiftc', '-O', '-target', `${architecture}-apple-macos13.0`, 'binary/menu/Activity.swift', 'binary/menu/Menu.swift', 'binary/menu/main.swift', '-o', menu], { cwd: cliFolder, stdio: 'inherit' });
+} else {
+  writeFileSync(menu, '');
+}
 
 execFileSync(
   'bun',

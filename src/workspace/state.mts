@@ -1,3 +1,4 @@
+import type { ConnectionReview } from '../bridge/connection.mts';
 import type { Agent } from '../agents/command.mts';
 import type { ConnectableProvider, ModelOptions, UsageDays, WorkspaceData } from './data.mts';
 import type { Size } from './layout.mts';
@@ -19,7 +20,11 @@ export type AccountAction = 'connect' | 'keychain' | 'remove' | 'sign-in' | 'sig
 /** The highlighted button of a two-button dialog: cancel leaves things as they are, confirm goes ahead. */
 export type DialogButton = 'cancel' | 'confirm';
 
-export type AgentFocus = { at: 'agent'; agent: Agent } | { at: 'set-up' };
+type AgentHomeFocus = ({ at: 'agent'; agent: Agent } | { at: 'set-up' }) & { sessionTop?: number };
+
+export type AgentFocus = AgentHomeFocus
+  | { at: 'session'; sessionId: string; backTo: AgentHomeFocus }
+  | { at: 'review-connection'; review: ConnectionReview; highlighted: DialogButton };
 
 /**
  * Where a key being typed goes once saved: to a provider already in the list, or to one being added
@@ -82,8 +87,9 @@ export type Effect =
   | { type: 'run-with-input'; argv: string[]; input: string }
   | { type: 'start-oauth'; account: string; label: string }
   | { type: 'cancel-oauth' }
-  | { type: 'hand-back'; argv: string[] }
-  | { type: 'start-agent'; agent: Agent }
+  | { type: 'review-connection'; agent: Agent }
+  | { type: 'approve-and-start'; review: ConnectionReview }
+  | { type: 'start-folder-agent'; agent: Agent }
   | { type: 'load-models' }
   | { type: 'reload' }
   | { type: 'exit'; code: number };

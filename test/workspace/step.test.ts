@@ -22,7 +22,7 @@ import { INSTALLED, PLANS, SAVED_KEYS, opened, plansEnv, press, type Press } fro
 
 afterEach(cleanDirs);
 
-const ran = (effects: Effect[]) => effects.filter((e) => e.type === 'run' || e.type === 'run-with-input' || e.type === 'start-oauth' || e.type === 'hand-back');
+const ran = (effects: Effect[]) => effects.filter((e) => e.type === 'run' || e.type === 'run-with-input' || e.type === 'start-oauth');
 const providers = (...keys: Press[]): Press[] => ['tab', ...keys];
 const settings = (...keys: Press[]): Press[] => ['tab', 'tab', ...keys];
 const reportTab = (...keys: Press[]): Press[] => ['tab', 'tab', 'tab', 'down', ...keys];
@@ -33,7 +33,7 @@ const signedIn = (state: WorkspaceState): WorkspaceState => ({
 });
 
 describe('the workspace reducer: 3-layer navigation & leaving', () => {
-  it('Tab and Shift+Tab walk the 4 tabs cleanly, Esc returns to Agent and never exits, q quits', () => {
+  it('Tab and Shift+Tab walk all four tabs cleanly, Esc returns to Agent and never exits, q quits', () => {
     const env = plansEnv();
     const visited = [];
     let state = opened(env);
@@ -43,6 +43,7 @@ describe('the workspace reducer: 3-layer navigation & leaving', () => {
     }
     expect(visited).toEqual(['providers', 'settings', 'report', 'agent']);
     expect(press(opened(env), ['shift-tab']).state.tab).toBe('report');
+    expect(press(opened(env), ['shift-tab', 'shift-tab']).state.tab).toBe('settings');
 
     expect(press(opened(env), ['escape']).effects).toEqual([]);
     expect(press(opened(env), ['tab', 'tab', 'escape']).state.tab).toBe('agent');
@@ -96,22 +97,38 @@ describe('the workspace reducer: 3-layer navigation & leaving', () => {
   });
 });
 
+describe('the workspace reducer: routing controls', () => {
+  it('uses the same routing actions as the CLI', () => {
+    const data = readWorkspace(plansEnv(), INSTALLED);
+    const state = startState(data, { columns: 80, rows: 24 });
+    expect(step(state, { text: 'p' }).effect).toEqual({ type: 'run', argv: ['pause', '--table'] });
+    expect(step(state, { text: 'o' }).effect).toEqual({ type: 'run', argv: ['off', '--table'] });
+    const paused = withData(state, { ...data, live: { ...data.live, mode: 'paused', paused: true } });
+    expect(step(paused, { text: 'p' }).effect).toEqual({ type: 'run', argv: ['resume', '--table'] });
+    const off = withData(state, { ...data, live: { ...data.live, mode: 'off' } });
+    expect(step(off, { text: 'o' }).effect).toEqual({ type: 'run', argv: ['on', '--table'] });
+    expect(step(off, { text: 'p' }).effect).toEqual({ type: 'none' });
+    expect(hintText(off)).toContain('o turn on');
+    expect(step(off, { key: 'enter' }).effect).toEqual({ type: 'run', argv: ['on', '--table'] });
+  });
+});
+
 describe('the workspace reducer: Agent', () => {
-  it('Enter and 1-4 start installed startable agents, skipping uninstalled ones', () => {
-    const env = plansEnv();
-    expect(press(opened(env), ['enter']).effects).toEqual([{ type: 'start-agent', agent: 'pi' }]);
+  it('Enter and 1-4 review installed agents, skipping uninstalled ones', () => {
+    const env = plansEnv({ AI_GATEWAY_API_KEY: 'fixture-provider-key' });
+    expect(press(opened(env), ['enter']).effects).toEqual([{ type: 'review-connection', agent: 'pi' }]);
     expect(press(opened(env), ['down', 'enter']).effects).toEqual([]);
-    expect(press(opened(env), ['down', 'down', 'enter']).effects).toEqual([{ type: 'start-agent', agent: 'claude' }]);
-    expect(press(opened(env), [{ text: '3' }]).effects).toEqual([{ type: 'start-agent', agent: 'claude' }]);
+    expect(press(opened(env), ['down', 'down', 'enter']).effects).toEqual([{ type: 'review-connection', agent: 'claude' }]);
+    expect(press(opened(env), [{ text: '3' }]).effects).toEqual([{ type: 'review-connection', agent: 'claude' }]);
     expect(press(opened(env), [{ text: '2' }]).effects).toEqual([]);
   });
 
-  it('focuses the installed agent, and Enter starts it with no sign-in and no PHANTOM key saved', () => {
+  it('focuses the installed agent and sends Enter to the missing provider', () => {
     const state = startState(readWorkspace(plansEnv(), bin => bin === 'codex'), { columns: 80, rows: 24 });
     expect(state.focus).toEqual({ at: 'agent', agent: 'codex' });
     const started = press(state, ['enter']);
-    expect(started.effects).toEqual([{ type: 'start-agent', agent: 'codex' }]);
-    expect(started.state.focus).toEqual(state.focus);
+    expect(started.effects).toEqual([]);
+    expect(started.state).toMatchObject({ tab: 'providers', preferredAgent: 'codex', focus: { at: 'provider', account: 'gateway' } });
   });
 
   it('unconfigured Agent lands on Set up: Enter jumps to Providers when no account is ready, or Settings when one is', () => {
@@ -133,7 +150,7 @@ describe('the workspace reducer: Agent', () => {
     const state = startState(readWorkspace(env, (bin) => INSTALLED(bin) || bin === 'gemini'), { columns: 120, rows: 40 });
     expect(state.data.agents.map((agent) => agent.agent)).toEqual(['pi', 'opencode', 'claude', 'codex', 'gemini']);
     expect(press(state, [{ text: '5' }]).effects).toEqual([]);
-    expect(press(state, ['down', 'down', 'down', 'down', 'enter']).effects).toEqual([{ type: 'start-agent', agent: 'codex' }].filter(() => false));
+    expect(press(state, ['down', 'down', 'down', 'down', 'enter']).effects).toEqual([]);
   });
 });
 

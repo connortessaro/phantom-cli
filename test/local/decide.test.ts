@@ -51,6 +51,21 @@ afterEach(() => {
 describe("local/decide: phantom asks PHANTOM's server for the tier", () => {
   const SERVER = 'https://phantom.test/v1';
 
+  it('rechecks routing before posting history when the routing key was still loading', async () => {
+    const key = Promise.withResolvers<string>();
+    let paused = false;
+    const fetch = stubFetch(() => json(AUTO));
+    const { pick, warnings } = picker(askPhantomForTier({ ...KEY, get: () => key.promise }, SERVER, () => paused ? 'Paused' : null));
+    const result = pick(none, [user('Pick a tier')]);
+    paused = true;
+    key.resolve('sk-phantom-fixture');
+    await expect(result).rejects.toMatchObject({ code: 'routing_blocked' });
+    expect(fetch).not.toHaveBeenCalled();
+    paused = false;
+    expect(await pick(none, [user('Pick a tier')])).toEqual(AUTO);
+    expect(warnings).toEqual([]);
+  });
+
   it("sends the messages, the agent's session and the sensitivity, on the PHANTOM key, and uses the tier and reason that come back", async () => {
     const fetched = stubFetch(() => json({ tier: 'frontier', reason: 'router:dimensions' }));
     const { pick, warnings } = picker(askPhantomForTier(KEY, SERVER), { sensitivity: 'strict' });

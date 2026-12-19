@@ -1,18 +1,23 @@
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { render } from 'ink-testing-library';
+import { stripVTControlCharacters } from 'node:util';
 import { run } from '../../src/cli/run.mts';
 import type { RunCommand } from '../../src/core/helpers.mts';
 import { writeSecret } from '../../src/core/secrets.mts';
 import { SENSITIVITIES, isPlanAccount, readLocalConfig, writeLocalConfig } from '../../src/local/config.mts';
 import { resolveKey, savedKeyPath } from '../../src/local/keys.mts';
 import { requestLog, requestLogPaths } from '../../src/local/request-log.mts';
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, realpathSync } from 'node:fs';
+import path from 'node:path';
 import { wordmark } from '../../src/core/brand.mts';
+import { trackSession } from '../../src/bridge/live.mts';
+import { requestRecord } from '../helpers/request-record.ts';
 import { rememberAgentRun } from '../../src/agents/last-run.mts';
 import { saveCredentials } from '../../src/chatgpt/session.mts';
 import { SENSITIVITY_HELP } from '../../src/workspace/routing.tsx';
-import { Workspace, type WorkspaceEnd } from '../../src/workspace/workspace.tsx';
-import { cleanDirs, tenv, type Env } from '../helpers/env.ts';
+import { tooSmall } from '../../src/workspace/layout.mts';
+import { Workspace, tooSmallText, type WorkspaceEnd } from '../../src/workspace/workspace.tsx';
+import { cleanDirs, cli, tenv, type Env } from '../helpers/env.ts';
 import { ZAI_PLAN, modelsDevCatalog, saveCatalog } from '../helpers/catalog.ts';
 import { GATEWAY_LIST } from '../helpers/gateway-models.ts';
 import { INSTALLED, PLANS, SAVED_KEYS, plansEnv } from './helpers.ts';
@@ -51,13 +56,24 @@ function openApp(env: Env, answer: (...args: Parameters<RunCommand>) => number |
       await settle();
     }
   };
+  const frame = () => app.lastFrame() ?? '';
   const resize = async (columns: number, rows: number) => {
+    await vi.waitFor(() => expect(app.stdout.listenerCount('resize')).toBeGreaterThan(0));
     Object.defineProperty(app.stdout, 'columns', { value: columns, configurable: true });
     Object.defineProperty(app.stdout, 'rows', { value: rows, configurable: true });
     app.stdout.emit('resize');
-    await settle();
+    await vi.waitFor(() => {
+      const rendered = stripVTControlCharacters(frame());
+      if (tooSmall({ columns, rows })) {
+        expect(rendered.replace(/\s+/g, ' ')).toContain(tooSmallText('to use phantom'));
+      } else {
+        const lines = rendered.split('\n');
+        expect(lines).toHaveLength(rows);
+        expect(lines[1].trim()).toBe('─'.repeat(columns - 4));
+      }
+    });
   };
-  return { ran, ends, type, resize, app, frame: () => app.lastFrame() ?? '' };
+  return { ran, ends, type, resize, app, frame };
 }
 
 afterEach(cleanDirs);
@@ -101,10 +117,150 @@ describe('the unified TUI app: Agent, Help, and Navigation', () => {
     expect(w.app.lastFrame() ?? '').toContain('ADD A MODEL PROVIDER');
   });
 
-  it('Enter or 1-4 on an installed agent closes the workspace to start it', async () => {
-    const w = openApp(plansEnv());
-    await w.type('down', 'down', 'enter');
+});
+
+describe('the Agent tab folder connection', () => {
+  it('offers setup from the credentials PHANTOM finds without showing their values', async () => {
+    const key = 'fake-provider-placeholder-secret';
+    const w = openApp(tenv({ OPENAI_API_KEY: key, NO_COLOR: '1' }), undefined, (bin) => bin === 'codex');
+    await w.type();
+    expect(w.frame()).toContain('Codex');
+    expect(w.frame()).toContain('Open Settings');
+    expect(w.frame()).not.toContain('OVERVIEW');
+    expect(w.frame()).not.toContain('LIVE SESSIONS');
+    expect(w.frame()).not.toContain(key);
+    await w.type('enter');
+    expect(w.frame()).toContain('STANDARD');
+    expect(w.frame()).toContain('FRONTIER');
+    expect(w.ran).toEqual([]);
+  });
+
+  it('offers provider repair when an approved folder cannot use a saved account', async () => {
+    const env = plansEnv();
+    expect((await cli(['connect', 'claude', '--confirm'], env)).code).toBe(0);
+    const w = openApp(env);
+    await w.type();
+    expect(w.frame()).toContain('needs a key');
+    expect(w.frame()).toContain('Connect Vercel');
+    await w.type('enter');
+    expect(w.frame()).toContain('Vercel');
+    expect(w.ends).toEqual([]);
+  });
+
+  it('reviews a new folder and starts through its saved approval', async () => {
+    const env = plansEnv({ AI_GATEWAY_API_KEY: 'fixture-provider-key' });
+    const w = openApp(env);
+    await w.resize(60, 16);
+    await w.type({ text: '3' });
+    expect(w.frame()).toContain('Connect Claude Code');
+    expect(w.frame()).toContain('tool results');
+    expect(w.frame()).toContain('Your providers bill for model calls.');
+    expect(w.frame()).toContain('[ Approve & start ]');
+    expect(w.frame()).not.toContain('Frontier cap');
+    await w.type('enter');
+    expect((await cli(['status', '--local'], env)).json().enabled_here).toEqual([]);
+    await w.type('enter', 'right', 'enter');
+    expect((await cli(['status', '--local'], env)).json().enabled_here).toEqual(['claude']);
     expect(w.ends).toEqual([{ type: 'agent', agent: 'claude' }]);
+  });
+
+  it('keeps same-named folders separate and starts an approved agent', async () => {
+    const env = plansEnv({ AI_GATEWAY_API_KEY: 'fixture-provider-key' });
+    expect((await cli(['connect', 'codex', '--confirm'], env)).code).toBe(0);
+    const other = trackSession(env, 'codex', path.join('/fixtures/another-project', path.basename(process.cwd())), () => true, () => {});
+    try {
+      other.pending(1);
+      const w = openApp(env, async (argv) => (await cli(argv, env)).code, (bin) => bin === 'codex');
+      await w.type();
+      expect(w.frame()).toContain('Routing on');
+      expect(w.frame()).toContain('Start ↵');
+      expect(w.frame()).not.toContain('1 in flight');
+      await w.type({ text: 'o' });
+      expect(w.frame()).toContain('Turn routing on');
+      await w.type('enter');
+      expect(w.frame()).toContain('Routing on');
+      await w.type('enter');
+      expect(w.ends).toEqual([{ type: 'agent', agent: 'codex' }]);
+    } finally {
+      other.close();
+    }
+  });
+
+  it('explains the latest routing decision in the live session at the smallest size', async () => {
+    const env = plansEnv();
+    const codex = trackSession(env, 'codex', realpathSync(process.cwd()), () => true, () => {});
+    const pi = trackSession(env, 'pi', '/fixtures/calendar', () => true, () => {});
+    try {
+      pi.record(requestRecord({ model: 'Demo Flash', reason: 'router:fall_open' }));
+      const w = openApp(env);
+      await w.resize(60, 16);
+      expect(w.frame()).toContain('s details');
+      await w.type({ text: 's' });
+      expect(w.frame()).toContain('SESSION 1 OF 2');
+      expect(w.frame()).toContain('Waiting for first request');
+      expect(w.frame()).not.toContain('Routing reason');
+      codex.record(requestRecord({ model: 'Demo Sonnet', picked: 'frontier', reason: 'router:capable_hold' }));
+      await w.type({ text: 'r' });
+      expect(w.frame()).toContain('Frontier · Demo Sonnet');
+      expect(w.frame()).toContain('An earlier request moved up to Frontier.');
+      codex.deny('PHANTOM paused. In-flight model calls can finish.');
+      await w.type({ text: 'r' });
+      expect(w.frame()).toContain('Request blocked');
+      expect(w.frame()).toContain('PHANTOM paused. In-flight model calls can finish.');
+      expect(w.frame()).toContain('Previous request');
+      await w.type('down');
+      expect(w.frame()).toContain('SESSION 2 OF 2');
+      expect(w.frame()).toContain('Standard · Demo Flash');
+      expect(w.frame()).toContain('Standard default.');
+      pi.close();
+      await w.type({ text: 'r' });
+      expect(w.frame()).toContain('SESSION ENDED');
+      await w.type('escape');
+      expect(w.frame()).toContain('LIVE SESSIONS');
+      expect(w.ends).toEqual([]);
+    } finally {
+      codex.close();
+      pi.close();
+    }
+  });
+
+  it('keeps the current session visible in the smallest window and shares the CLI routing mode', async () => {
+    const env = plansEnv();
+    const codex = trackSession(env, 'codex', realpathSync(process.cwd()), () => true, () => {});
+    const claude = trackSession(env, 'claude', '/fixtures/billing', () => true, () => {});
+    const pi = trackSession(env, 'pi', '/fixtures/calendar', () => true, () => {});
+    try {
+      codex.pending(1);
+      claude.record(requestRecord({ model: 'Demo Flash', reason: 'router:dimensions' }));
+      pi.record(requestRecord({ model: 'Demo Reasoning', reason: 'router:dimensions' }));
+      const w = openApp(env, async (argv) => (await cli(argv, env)).code, (bin) => bin === 'codex' || INSTALLED(bin));
+      await w.resize(60, 16);
+      expect(w.frame()).toContain('1 in flight');
+      expect(w.frame()).toContain('1–1 OF 3');
+      const first = w.frame();
+      await w.type({ text: 'j' });
+      expect(w.frame()).toContain('2–2 OF 3');
+      const second = w.frame();
+      await w.type({ text: 'j' });
+      expect(w.frame()).toContain('3–3 OF 3');
+      expect(first).toContain('Routing 1 request');
+      expect(second + w.frame()).toContain('Demo Flash');
+      expect(second + w.frame()).toContain('Demo Reasoning');
+      await w.type({ text: 'p' });
+      expect(w.frame()).toContain('Paused');
+      await w.type({ text: 'o' });
+      expect(w.frame()).toContain('Routing off');
+      expect(codex.blocked()).toContain('PHANTOM is off');
+      await w.type({ text: 'o' });
+      expect(w.frame()).toContain('1 in flight');
+      expect(codex.blocked()).toBeNull();
+      await w.type({ text: 'q' });
+      expect(w.ends).toEqual([{ type: 'exit', code: 0 }]);
+    } finally {
+      codex.close();
+      claude.close();
+      pi.close();
+    }
   });
 });
 
