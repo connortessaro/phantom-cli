@@ -14,7 +14,7 @@ import { apiBase } from '../core/request.mts';
 import { stateDir, writePrivate, type Env } from '../core/state.mts';
 import { CHATGPT_PLAN, chatCompletionsUrl, howToConnect } from '../local/accounts.mts';
 import { TIERS, formatTarget, hasTiers, isPlanAccount, readLocalConfig, savedOrNothing, writeLocalConfig, type LocalConfig } from '../local/config.mts';
-import { updateShellProfile } from './shell-profile.mts';
+import { updateShellProfile, type ShellProfileChange } from './shell-profile.mts';
 import { startMenu } from './menu.mts';
 import { checkCodex } from './codex-check.mts';
 import { folderKey, label, trackSession } from './live.mts';
@@ -248,12 +248,28 @@ export async function connectionCommand(input: CommandInput): Promise<number> {
   return 0;
 }
 
+function shellProfileMessage(change: ShellProfileChange, profile: string) {
+  switch (change) {
+    case 'added':
+      return 'Enabled the PHANTOM helper in ' + profile + '. Open a new terminal.';
+    case 'already_added':
+      return 'The PHANTOM helper is already in ' + profile + '.';
+    case 'removed':
+      return 'Removed the PHANTOM helper from ' + profile + '. Open a new terminal.';
+    case 'already_removed':
+      return 'The PHANTOM helper is not in ' + profile + '. Nothing to remove.';
+    default: {
+      const unhandled: never = change;
+      return unhandled;
+    }
+  }
+}
+
 export async function shellCommand(input: CommandInput): Promise<number> {
   const { argv, env, io } = input;
   if (argv.length === 2 && (argv[1] === '--install' || argv[1] === '--remove')) {
-    const install = argv[1] === '--install';
-    const file = updateShellProfile(env, install);
-    io.stdout((install ? 'Enabled' : 'Removed') + ' the PHANTOM helper in ' + label(file) + '. Open a new terminal.\n');
+    const { file, change } = updateShellProfile(env, argv[1] === '--install');
+    io.stdout(shellProfileMessage(change, label(file)) + '\n');
     return 0;
   }
   if (argv.length === 1) {

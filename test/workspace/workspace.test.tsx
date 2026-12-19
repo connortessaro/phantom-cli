@@ -73,7 +73,8 @@ function openApp(env: Env, answer: (...args: Parameters<RunCommand>) => number |
       }
     });
   };
-  return { ran, ends, type, resize, app, frame };
+  const waitUntilScreenShows = (text: string) => vi.waitFor(() => expect(frame()).toContain(text));
+  return { ran, ends, type, resize, app, frame, waitUntilScreenShows };
 }
 
 afterEach(cleanDirs);
@@ -285,14 +286,14 @@ describe('the Agent tab folder connection', () => {
       expect(w.frame()).toContain('Start ↵');
       expect(w.frame()).not.toContain('1 in flight');
       await w.type({ text: 'o' });
-      expect(w.frame()).toContain('Off · all projects');
+      await w.waitUntilScreenShows('Off · all projects');
       await w.type('enter');
       expect(w.frame()).toContain('Start Codex without PHANTOM?');
       await w.type('escape', { text: '4' }, 'enter');
       expect(w.frame()).toContain('Off · all projects');
       expect(w.ends).toEqual([]);
       await w.type({ text: 'o' });
-      expect(w.frame()).toContain('Ready');
+      await w.waitUntilScreenShows('Ready');
       await w.type('enter');
       expect(w.ends).toEqual([{ type: 'agent', agent: 'codex' }]);
     } finally {

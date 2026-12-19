@@ -93,6 +93,10 @@ function enterOn(state: AgentState, agent: Agent): Step {
       return { state: selected, effect: { type: 'start-folder-agent', agent } };
     case 'unavailable':
       return { state, effect: NONE };
+    default: {
+      const unhandled: never = action;
+      return unhandled;
+    }
   }
 }
 
