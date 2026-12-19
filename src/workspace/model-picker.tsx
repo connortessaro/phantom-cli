@@ -1,22 +1,16 @@
-import type { Provider } from '../cli/accounts.mts';
+import type { ModelPickerFocus, TabState } from './state.mts';
+import { pickerValue } from './settings-tab.mts';
 import { Box, Text } from './colors.tsx';
-import { modelInputPrice, targetLabel, type ModelOptions, type Option } from './data.mts';
+import { modelInputPrice, targetLabel } from './data.mts';
 import { cut } from '../core/style.mts';
 import { windowAround } from './parts.tsx';
-import { pickerView, type PickerFocus } from './picker.mts';
-import type { Size } from './layout.mts';
+import { pickerView, tierOptions } from './picker.mts';
 
-type PickerProps = {
-  focus: PickerFocus;
-  providers: Provider[];
-  options: Option[];
-  models: ModelOptions;
-  current: string | null;
-  size: Size;
-  tier: string;
-};
-
-export function ModelPicker({ focus, providers, options, models, current, size, tier }: PickerProps) {
+export function ModelPicker({ state, focus }: { state: TabState<'settings' | 'agent'>; focus: ModelPickerFocus }) {
+  const { size, models, data: { providers } } = state;
+  const tier = focus.row;
+  const current = pickerValue(state, tier);
+  const options = tierOptions(state, tier, focus.account);
   const { accounts, active, models: choices, selected, manual } = pickerView(options, providers, focus);
   const browsingProviders = focus.column === 'providers';
   const width = size.columns - 4;

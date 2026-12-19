@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { projectConfig, projectRoot } from '../bridge/project.mts';
+import { projectRouting, projectRoot } from '../bridge/project.mts';
 import { recommendedConfig } from '../bridge/recommend.mts';
 import { folderConnections } from '../bridge/connection.mts';
 import { label, localActivity, type Activity } from '../bridge/live.mts';
@@ -78,6 +78,7 @@ export type WorkspaceData = {
   routing: Record<TierRow, string>;
   projectProblem: string | null;
   projectOverrides: boolean;
+  modelPins: Partial<Record<Tier, string>>;
   retiredProvider: boolean;
   problem: string | null;
   keychain: boolean;
@@ -218,9 +219,10 @@ export function readWorkspace(env: Env, installed: (bin: string) => boolean = on
   const recommendation = recommendedConfig(env, settings);
   const base = settings.config ?? recommendation;
   let effective = base;
+  let modelPins: WorkspaceData['modelPins'] = {};
   let projectProblem: string | null = null;
   try {
-    if (base) effective = projectConfig(env, projectRoot(env), base);
+    if (base) ({ config: effective, pins: modelPins } = projectRouting(env, projectRoot(env), base));
   } catch (err) {
     projectProblem = (err as Error).message;
   }
@@ -240,6 +242,7 @@ export function readWorkspace(env: Env, installed: (bin: string) => boolean = on
     recommended: Boolean(recommendation),
     routing,
     projectProblem,
+    modelPins,
     projectOverrides: TIER_ROWS.some((row) => routing[row] !== defaults[row]),
     problem: settings.problem,
     keychain: keychainOn(env),

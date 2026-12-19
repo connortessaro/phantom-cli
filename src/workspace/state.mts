@@ -20,9 +20,12 @@ export type AccountAction = 'connect' | 'keychain' | 'remove' | 'sign-in' | 'sig
 /** The highlighted button of a two-button dialog: cancel leaves things as they are, confirm goes ahead. */
 export type DialogButton = 'cancel' | 'confirm';
 
-type AgentHomeFocus = ({ at: 'agent'; agent: Agent } | { at: 'set-up' }) & { sessionTop?: number };
+export type ModelPickerFocus = PickerFocus & { at: 'model-picker'; row: ModelTierRow };
+
+type AgentHomeFocus = ({ at: 'agent'; agent: Agent } | { at: 'set-up' } | { at: 'tier'; row: ModelTierRow }) & { sessionTop?: number };
 
 export type AgentFocus = AgentHomeFocus
+  | ModelPickerFocus
   | { at: 'session'; sessionId: string; backTo: AgentHomeFocus }
   | { at: 'direct'; agent: Agent; highlighted: DialogButton }
   | { at: 'review-connection'; review: ConnectionReview; highlighted: DialogButton };
@@ -43,7 +46,7 @@ export type ProvidersFocus =
   | { at: 'pick-tier'; account: string; label: string; choice: ModelTierRow | 'done' }
   | { at: 'confirm-account'; account: string; action: 'remove' | 'sign-out'; highlighted: DialogButton };
 
-export type SettingsFocus = { at: 'setting'; row: SettingsRow } | (PickerFocus & { at: 'model-picker'; row: ModelTierRow }) | { at: 'consent'; highlighted: DialogButton };
+export type SettingsFocus = { at: 'setting'; row: SettingsRow } | ModelPickerFocus | { at: 'consent'; highlighted: DialogButton };
 
 export type LiveFocus = { at: 'live'; sessionId?: string; worker?: string; collapsed: string[] };
 export type ReportFocus = LiveFocus | { at: 'tab-bar' } | { at: 'range' } | { at: 'lines'; top: number };

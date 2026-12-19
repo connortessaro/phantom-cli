@@ -4,7 +4,7 @@ import { parse } from 'smol-toml';
 import { die } from '../core/errors.mts';
 import { stateDir, type Env } from '../core/state.mts';
 import { folderKey } from './live.mts';
-import { SENSITIVITIES, TIERS, parseTarget, type LocalConfig, type Sensitivity } from '../local/config.mts';
+import { SENSITIVITIES, TIERS, parseTarget, type LocalConfig, type Sensitivity, type Tier } from '../local/config.mts';
 import { modelProblem } from '../local/accounts.mts';
 
 const preferences = (directory: string) => path.join(directory, '.agents', 'phantom.toml');
@@ -34,19 +34,25 @@ function readPreferences(file: string) {
 }
 
 export function projectConfig(env: Env, project: string, config: LocalConfig): LocalConfig {
+  return projectRouting(env, project, config).config;
+}
+
+export function projectRouting(env: Env, project: string, config: LocalConfig) {
   const global = env.HOME ? readPreferences(preferences(env.HOME)) : {};
   const local = project === env.HOME ? {} : readPreferences(preferences(project));
   const fields: Record<string, unknown> = { ...global, ...local };
   const sensitivity = (fields.sensitivity ?? config.sensitivity) as Sensitivity;
   if (!SENSITIVITIES.includes(sensitivity)) die('Choose balanced, conservative or strict in .agents/phantom.toml.', 'project_config');
   const tiers = { ...config.tiers };
+  const pins: Partial<Record<Tier, string>> = {};
   for (const tier of TIERS) {
     if (fields[tier] === undefined) continue;
     const target = parseTarget(fields[tier] as string);
     if (!target?.model || !Object.hasOwn(config.accounts, target.account) || modelProblem(target.model) || /[\p{Cc}\p{Cf}\s]/u.test(target.model) || target.model.length > 100) {
       return die('Use a saved account and model for ' + tier + ' in .agents/phantom.toml.', 'project_config');
     }
+    pins[tier] = Object.hasOwn(local, tier) ? '.agents/phantom.toml' : '~/.agents/phantom.toml';
     tiers[tier] = target;
   }
-  return { ...config, sensitivity, tiers };
+  return { config: { ...config, sensitivity, tiers }, pins };
 }

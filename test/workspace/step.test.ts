@@ -1,5 +1,5 @@
 import { describe, it, expect, afterEach } from 'vitest';
-import { writeFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { localConfigPath } from '../../src/local/config.mts';
 import type { Report } from '../../src/local/report.mts';
 import { readWorkspace, reportLines } from '../../src/workspace/data.mts';
@@ -150,7 +150,51 @@ describe('the workspace reducer: Agent', () => {
     const state = startState(readWorkspace(env, (bin) => INSTALLED(bin) || bin === 'gemini'), { columns: 120, rows: 40 });
     expect(state.data.agents.map((agent) => agent.agent)).toEqual(['pi', 'opencode', 'claude', 'codex', 'gemini']);
     expect(press(state, [{ text: '5' }]).effects).toEqual([]);
-    expect(press(state, ['down', 'down', 'down', 'down', 'enter']).effects).toEqual([]);
+    expect(press(state, ['down', 'down', 'down', 'down']).state.focus).toEqual({ at: 'tier', row: 'standard' });
+  });
+
+  it('moves from Codex into both models and back without launching or saving on Escape', () => {
+    const state = startState(readWorkspace(bothConnected(), bin => bin === 'codex'), { columns: 60, rows: 16 });
+    const picker = press(state, ['down', 'down', 'down', 'enter']);
+    expect(picker.effects).toEqual([{ type: 'load-models' }]);
+    expect(picker.state).toMatchObject({ tab: 'agent', focus: { at: 'model-picker', row: 'frontier', option: state.data.routing.frontier } });
+    const back = press(withModels(picker.state, MODELS), [{ text: 'glm' }, 'escape']);
+    expect(back.effects).toEqual([]);
+    expect(back.state.focus).toEqual({ at: 'tier', row: 'frontier' });
+    expect(press(back.state, ['up', 'up']).state.focus).toEqual({ at: 'agent', agent: 'codex' });
+  });
+
+  it.each(['standard', 'frontier'] as const)('saves just the %s default and keeps Home focus', (row) => {
+    const state = withModels(opened(bothConnected()), MODELS);
+    const selected = press(state, ['down', 'down', 'down', 'down', ...(row === 'frontier' ? ['down' as const] : []), 'enter', { text: 'glm-5.3' }, 'enter']);
+    const argv = ['settings', '--' + row, 'zai:glm-5.3'];
+    expect(selected.effects).toEqual([{ type: 'run', argv }]);
+    const done = commandDone(selected.state, state.data, { argv, code: 0, output: '' });
+    expect(done).toMatchObject({ tab: 'agent', focus: { at: 'tier', row }, transientStatus: { tone: 'good' } });
+    expect(press(done, [{ text: '1' }]).effects).toEqual([{ type: 'review-connection', agent: 'pi' }]);
+  });
+
+  it('keeps the other recommendation when saving a first model from Home', () => {
+    const state = withModels(opened(tenv({ ANTHROPIC_API_KEY: 'fixture' })), {
+      status: 'ready',
+      options: [{ value: 'anthropic:claude-haiku-4-5', label: 'claude-haiku-4-5', hint: 'Anthropic' }],
+      problems: [],
+    });
+    expect(state.data.recommended).toBe(true);
+    const chosen = press(state, [{ text: 'm' }, 'down', 'enter', { text: 'haiku' }, 'enter']);
+    const argv = ['settings', '--standard', state.data.routing.standard, '--frontier', 'anthropic:claude-haiku-4-5'];
+    expect(chosen.effects).toEqual([{ type: 'run', argv }]);
+    expect(commandDone(chosen.state, state.data, { argv, code: 0, output: '' }).transientStatus?.text).toBe('✓ Saved both defaults');
+  });
+
+  it('respects an explicit file pin even when it matches the current default', () => {
+    const env = bothConnected();
+    mkdirSync(env.HOME + '/.agents');
+    writeFileSync(env.HOME + '/.agents/phantom.toml', 'standard = "zai:glm-5.4"');
+    const locked = press(opened(env), ['down', 'down', 'down', 'down', 'enter']);
+    expect(locked.effects).toEqual([]);
+    expect(locked.state.transientStatus?.text).toContain('~/.agents/phantom.toml');
+    expect(press(locked.state, ['down', 'enter']).effects).toEqual([{ type: 'load-models' }]);
   });
 });
 

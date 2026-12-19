@@ -10,6 +10,7 @@ import { FRONTIER_USE, providerOfTarget, type WorkspaceActivity, type WorkspaceD
 import { cut, cutMiddle } from '../core/style.mts';
 import { Buttons, Notice, Rule } from './parts.tsx';
 import { agentLayout, agentRowAction, missingRoutingProvider, orderedSessions, orderedStartableAgents, reviewLayout } from './agent-tab.mts';
+import { ModelPicker } from './model-picker.tsx';
 import type { Size } from './layout.mts';
 import type { TabState } from './state.mts';
 
@@ -74,27 +75,30 @@ function tierNote(data: WorkspaceData, tier: Tier): string {
   return needs ? `! ${needs}` : '';
 }
 
-function TierRows({ data, width }: { data: WorkspaceData; width: number }) {
-  const tiers = TIERS.map((tier) => ({ tier, figure: data.figures.tiers[tier] }));
-  const longestModel = Math.max(0, ...tiers.map(({ figure }) => figure.value.length));
-  const longestNote = Math.max(0, ...tiers.map(({ tier }) => tierNote(data, tier).length));
-  const modelWidth = Math.min(longestModel, Math.max(12, width - TIER_DOT_WIDTH - TIER_LABEL_WIDTH - 2 - longestNote));
-  const detailRoom = width - TIER_DOT_WIDTH - TIER_LABEL_WIDTH - modelWidth - 2;
+function TierRows({ data, focused, width }: { data: WorkspaceData; focused: Tier | null; width: number }) {
+  const room = width - TIER_DOT_WIDTH - TIER_LABEL_WIDTH - 2;
   return (
     <Box flexDirection="column" width={width}>
-      {tiers.map(({ tier, figure }) => {
+      {TIERS.map((tier) => {
+        const selected = focused === tier;
+        const figure = data.figures.tiers[tier];
         const note = tierNote(data, tier);
-        const detail = cut(figure.detail, Math.max(0, detailRoom - (note ? note.length + 2 : 0)));
+        const pin = data.modelPins[tier];
+        const action = pin ? (note ? '' : pin) : selected ? 'Change ↵  ' : '';
+        const suffixWidth = note.length + action.length + (note && action ? 2 : 0);
+        const modelWidth = room - suffixWidth;
+        const detail = figure.value.length + figure.detail.length + (suffixWidth ? 2 : 0) <= modelWidth ? figure.detail : '';
         return (
-          <Box key={tier} justifyContent="space-between" width={width}>
+          <Box key={tier} backgroundColor={selected ? 'selected' : undefined} justifyContent="space-between" width={width}>
             <Text>
-              <Text color={tier === 'standard' ? 'accent' : 'accentBright'}>● </Text>
-              <Text color="muted">{figure.label.padEnd(TIER_LABEL_WIDTH)}</Text>
-              <Text bold>{cut(figure.value, modelWidth).padEnd(modelWidth)}</Text>
+              <Text bold color={tier === 'standard' ? 'accent' : 'accentBright'}>{selected ? '▸ ' : '● '}</Text>
+              <Text bold={selected} color={selected ? 'accentBright' : 'muted'}>{figure.label.padEnd(TIER_LABEL_WIDTH)}</Text>
+              <Text bold>{cutMiddle(figure.value, modelWidth)}</Text>
             </Text>
             <Text>
               <Text color="muted">{detail}</Text>
               {note ? <Text bold color="warn">{`${detail ? '  ' : ''}${note}`}</Text> : null}
+              {action ? <Text bold={selected} color={selected ? 'accent' : 'muted'}>{`${detail || note ? '  ' : ''}${action}`}</Text> : null}
             </Text>
           </Box>
         );
@@ -270,6 +274,7 @@ function LiveSessions({ live, top, count, width, gap }: { live: WorkspaceActivit
 
 export function AgentsTab({ state, width }: { state: TabState<'agent'>; width: number }) {
   const { data, focus } = state;
+  if (focus.at === 'model-picker') return <ModelPicker state={state} focus={focus} />;
   if (focus.at === 'direct') return (
     <Notice title={'Start ' + AGENTS[focus.agent].name + ' without PHANTOM?'} color="warn">
       <Text>The agent will use its own account and billing.</Text>
@@ -297,7 +302,7 @@ export function AgentsTab({ state, width }: { state: TabState<'agent'>; width: n
       <Box marginTop={gap} flexDirection="column">
         <Rule width={width} label={data.projectOverrides ? "PROJECT ROUTING" : data.recommended ? "RECOMMENDED MODELS" : "ROUTING"} />
         <Box flexDirection="column" paddingX={2} marginTop={spacious && !setup ? 1 : 0}>
-          {data.retiredProvider ? <Text color="warn">PHANTOM retired this provider. Choose new models.</Text> : data.projectProblem ? <Text color="warn">{data.projectProblem}</Text> : setup ? <SetupPrompt data={data} focused={focus.at === 'set-up'} hasProvider={hasProvider} /> : <TierRows data={data} width={contentWidth} />}
+          {data.retiredProvider ? <Text color="warn">PHANTOM retired this provider. Choose new models.</Text> : data.projectProblem ? <Text color="warn">{data.projectProblem}</Text> : setup ? <SetupPrompt data={data} focused={focus.at === 'set-up'} hasProvider={hasProvider} /> : <TierRows data={data} focused={focus.at === 'tier' ? focus.row : null} width={contentWidth} />}
         </Box>
       </Box>
       {data.live.sessions.length > 0 ? <LiveSessions live={data.live} top={focus.at === 'help' ? 0 : focus.sessionTop ?? 0} count={sessionRows} width={width} gap={gap} /> : showsActivity ? (

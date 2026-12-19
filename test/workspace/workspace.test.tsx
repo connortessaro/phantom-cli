@@ -80,6 +80,20 @@ afterEach(cleanDirs);
 afterEach(() => vi.unstubAllGlobals());
 
 describe('the unified TUI app: Agent, Help, and Navigation', () => {
+  it('shows the Home models shortcut and keeps the selected row visible at minimum size', async () => {
+    const w = openApp(plansEnv());
+    await w.resize(60, 16);
+    expect(w.frame()).toContain('m models');
+    await w.type({ text: 'm' });
+    expect(w.frame()).toMatch(/▸ Standard .*Change ↵/);
+    await w.type('down', 'enter');
+    expect(w.frame()).toContain('FRONTIER MODEL');
+    await w.type('escape');
+    expect(w.frame()).toMatch(/▸ Frontier .*needs a key.*Change ↵/);
+    expect(w.ends).toEqual([]);
+    expect(w.ran).toEqual([]);
+  });
+
   it('Esc returns to Agent without quitting, and q quits cleanly', async () => {
     const w = openApp(plansEnv());
     await w.type('shift-tab', 'escape');

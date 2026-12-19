@@ -3,8 +3,9 @@ import type { ConnectionReview } from '../bridge/connection.mts';
 import { providerOfTarget, type StartableAgentRow, type WorkspaceActivity, type WorkspaceData } from './data.mts';
 import { SCREEN_CHROME_ROWS, type Size } from './layout.mts';
 import { PROVIDERS_TAB, openAddProvider } from './providers-tab.mts';
-import { SETTINGS_TAB } from './settings-tab.mts';
-import { NONE, isKey, isText, running, type AgentFocus, type KeyPress, type Shared, type Step, type TabLogic, type TabState } from './state.mts';
+import { pickerHints } from './picker.mts';
+import { SETTINGS_TAB, openTierPicker, onModelPicker } from './settings-tab.mts';
+import { MODEL_ROWS, NONE, isKey, isText, running, type AgentFocus, type KeyPress, type Shared, type Step, type TabLogic, type TabState } from './state.mts';
 
 type AgentState = TabState<'agent'>;
 
@@ -26,14 +27,19 @@ function firstFocus(state: Shared): AgentFocus {
   return { at: 'agent', agent: selected.agent };
 }
 
-/** The rows ↑↓ move between: the agents, then Set up until routing is saved; only Set up while local.json does not read. */
 function agentRows(state: Shared): AgentFocus[] {
   if (state.data.problem) return [{ at: 'set-up' }];
   const agents = orderedStartableAgents(state.data).map((row): AgentFocus => ({ at: 'agent', agent: row.agent }));
-  return state.data.configured || state.data.recommended ? agents : [...agents, { at: 'set-up' }];
+  if (state.data.projectProblem || state.data.retiredProvider) return agents;
+  if (!state.data.configured && !state.data.recommended) return [...agents, { at: 'set-up' }];
+  return [...agents, ...MODEL_ROWS.map((row): AgentFocus => ({ at: 'tier', row }))];
 }
 
-const sameRow = (a: AgentFocus, b: AgentFocus) => (a.at === 'agent' && b.at === 'agent' ? a.agent === b.agent : a.at === b.at);
+function sameRow(a: AgentFocus, b: AgentFocus) {
+  if (a.at === 'agent') return b.at === 'agent' && a.agent === b.agent;
+  if (a.at === 'tier') return b.at === 'tier' && a.row === b.row;
+  return a.at === b.at;
+}
 
 /** Set up: Providers while local.json does not read or no provider is ready, else Settings. */
 export function openSetup(state: Shared): Step {
@@ -149,6 +155,7 @@ function confirmConnection(state: AgentState, focus: Extract<AgentFocus, { at: '
 }
 
 function onKey(state: AgentState, focus: AgentFocus, press: KeyPress): Step {
+  if (focus.at === 'model-picker') return onModelPicker(state, focus, press);
   if (focus.at === 'direct') {
     if (isKey(press, 'left', 'right')) return at(state, { ...focus, highlighted: focus.highlighted === 'confirm' ? 'cancel' : 'confirm' });
     if (isKey(press, 'enter') && focus.highlighted === 'confirm') return { state, effect: { type: 'start-folder-agent', agent: focus.agent, direct: true } };
@@ -173,22 +180,34 @@ function onKey(state: AgentState, focus: AgentFocus, press: KeyPress): Step {
     return chosen ? enterOn(state, chosen.agent) : { state, effect: NONE };
   }
   const rows = agentRows(state);
+  if (isText(press, 'm')) {
+    const firstTier = rows.find((row) => row.at === 'tier');
+    return firstTier ? at(state, firstTier) : { state, effect: NONE };
+  }
   const index = rows.findIndex((row) => sameRow(row, focus));
   if (isKey(press, 'up', 'down')) {
     const next = rows[index + (isKey(press, 'up') ? -1 : 1)];
     return next ? at(state, next) : { state, effect: NONE };
+  }
+  if (isKey(press, 'enter') && focus.at === 'tier') {
+    const file = state.data.modelPins[focus.row];
+    if (file) return { state: { ...state, transientStatus: { text: file, tone: 'warn' } }, effect: NONE };
+    return openTierPicker(state, focus.row);
   }
   if (isKey(press, 'enter')) return focus.at === 'agent' ? enterOn(state, focus.agent) : openSetup(state);
   return { state, effect: NONE };
 }
 
 function hint(state: AgentState, focus: AgentFocus): string {
+  if (focus.at === 'model-picker') return pickerHints(focus, state.data.recommended ? 'save pair' : 'save default');
   if (focus.at === 'direct') return '←→ choose  ↵ select  esc back';
   if (focus.at === 'review-connection') return reviewLayout(focus.review, state.size).fits ? '←→ choose  ↵ select  m models  esc back' : 'esc back';
   if (focus.at === 'session') return state.data.live.sessions.length > 1 ? '↑↓ session  esc back' : 'esc back';
   const { mode, sessions } = state.data.live;
   const { sessionRows } = agentLayout(state.size, orderedStartableAgents(state.data).length);
-  const hints = sessions.length ? ['s details'] : [];
+  const hints: string[] = [];
+  if (focus.at === 'agent' && agentRows(state).some((row) => row.at === 'tier')) hints.push('m models');
+  if (sessions.length) hints.push('s details');
   hints.push(mode === 'off' ? 'o on for all' : 'o off for all');
   if (mode !== 'off' && (sessions.length || mode === 'paused')) hints.push(mode === 'paused' ? 'p resume all' : 'p pause all');
   if (sessions.length > sessionRows) hints.push('j/k sessions');
@@ -199,7 +218,7 @@ function hint(state: AgentState, focus: AgentFocus): string {
 export const AGENT_TAB: TabLogic<'agent'> = {
   firstFocus,
   refit: (state, focus) => {
-    if (focus.at === 'review-connection' || focus.at === 'direct') return focus;
+    if (focus.at === 'review-connection' || focus.at === 'direct' || focus.at === 'model-picker') return focus;
     if (focus.at === 'session') {
       const top = sessionOffset(state, focus.backTo.sessionTop ?? 0);
       return { ...focus, backTo: { ...focus.backTo, sessionTop: top } };
@@ -208,7 +227,7 @@ export const AGENT_TAB: TabLogic<'agent'> = {
     if (focus.sessionTop === undefined) return focus;
     return { ...focus, sessionTop: sessionOffset(state, focus.sessionTop) };
   },
-  keyShare: (focus) => focus.at === 'agent' || focus.at === 'set-up' ? 'list' : 'dialog',
+  keyShare: (focus) => focus.at === 'agent' || focus.at === 'tier' || focus.at === 'set-up' ? 'list' : 'dialog',
   onEscape: () => null,
   onKey,
   hint,

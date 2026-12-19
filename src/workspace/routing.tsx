@@ -8,7 +8,6 @@ import { CHECKBOX_ROW, FRONTIER_USE, providerOfTarget, targetLabel } from './dat
 import { cut } from '../core/style.mts';
 import { Buttons, Notice, ProblemNotice, Rule } from './parts.tsx';
 import { ModelPicker } from './model-picker.tsx';
-import { tierOptions } from './picker.mts';
 import { rowValue } from './settings-tab.mts';
 import type { ModelTierRow, Shared, SettingsRow, TabState } from './state.mts';
 
@@ -55,7 +54,7 @@ export function RoutingTab({ state, width }: { state: TabState<'settings'>; widt
   const focusedRow = focus.at === 'setting' ? focus.row : null;
   const valueWidthBeside = (noteWidth: number) => Math.max(8, width - NAME_WIDTH - 10 - noteWidth);
   if (state.data.problem) return <ProblemNotice problem={state.data.problem} />;
-  if (focus.at === 'model-picker') return <ModelPicker focus={focus} tier={focus.row} size={state.size} providers={state.data.providers} options={tierOptions(state, focus.row, focus.account)} models={state.models} current={rowValue(state, focus.row)} />;
+  if (focus.at === 'model-picker') return <ModelPicker state={state} focus={focus} />;
 
   if (focus.at === 'consent') {
     return (
