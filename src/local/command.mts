@@ -169,7 +169,8 @@ type Router = {
   close(): Promise<void>;
 };
 
-export type ConnectedSession = NonNullable<LocalServerOptions['connected']> & {
+export type ConnectedSession = {
+  blocked(): string | null;
   project: string;
   verify(config: LocalConfig, catalog: Catalog): void;
 };
@@ -234,7 +235,7 @@ export async function startRouter(opts: {
   let server;
   try {
     server = await startLocalServer({
-      connected: opts.connected,
+      connected: Boolean(opts.connected),
       blocked,
       pendingChanged: opts.activity?.pending,
       policyDenied: opts.activity?.deny,

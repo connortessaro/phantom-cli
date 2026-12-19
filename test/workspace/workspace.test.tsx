@@ -10,7 +10,6 @@ import { requestLog, requestLogPaths } from '../../src/local/request-log.mts';
 import { mkdirSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import { wordmark } from '../../src/core/brand.mts';
-import { reviewConnection } from '../../src/bridge/connection.mts';
 import { trackSession } from '../../src/bridge/live.mts';
 import { requestRecord } from '../helpers/request-record.ts';
 import { rememberAgentRun } from '../../src/agents/last-run.mts';
@@ -148,7 +147,7 @@ describe('the Agent tab folder connection', () => {
     expect(w.ends).toEqual([]);
   });
 
-  it('reviews a new folder with a zero Frontier cap and starts through its saved approval', async () => {
+  it('reviews a new folder and starts through its saved approval', async () => {
     const env = plansEnv({ AI_GATEWAY_API_KEY: 'fixture-provider-key' });
     const w = openApp(env);
     await w.resize(60, 16);
@@ -157,18 +156,17 @@ describe('the Agent tab folder connection', () => {
     expect(w.frame()).toContain('tool results');
     expect(w.frame()).toContain('Your providers bill for model calls.');
     expect(w.frame()).toContain('[ Approve & start ]');
-    expect(w.frame()).toContain('[ 0 ]');
+    expect(w.frame()).not.toContain('Frontier cap');
     await w.type('enter');
     expect((await cli(['status', '--local'], env)).json().enabled_here).toEqual([]);
-    await w.type('enter', 'up', 'right', 'enter');
+    await w.type('enter', 'right', 'enter');
     expect((await cli(['status', '--local'], env)).json().enabled_here).toEqual(['claude']);
-    expect(reviewConnection(env, 'claude').frontierLimit).toBe(1);
     expect(w.ends).toEqual([{ type: 'agent', agent: 'claude' }]);
   });
 
-  it('keeps same-named folders separate and starts an approved agent with its existing cap', async () => {
+  it('keeps same-named folders separate and starts an approved agent', async () => {
     const env = plansEnv({ AI_GATEWAY_API_KEY: 'fixture-provider-key' });
-    expect((await cli(['connect', 'codex', '--frontier-limit', '3', '--confirm'], env)).code).toBe(0);
+    expect((await cli(['connect', 'codex', '--confirm'], env)).code).toBe(0);
     const other = trackSession(env, 'codex', path.join('/fixtures/another-project', path.basename(process.cwd())), () => true, () => {});
     try {
       other.pending(1);
@@ -183,7 +181,6 @@ describe('the Agent tab folder connection', () => {
       expect(w.frame()).toContain('Routing on');
       await w.type('enter');
       expect(w.ends).toEqual([{ type: 'agent', agent: 'codex' }]);
-      expect(reviewConnection(env, 'codex').frontierLimit).toBe(3);
     } finally {
       other.close();
     }
@@ -191,7 +188,7 @@ describe('the Agent tab folder connection', () => {
 
   it('explains the latest routing decision in the live session at the smallest size', async () => {
     const env = plansEnv();
-    const codex = trackSession(env, 'codex', realpathSync(process.cwd()), () => true, () => {}, undefined, 2);
+    const codex = trackSession(env, 'codex', realpathSync(process.cwd()), () => true, () => {});
     const pi = trackSession(env, 'pi', '/fixtures/calendar', () => true, () => {});
     try {
       pi.record(requestRecord({ model: 'Demo Flash', reason: 'router:fall_open' }));
@@ -206,10 +203,10 @@ describe('the Agent tab folder connection', () => {
       await w.type({ text: 'r' });
       expect(w.frame()).toContain('Frontier · Demo Sonnet');
       expect(w.frame()).toContain('An earlier request moved up to Frontier.');
-      codex.deny('This session reached its PHANTOM Frontier limit.');
+      codex.deny('PHANTOM paused. In-flight model calls can finish.');
       await w.type({ text: 'r' });
       expect(w.frame()).toContain('Request blocked');
-      expect(w.frame()).toContain('This session reached its PHANTOM Frontier limit.');
+      expect(w.frame()).toContain('PHANTOM paused. In-flight model calls can finish.');
       expect(w.frame()).toContain('Previous request');
       await w.type('down');
       expect(w.frame()).toContain('SESSION 2 OF 2');
@@ -229,7 +226,7 @@ describe('the Agent tab folder connection', () => {
 
   it('keeps the current session visible in the smallest window and shares the CLI routing mode', async () => {
     const env = plansEnv();
-    const codex = trackSession(env, 'codex', realpathSync(process.cwd()), () => true, () => {}, undefined, 3);
+    const codex = trackSession(env, 'codex', realpathSync(process.cwd()), () => true, () => {});
     const claude = trackSession(env, 'claude', '/fixtures/billing', () => true, () => {});
     const pi = trackSession(env, 'pi', '/fixtures/calendar', () => true, () => {});
     try {

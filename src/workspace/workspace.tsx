@@ -198,7 +198,7 @@ export function Workspace({ env, runCommand, installed = onPath, initialTab = 'a
         oauthAbort.current = null;
         return update((s) => oauthCancelled(s));
       case 'review-connection': {
-        const review = reviewConnection(env, effect.agent, undefined, 0);
+        const review = reviewConnection(env, effect.agent);
         return update((s) => s.tab === 'agent' ? { ...s, focus: { at: 'review-connection', review, highlighted: 'cancel' } } : s);
       }
       case 'approve-and-start':

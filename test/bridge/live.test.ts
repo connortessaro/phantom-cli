@@ -70,9 +70,9 @@ describe('connected session activity', () => {
     expect(current()).toContain('No connected sessions');
   });
 
-  it('rejects stale reviews and preserves the previous Frontier limit when reviewing again', async () => {
+  it('rejects stale reviews and accepts approval after reviewing the new routing settings', async () => {
     const env = plansEnv();
-    const original = reviewConnection(env, 'codex', 2);
+    const original = reviewConnection(env, 'codex');
     approveConnection(env, original);
     approveConnection(env, original);
     const status = async () => (await cli(['status', '--local'], env)).json();
@@ -80,14 +80,9 @@ describe('connected session activity', () => {
     writeLocalConfig(env, { ...PLANS, sensitivity: 'strict' });
     expect(await status()).toMatchObject({ enabled_here: [], needs_review_here: ['codex'] });
     expect(() => approveConnection(env, original)).toThrow('settings changed');
-    const reviewedAgain = reviewConnection(env, 'codex');
-    expect(reviewedAgain.frontierLimit).toBe(2);
     const confirmation = await cli(['connect', 'codex', '--confirm'], env);
-    expect(confirmation.out).toContain('2 Frontier attempts per launch');
-    expect(reviewConnection(env, 'codex').frontierLimit).toBe(2);
+    expect(confirmation.out).toContain('Enabled here');
     expect(await status()).toMatchObject({ enabled_here: ['codex'], needs_review_here: [] });
-    expect((await cli(['connect', 'codex', '--frontier-limit', 'unlimited', '--confirm'], env)).code).toBe(0);
-    expect(reviewConnection(env, 'codex').frontierLimit).toBeNull();
   });
 
   it('binds consent to the selected model endpoint before and after the account is pinned', async () => {
@@ -122,12 +117,12 @@ describe('connected session activity', () => {
     expect((await cli(['connect', '--table'], env)).out).toContain('Detected provider variables');
 
     const status = async () => (await cli(['status', '--local', '--json'], env)).json();
-    const preview = await cli(['connect', 'codex', '--json', '--frontier-limit=2'], env, { isTTY: true, stdoutIsTTY: true });
-    expect(preview.json()).toMatchObject({ agent: 'codex', approved: false, standard: 'zai:glm-5.4', frontier_limit: 2 });
+    const preview = await cli(['connect', 'codex', '--json'], env, { isTTY: true, stdoutIsTTY: true });
+    expect(preview.json()).toMatchObject({ agent: 'codex', approved: false, standard: 'zai:glm-5.4' });
     expect((await status()).enabled_here).toEqual([]);
-    const args = ['connect', 'codex', '--frontier-limit', '2', '--confirm', '--json'];
+    const args = ['connect', 'codex', '--confirm', '--json'];
     const confirmed = await cli(args, env);
-    expect(confirmed.json()).toMatchObject({ agent: 'codex', approved: true, frontier_limit: 2 });
+    expect(confirmed.json()).toMatchObject({ agent: 'codex', approved: true });
     expect((await cli(args, env)).json()).toEqual(confirmed.json());
     expect((await status()).enabled_here).toEqual(['codex']);
 

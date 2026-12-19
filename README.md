@@ -52,11 +52,9 @@ Build succeeds | standard | dimensions | hold 0
 
 ## Use your usual agent command
 
-Run `phantom` in your project folder. Choose your agent, review the models and data sharing, then choose **Approve & start**. New connections start with a Frontier cap of zero. Change it during review.
+Run `phantom` in your project folder. Choose your agent, review the models and data sharing, then choose **Approve & start**.
 
 To type plain `codex` from an approved folder, run `eval "$(phantom shell)"` in Bash or Zsh. The shell helper leaves existing aliases and functions in place. Use `phantom connect codex` to approve from the CLI, and `phantom status --local --json` to check for routed requests.
-
-Use `phantom connect codex --frontier-limit 0` to block Frontier model calls for that connection. Set a whole number for a per-launch attempt cap. The cap counts retries. Omit the option to keep a saved cap, or choose `unlimited` to remove it.
 
 `phantom off` blocks new routed requests and lets model calls already underway finish. New shell launches go directly to the agent. Run `phantom on` to restore your approved connections, or `phantom disconnect codex` to remove approval for Codex in the current folder.
 

@@ -26,7 +26,7 @@ export type LocalServer = {
 };
 
 export type LocalServerOptions = {
-  connected?: { blocked(): string | null; reserveFrontier(): boolean };
+  connected?: boolean;
   blocked?: () => string | null;
   pendingChanged?: (count: number) => void;
   policyDenied?: (message: string) => void;
@@ -463,9 +463,6 @@ export async function startLocalServer(opts: LocalServerOptions): Promise<LocalS
       if (abort.signal.aborted) return finish(noAnswer('client-closed'));
       const blocked = opts.blocked?.();
       if (blocked) return refusePolicy('routing_blocked', blocked);
-      if (tier === 'frontier' && opts.connected && !opts.connected.reserveFrontier()) {
-        return refusePolicy('frontier_limit', 'This session reached its PHANTOM Frontier limit. No further Frontier attempts are allowed.');
-      }
       const attempt = await inPlainWords(planSession
         ? await tryPlan(target, sentBody, abort.signal, planSession)
         : await tryKeyAccount(target, imagesLeftOut ? JSON.stringify(sentBody) : raw, accept, abort.signal));

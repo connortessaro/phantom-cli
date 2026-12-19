@@ -28,14 +28,11 @@ export type CommandDefinition = {
 const AGENTS_IN_HELP: readonly Agent[] = ['pi', 'opencode', 'codex', 'claude'];
 
 export const COMMANDS: readonly CommandDefinition[] = [
-  { name: 'connect', handler: connectionCommand, skipTelemetry: true, flags: { kind: 'checked', names: ['confirm', 'frontier-limit'] },
+  { name: 'connect', handler: connectionCommand, skipTelemetry: true, flags: { kind: 'checked', names: ['confirm'] },
     help: `  connect                           detect provider variables without sending keys
-  connect <agent> [--confirm] [--frontier-limit N|unlimited]
+  connect <agent> [--confirm]
                                     review the launch folder, models and sharing
                                     settings. --confirm enables this folder.
-                                    --frontier-limit caps Frontier attempts per
-                                    launch, including retries. Zero blocks Frontier.
-                                    Omit it to keep a previous limit.
                                     Run eval "$(phantom shell)" in Bash or Zsh.
                                     Launch from this folder to use PHANTOM.
                                     This does not restrict files the agent can read.` },

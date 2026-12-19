@@ -222,34 +222,18 @@ describe('agents/command', () => {
     expect((await cli(['shell', 'opencode', '--', '.'], env)).code).toBe(0);
   });
 
-  it('counts a budget denial without claiming it came from an upstream provider', async () => {
+  it('routes concurrent Frontier requests with a legacy zero-cap folder approval', async () => {
     const env = localEnv();
-    await cli(['connect', 'claude', '--frontier-limit', '0', '--confirm'], env);
-    const provider = stubFetch(() => json({ tier: 'frontier', reason: 'router:override' }));
-    let status: unknown;
-    agent.behave = async (call) => {
-      const result = await realFetch(call.env.ANTHROPIC_BASE_URL + '/v1/chat/completions', {
-        method: 'POST', headers: { authorization: 'Bearer ' + call.env.PHANTOM_AGENT_TOKEN }, body: JSON.stringify(BODY),
-      });
-      await result.text();
-      status = (await cli(['status', '--local'], env)).json();
-      return 0;
-    };
-    const run = await cli(['shell', 'claude', '--'], env);
-    expect(run.err).toContain('PHANTOM blocked 1 request');
-    expect(run.err).not.toContain('No requests observed');
-    expect(status).toMatchObject({ sessions: [{ failed: 1, completed: 0, frontierAttempts: 0 }] });
-    expect(provider.mock.calls.map(([url]) => url)).toEqual([BASE + '/tier']);
-  });
+    expect((await cli(['connect', 'claude', '--confirm'], env)).code).toBe(0);
+    const connections = path.join(env.PHANTOM_STATE_DIR!, 'connections');
+    const approval = path.join(connections, readdirSync(connections)[0]);
+    const fingerprint = readFileSync(approval, 'utf8').split(':')[0];
+    writeFileSync(approval, fingerprint + ':0:legacy-approval');
+    expect((await cli(['status', '--local', '--json'], env)).json().enabled_here).toEqual(['claude']);
 
-  it('reserves Frontier attempts before concurrent provider calls and never exceeds the per-launch limit', async () => {
-    const env = localEnv();
-    const pair = ['connect', 'claude', '--frontier-limit', '1'];
-    expect((await cli(pair, env)).out).toContain('phantom connect claude --frontier-limit 1 --confirm');
-    expect((await cli([...pair, '--confirm'], env)).code).toBe(0);
-    expect((await cli(['connect', 'claude', '--frontier-limit=-1'], env)).error().code).toBe('connection_limit');
     const fetch = stubFetch((url) => url === BASE + '/tier' ? json({ tier: 'frontier', reason: 'router:override' }) : json({ id: 'reply', choices: [{ message: { role: 'assistant', content: 'ok' } }] }));
     const results: number[] = [];
+    let status: unknown;
     agent.behave = async (call) => {
       const send = async () => {
         const res = await realFetch(call.env.ANTHROPIC_BASE_URL + '/v1/chat/completions', {
@@ -259,14 +243,14 @@ describe('agents/command', () => {
         await res.text();
       };
       await Promise.all([send(), send(), send()]);
+      status = (await cli(['status', '--local', '--json'], env)).json();
       return 0;
     };
-    for (let i = 0; i < 2; i++) {
-      expect((await cli(['shell', 'claude', '--'], env)).code).toBe(0);
-      expect(results.sort()).toEqual([200, 403, 403]);
-      results.length = 0;
-    }
-    expect(fetch.mock.calls.filter(([url]) => String(url).includes('ai-gateway.vercel.sh'))).toHaveLength(2);
+
+    expect((await cli(['shell', 'claude', '--'], env)).code).toBe(0);
+    expect(results).toEqual([200, 200, 200]);
+    expect(status).toMatchObject({ sessions: [{ completed: 3, failed: 0, last: { tier: 'Frontier' } }] });
+    expect(fetch.mock.calls.filter(([url]) => String(url).includes('ai-gateway.vercel.sh'))).toHaveLength(3);
   });
 
   it('turns off a running explicit launch while allowing an already dispatched model call to finish', async () => {

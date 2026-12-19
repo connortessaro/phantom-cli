@@ -37,8 +37,6 @@ type Session = {
   pending: number;
   completed: number;
   failed: number;
-  frontierLimit: number | null;
-  frontierAttempts: number;
   last: LastRequest | null;
   lastBlocked?: string;
   disconnected: boolean;
@@ -75,10 +73,10 @@ function explainRoute(record: RequestRecord, actualTier: Tier): string | undefin
   }
 }
 
-export function trackSession(env: Env, agent: Agent, project: string, connected: () => boolean, warn: (message: string) => void, version?: string, frontierLimit: number | null = null) {
+export function trackSession(env: Env, agent: Agent, project: string, connected: () => boolean, warn: (message: string) => void, version?: string) {
   const id = randomBytes(8).toString('hex');
   const file = path.join(folder(env), id + '.json');
-  const session: Session = { id, pid: process.pid, agent, version, project: label(path.basename(project)), projectKey: folderKey(project), updated: Date.now(), pending: 0, completed: 0, failed: 0, frontierLimit, frontierAttempts: 0, last: null, disconnected: false };
+  const session: Session = { id, pid: process.pid, agent, version, project: label(path.basename(project)), projectKey: folderKey(project), updated: Date.now(), pending: 0, completed: 0, failed: 0, last: null, disconnected: false };
   let closed = false;
   let warned = false;
   let denied = 0;
@@ -100,12 +98,6 @@ export function trackSession(env: Env, agent: Agent, project: string, connected:
     blocked(): string | null {
       if (!connected()) return 'PHANTOM disconnected. Close this session and launch the agent again.';
       return routingBlock(env);
-    },
-    reserveFrontier(): boolean {
-      if (frontierLimit !== null && session.frontierAttempts >= frontierLimit) return false;
-      session.frontierAttempts++;
-      publish();
-      return true;
     },
     pending(count: number) {
       session.pending = count;
@@ -169,16 +161,15 @@ export function localActivity(env: Env, now = Date.now()) {
 
 export function activityText(activity: Activity, p = paint({}, false)): string {
   const title = activity.mode === 'off' ? p.yellow('Off') : activity.paused ? p.yellow('Paused') : activity.sessions.length ? 'Connected' : 'No connected sessions';
-  const rows = activity.sessions.flatMap(({ agent, version, id, project, pending, last, lastBlocked, completed, failed, disconnected, frontierLimit, frontierAttempts }) => {
+  const rows = activity.sessions.flatMap(({ agent, version, id, project, pending, last, lastBlocked, completed, failed, disconnected }) => {
     const state = disconnected ? p.yellow('Disconnected') : pending ? p.lime(activity.mode === 'on' ? 'Routing' : 'Finishing') : activity.mode === 'off' ? p.yellow('Off') : activity.paused ? p.yellow('Paused') : lastBlocked ? p.yellow('Request blocked') : !last ? 'Waiting for first request' : last.outcome === 'ok' ? 'Idle' : p.yellow('Request failed');
     const detail = last ? [`    Last · ${last.tier} · ${last.model} on ${last.account} · ${last.reason} · ${new Date(last.at).toLocaleTimeString()}`] : [];
-    const budget = frontierLimit === null ? '' : ` · Frontier attempts ${frontierAttempts}/${frontierLimit}`;
     const name = agent + (version ? ' ' + version : '');
     return [
       `  ${p.bold(name)} · ${project} · ${p.muted(id.slice(0, 6))}   ${state}`,
       ...(lastBlocked ? ['    ' + lastBlocked] : []),
       ...detail,
-      `    ${completed} completed, ${failed} failed${budget}`,
+      `    ${completed} completed, ${failed} failed`,
     ];
   });
   return ['  ' + p.bold('PHANTOM') + ' · ' + title, ...rows].join('\n');

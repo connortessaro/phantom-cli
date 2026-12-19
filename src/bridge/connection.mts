@@ -41,14 +41,6 @@ function policy(env: Env, config: LocalConfig, catalog = loadCatalog(env)): stri
   return digest(JSON.stringify([apiBase(env.PHANTOM_BASE_URL), config.tiers, accounts, config.improveAiModel, config.sensitivity]));
 }
 
-function attemptLimit(value: unknown): number | null {
-  if (value === undefined) return null;
-  if (typeof value !== 'string' || !/^(0|[1-9][0-9]*)$/.test(value) || !Number.isSafeInteger(Number(value))) {
-    return die('--frontier-limit needs a whole number starting at zero, or unlimited.', 'connection_limit');
-  }
-  return Number(value);
-}
-
 function selectedAgent(input: CommandInput): Agent {
   const name = input.subcommand as Agent;
   if (!ROUTES_HERE.includes(name)) die('Choose codex, claude, opencode or pi.', 'connection_agent');
@@ -82,17 +74,12 @@ export type ConnectionReview = {
   routingOrigin: string;
   sensitivity: LocalConfig['sensitivity'];
   improveAiModel: boolean;
-  frontierLimit: number | null;
 };
 
-export function reviewConnection(env: Env, agent: Agent, frontierLimit?: number | null, defaultFrontierLimit: number | null = null): ConnectionReview {
+export function reviewConnection(env: Env, agent: Agent): ConnectionReview {
   const project = realpathSync(process.cwd());
   const settings = savedOrNothing(env);
   if (!hasTiers(settings)) return die('Run phantom settings to choose both models first.', 'local_tiers_missing');
-  if (frontierLimit === undefined) {
-    const savedLimit = readApproval(approvalFile(env, agent, project))?.split(':')[1];
-    frontierLimit = savedLimit === undefined ? defaultFrontierLimit : savedLimit === 'unlimited' ? null : attemptLimit(savedLimit);
-  }
   return {
     agent,
     project,
@@ -102,17 +89,16 @@ export function reviewConnection(env: Env, agent: Agent, frontierLimit?: number 
     routingOrigin: new URL(apiBase(env.PHANTOM_BASE_URL)).origin,
     sensitivity: settings.sensitivity,
     improveAiModel: settings.improveAiModel,
-    frontierLimit,
   };
 }
 
 export function approveConnection(env: Env, reviewed: ConnectionReview): void {
-  const current = reviewConnection(env, reviewed.agent, reviewed.frontierLimit);
+  const current = reviewConnection(env, reviewed.agent);
   if (current.project !== reviewed.project || current.fingerprint !== reviewed.fingerprint) {
     die('Routing settings changed. Review this connection again.', 'connection_changed');
   }
   const file = approvalFile(env, reviewed.agent, reviewed.project);
-  const approval = current.fingerprint + ':' + (reviewed.frontierLimit ?? 'unlimited') + ':';
+  const approval = current.fingerprint + ':';
   if (!readApproval(file)?.startsWith(approval)) writePrivate(env, file, approval + randomUUID());
 }
 
@@ -155,12 +141,8 @@ export async function connectionCommand(input: CommandInput): Promise<number> {
   }
   const agent = selectedAgent(input);
   const file = approvalFile(env, agent, project);
-  const limitOption = flags['frontier-limit'];
-  const requestedLimit = limitOption === undefined ? undefined : limitOption === 'unlimited' ? null : attemptLimit(limitOption);
-  const extra = commandArgs.slice(2).filter((arg) => arg !== '--confirm');
-  const expected = limitOption === undefined ? [] : ['--frontier-limit', String(limitOption)];
-  if ((flags.confirm !== undefined && flags.confirm !== true) || (extra.join(' ') !== expected.join(' ') && extra.join(' ') !== expected.join('='))) {
-    die('Use phantom connect <agent> [--frontier-limit N] [--confirm] or phantom disconnect <agent>.', 'connection_usage');
+  if ((flags.confirm !== undefined && flags.confirm !== true) || commandArgs.slice(2).some((arg) => arg !== '--confirm')) {
+    die('Use phantom connect <agent> [--confirm] or phantom disconnect <agent>.', 'connection_usage');
   }
   if (commandArgs[0] === 'disconnect') {
     rmSync(file, { force: true });
@@ -168,15 +150,13 @@ export async function connectionCommand(input: CommandInput): Promise<number> {
       () => 'Disconnected ' + agent + ' here. Relaunch it to use its own settings.', io.stdout);
     return 0;
   }
-  const connection = reviewConnection(env, agent, requestedLimit);
-  const { frontierLimit: limit } = connection;
+  const connection = reviewConnection(env, agent);
   if (table) io.stdout([
     '',
     '  ' + p.bold('PHANTOM') + '  ' + AGENTS[agent].name + '  ·  ' + connection.sensitivity,
     '  ' + p.muted('Folder     ') + label(project),
     '  ' + p.muted('Standard   ') + connection.standard,
     '  ' + p.muted('Frontier   ') + connection.frontier,
-    '  ' + p.muted('Limit      ') + (limit === null ? 'No Frontier limit' : limit + ' Frontier attempts per launch, including retries'),
     '',
     '  Only launches from this folder use this connection.',
     '  PHANTOM sends message history and tool results to',
@@ -197,7 +177,6 @@ export async function connectionCommand(input: CommandInput): Promise<number> {
       approved,
       standard: connection.standard,
       frontier: connection.frontier,
-      frontier_limit: limit,
       routing_origin: connection.routingOrigin,
       sensitivity: connection.sensitivity,
       improve_ai_model: connection.improveAiModel,
@@ -211,7 +190,7 @@ export async function connectionCommand(input: CommandInput): Promise<number> {
     '  Start with ' + p.cyan(agent) + '  ·  Check with ' + p.cyan('phantom status --local'),
   ].join('\n') + '\n');
   else if (!pick) {
-    io.stdout('To enable this connection, run phantom connect ' + agent + (limitOption === undefined ? '' : ' --frontier-limit ' + limitOption) + ' --confirm.\n');
+    io.stdout('To enable this connection, run phantom connect ' + agent + ' --confirm.\n');
   }
   return 0;
 }
@@ -247,8 +226,6 @@ export async function shellCommand(input: CommandInput): Promise<number> {
   if (agent === 'codex' && args.some((arg) => /^(?:-c|-p|--(?:config|profile|oss|local-provider|remote|cloud|env|worktree)(?:=|$))/.test(arg))) die('Codex connection overrides can bypass PHANTOM. Remove the override or run command codex directly.', 'connection_override');
   if (agent === 'opencode' && args.some((arg) => /^--server(?:=|$)/.test(arg))) die('OpenCode needs its local PHANTOM connection. Remove --server or run command opencode directly.', 'connection_override');
   if (agent === 'opencode' && args.some((arg) => arg === '--continue' || arg === '-c')) die('Use --session to continue an OpenCode session in this folder, or run command opencode directly.', 'connection_folder');
-  const [, savedLimit] = approval.split(':');
-  const limit = savedLimit === 'unlimited' ? null : attemptLimit(savedLimit ?? '');
   const verify = (config: LocalConfig, catalog?: Catalog) => {
     if (!approval.startsWith(policy(env, config, catalog) + ':')) die('Routing settings changed. Review phantom connect ' + agent + ' again.', 'connection_changed');
   };
@@ -261,7 +238,7 @@ export async function shellCommand(input: CommandInput): Promise<number> {
     } catch {
       return false;
     }
-  }, (line) => io.stderr(line + '\n'), version, limit);
+  }, (line) => io.stderr(line + '\n'), version);
   try {
     if (io.isTTY) startMenu(env, io.stderr);
     return await routeOnThisComputer(agent, args, input, session, { ...session, project, verify });

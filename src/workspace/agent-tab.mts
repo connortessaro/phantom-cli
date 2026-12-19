@@ -106,7 +106,7 @@ export function reviewLayout(review: ConnectionReview, size: Size) {
   for (let offset = 0; offset < review.routingOrigin.length; offset += width) {
     originLines.push(review.routingOrigin.slice(offset, offset + width));
   }
-  const needed = 9 + originLines.length + Number(review.improveAiModel);
+  const needed = 8 + originLines.length + Number(review.improveAiModel);
   const rows = size.rows - SCREEN_CHROME_ROWS;
   return { width, originLines, fits: rows >= needed, gap: rows >= needed + 3 ? 1 : 0 };
 }
@@ -135,14 +135,6 @@ function confirmConnection(state: AgentState, focus: Extract<AgentFocus, { at: '
   const { agent } = focus.review;
   if (isKey(press, 'escape') || (isKey(press, 'enter') && focus.highlighted === 'cancel')) return at(state, { at: 'agent', agent });
   if (!reviewLayout(focus.review, state.size).fits) return { state, effect: NONE };
-  if (isKey(press, 'up', 'down')) {
-    const current = focus.review.frontierLimit;
-    const limits = [...new Set([0, 1, 3, 5, 10, current ?? 0])].sort((a, b) => a - b);
-    const choices = [...limits, null];
-    const index = choices.indexOf(current) + (isKey(press, 'up') ? 1 : -1);
-    const frontierLimit = choices[Math.max(0, Math.min(index, choices.length - 1))];
-    return at(state, { ...focus, review: { ...focus.review, frontierLimit } });
-  }
   if (isKey(press, 'left', 'right')) return at(state, { ...focus, highlighted: focus.highlighted === 'cancel' ? 'confirm' : 'cancel' });
   if (isKey(press, 'enter')) {
     const argv = ['connect', agent];
@@ -158,12 +150,9 @@ function onKey(state: AgentState, focus: AgentFocus, press: KeyPress): Step {
     const session = orderedSessions(state.data.live)[focus.sessionTop ?? 0];
     return session ? at(state, { at: 'session', sessionId: session.id, backTo: focus }) : { state, effect: NONE };
   }
-  const { mode, approvedHere } = state.data.live;
+  const { mode } = state.data.live;
   if (isText(press, 'o')) return runMode(state, mode === 'off' ? 'on' : 'off');
   if (isText(press, 'p') && mode !== 'off') return runMode(state, mode === 'paused' ? 'resume' : 'pause');
-  if (isText(press, 'b') && focus.at === 'agent' && mode === 'on' && approvedHere.includes(focus.agent)) {
-    return { state, effect: { type: 'review-connection', agent: focus.agent } };
-  }
   if (isText(press, 'j') || isText(press, 'k')) return at(state, { ...focus, sessionTop: sessionOffset(state, (focus.sessionTop ?? 0) + (isText(press, 'j') ? 1 : -1)) });
   if ('text' in press && /^[1-4]$/.test(press.text)) {
     const chosen = orderedStartableAgents(state.data)[Number(press.text) - 1];
@@ -180,14 +169,13 @@ function onKey(state: AgentState, focus: AgentFocus, press: KeyPress): Step {
 }
 
 function hint(state: AgentState, focus: AgentFocus): string {
-  if (focus.at === 'review-connection') return reviewLayout(focus.review, state.size).fits ? '↑↓ limit  ←→ choose  ↵ select  esc back' : 'esc back';
+  if (focus.at === 'review-connection') return reviewLayout(focus.review, state.size).fits ? '←→ choose  ↵ select  esc back' : 'esc back';
   if (focus.at === 'session') return state.data.live.sessions.length > 1 ? '↑↓ session  esc back' : 'esc back';
-  const { mode, approvedHere, sessions } = state.data.live;
+  const { mode, sessions } = state.data.live;
   const { sessionRows } = agentLayout(state.size, orderedStartableAgents(state.data).length);
   const hints = sessions.length ? ['s details'] : [];
   hints.push(mode === 'off' ? 'o turn on' : 'o turn off');
   if (mode !== 'off' && (sessions.length || mode === 'paused')) hints.push(mode === 'paused' ? 'p resume' : 'p pause');
-  if (mode === 'on' && focus.at === 'agent' && approvedHere.includes(focus.agent)) hints.push('b limit');
   if (sessions.length > sessionRows) hints.push('j/k sessions');
   return ['↑↓ move', ...hints, 'tab next', '? help', 'q quit'].join('  ');
 }

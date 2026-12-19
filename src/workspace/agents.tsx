@@ -159,7 +159,6 @@ function ReviewConnection({ review, size, highlighted }: { review: ConnectionRev
         {models.map(([name, value]) => (
           <Text key={name} wrap="truncate-middle"><Text color="muted">{name.padEnd(14)}</Text>{cutMiddle(value, width - 14)}</Text>
         ))}
-        <Text><Text color="muted">{'Frontier cap'.padEnd(14)}</Text><Text color="accentBright">[ {review.frontierLimit === null ? 'Unlimited' : review.frontierLimit} ]</Text> per launch  <Text color="muted">↑↓</Text></Text>
       </Box>
       <Box flexDirection="column" marginTop={gap}>
         <Text>Chat and tool results go to</Text>
@@ -208,8 +207,6 @@ function SessionDetails({ live, id, width }: { live: WorkspaceActivity; id: stri
   const heading = session ? `SESSION ${index + 1} OF ${sessions.length}` : 'SESSION ENDED';
   if (!session) return <Rule width={width} label={heading} />;
   const last = session.last;
-  const frontier = session.frontierLimit === null ? `${session.frontierAttempts} attempts · Unlimited`
-    : session.frontierLimit === 0 ? 'Off' : `${session.frontierAttempts} of ${session.frontierLimit} attempts`;
   const explanation = session.lastBlocked ?? last?.explanation ?? (last?.reason === 'router decision' ? 'No specific reason was recorded.' : last?.reason);
   const status = sessionStatus(session, live.mode);
   const contentWidth = width - 4;
@@ -219,7 +216,6 @@ function SessionDetails({ live, id, width }: { live: WorkspaceActivity; id: stri
       <Box flexDirection="column" paddingX={2}>
         <Text bold>{cutMiddle(`${AGENTS[session.agent].name} · ${session.project} · ${session.id.slice(0, 6)}`, contentWidth)}</Text>
         <Text color={session.lastBlocked || session.disconnected || last && last.outcome !== 'ok' ? 'warn' : 'muted'}>{status}</Text>
-        <Text color="muted">Frontier · {frontier}</Text>
         {last ? (
           <Box flexDirection="column" marginTop={1}>
             <Text bold>{session.lastBlocked ? 'Previous request' : 'Last request'}</Text>
@@ -249,16 +245,15 @@ function LiveSessions({ live, top, count, width, gap }: { live: WorkspaceActivit
       <Rule width={width} label={section} />
       <Box flexDirection="column" paddingX={2}>
         {shown.map((session) => {
-          const { agent, project, projectKey: sessionProject, id, disconnected, pending, last, lastBlocked, frontierLimit, frontierAttempts } = session;
+          const { agent, project, projectKey: sessionProject, id, disconnected, pending, last, lastBlocked } = session;
           const heading = `${AGENTS[agent].name} · ${sessionProject === projectKey ? 'here' : project}`;
           const status = sessionStatus(session, mode);
           const detail = last && !disconnected && !pending && !lastBlocked && mode === 'on'
             ? `${last.outcome === 'ok' ? last.tier : 'Failed'} · ${last.model}` : status;
-          const budget = frontierLimit === null ? '' : frontierLimit === 0 ? ' · Frontier off' : ` · Frontier ${frontierAttempts}/${frontierLimit}`;
           return (
             <Text key={id}>
               <Text bold>{cutMiddle(heading, headingWidth).padEnd(headingWidth)}</Text>
-              <Text color={pending && mode === 'on' ? 'accent' : disconnected ? 'warn' : 'muted'}>{'  ' + cut(detail + budget, detailWidth)}</Text>
+              <Text color={pending && mode === 'on' ? 'accent' : disconnected ? 'warn' : 'muted'}>{'  ' + cut(detail, detailWidth)}</Text>
             </Text>
           );
         })}
