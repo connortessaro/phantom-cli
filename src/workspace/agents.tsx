@@ -164,8 +164,8 @@ function ReviewConnection({ review, size, highlighted }: { review: ConnectionRev
       </Box>
       <Box flexDirection="column" marginTop={gap}>
         {originLines.map((line, index) => <Text key={index} color="command">{line}</Text>)}
-        <Text color="muted">Your providers bill for model calls.</Text>
-        <Text color="muted">Optional shell setup   phantom shell --install</Text>
+        <Text color="muted">Codex workers use both tiers. Parallel calls cost more.</Text>
+        {review.adaptiveChecks ? <Text color="muted">Learns locally. Repeated failed checks favor Frontier.</Text> : null}
         {review.improveAiModel ? <Text color="warn">Improve AI model can share prompts and answers.</Text> : null}
       </Box>
       <Box marginTop={gap}>
@@ -196,7 +196,7 @@ function RoutingStatus({ data, width }: { data: WorkspaceData; width: number }) 
 
 type LiveSession = WorkspaceActivity['sessions'][number];
 
-function sessionStatus(session: LiveSession, mode: WorkspaceActivity['mode']) {
+export function sessionStatus(session: LiveSession, mode: WorkspaceActivity['mode']) {
   if (session.disconnected) return 'Disconnected · Relaunch';
   if (session.pending) return `${mode === 'on' ? 'Routing' : 'Finishing'} ${session.pending} ${session.pending === 1 ? 'request' : 'requests'}`;
   if (mode === 'off') return 'Off';

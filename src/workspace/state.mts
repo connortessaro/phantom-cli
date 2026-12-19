@@ -45,7 +45,8 @@ export type ProvidersFocus =
 
 export type SettingsFocus = { at: 'setting'; row: SettingsRow } | (PickerFocus & { at: 'model-picker'; row: ModelTierRow }) | { at: 'consent'; highlighted: DialogButton };
 
-export type ReportFocus = { at: 'live'; sessionId: string } | { at: 'tab-bar' } | { at: 'range' } | { at: 'lines'; top: number };
+export type LiveFocus = { at: 'live'; sessionId?: string; worker?: string; collapsed: string[] };
+export type ReportFocus = LiveFocus | { at: 'tab-bar' } | { at: 'range' } | { at: 'lines'; top: number };
 
 export type TabFocus = { agent: AgentFocus; providers: ProvidersFocus; settings: SettingsFocus; report: ReportFocus };
 

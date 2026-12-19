@@ -18,6 +18,9 @@ import type { Outcome, RequestRecord } from './request-log.mts';
 import { MAX_WAIT_MS, pause, retryAfterMs } from './retry-after.mts';
 import { isUsageLimit, limitReply } from './limits.mts';
 import { KEY_FIX, keyRefusedNote, problemNotice, statusLine, type KeyRefusal } from './status-line.mts';
+import { createWorkerResolver } from './agent-headers.mts';
+import type { createProjectLearning } from './learning.mts';
+import type { trackSession } from '../bridge/live.mts';
 import type { TraceInput } from './traces.mts';
 
 export type LocalServer = {
@@ -27,6 +30,10 @@ export type LocalServer = {
 
 export type LocalServerOptions = {
   connected?: boolean;
+  independent?: boolean;
+  codexVersion?: string;
+  begin?: ReturnType<typeof trackSession>['begin'];
+  learning?: ReturnType<typeof createProjectLearning>;
   blocked?: () => string | null;
   pendingChanged?: (count: number) => void;
   policyDenied?: (message: string) => void;
@@ -267,6 +274,7 @@ const wantsUsage = (options: unknown): boolean => typeof options === 'object' &&
 export async function startLocalServer(opts: LocalServerOptions): Promise<LocalServer> {
   const { config, keys, endpoints } = opts;
   const token = Buffer.from(opts.token);
+  const resolveWorker = createWorkerResolver(opts.codexVersion);
   const run = `run_${randomBytes(4).toString('hex')}`;
   let port = 0;
   const inFlight = new Set<Promise<void>>();
@@ -366,9 +374,15 @@ export async function startLocalServer(opts: LocalServerOptions): Promise<LocalS
     const body: { messages?: unknown; tools?: unknown; stream?: unknown; stream_options?: unknown } = translated ? translated.chat : agentBody;
     const raw = translated ? JSON.stringify(translated.chat) : bytes.toString('utf8');
     const headers = headersOf(req);
-    const convo = conversationId(headers, body.messages);
+    const worker = resolveWorker(headers);
+    const independent = Boolean(opts.independent);
+    const convo = conversationId(headers, body.messages, worker);
     const stopped = opts.blocked?.();
     if (stopped) return refusePolicy('routing_blocked', stopped);
+    const adjustment = opts.learning?.observe(convo, body.messages);
+    const sensitivity = adjustment ? 'conservative' : config.sensitivity;
+    const activity = opts.begin?.(worker, adjustment);
+    if (activity) res.once('close', () => activity.cancel());
     const pendingChanged = opts.pendingChanged;
     if (pendingChanged) {
       pendingChanged(++pending);
@@ -377,7 +391,7 @@ export async function startLocalServer(opts: LocalServerOptions): Promise<LocalS
     const decideStart = performance.now();
     let pick: TierPick;
     try {
-      pick = await opts.picker(headers, body.messages);
+      pick = await opts.picker(headers, body.messages, { worker, independent, sensitivity });
     } catch (error) {
       if (error instanceof CliError && error.code === 'routing_blocked') return refusePolicy(error.code, error.message);
       throw error;
@@ -410,7 +424,7 @@ export async function startLocalServer(opts: LocalServerOptions): Promise<LocalS
         id,
         run,
         phantom: VERSION,
-        sensitivity: config.sensitivity,
+        sensitivity,
         conversation: convo ? `c_${convo.slice(2, 10)}` : null,
         messages: Array.isArray(body.messages) ? body.messages.length : 0,
         stream: agentBody.stream === true,
@@ -427,6 +441,8 @@ export async function startLocalServer(opts: LocalServerOptions): Promise<LocalS
         tokens: end.tokens,
         signals: signalsOf(body.messages, body.tools),
       };
+      activity?.finish(record, tier);
+      opts.learning?.completed(convo, tier, record.outcome);
       opts.record?.(record, tier);
       opts.trace?.({ record, tiers: config.tiers, request: body, received: { sse: received.sse, text: received.parts.join('') } });
     };
@@ -463,6 +479,7 @@ export async function startLocalServer(opts: LocalServerOptions): Promise<LocalS
       if (abort.signal.aborted) return finish(noAnswer('client-closed'));
       const blocked = opts.blocked?.();
       if (blocked) return refusePolicy('routing_blocked', blocked);
+      activity?.selected(tier, target.model, target.account);
       const attempt = await inPlainWords(planSession
         ? await tryPlan(target, sentBody, abort.signal, planSession)
         : await tryKeyAccount(target, imagesLeftOut ? JSON.stringify(sentBody) : raw, accept, abort.signal));

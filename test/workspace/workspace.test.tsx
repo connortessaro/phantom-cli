@@ -160,6 +160,36 @@ describe('the Agent tab folder connection', () => {
     expect(missing.frame()).toContain('ADD A MODEL PROVIDER');
   });
 
+  it('shows live workers and their separate reasons before the report', async () => {
+    const env = plansEnv();
+    const session = trackSession(env, 'codex', '/demo', () => true, vi.fn());
+    try {
+      session.begin('Main').finish(requestRecord({ model: 'flash' }), 'standard');
+      session.begin('Agent 1').finish(requestRecord({ model: 'sonnet', reason: 'agent-failed', picked: 'frontier' }), 'frontier');
+      session.begin('Agent 2').selected('standard', 'flash', 'demo');
+      const w = openApp(env);
+      await w.type('tab');
+      expect(w.frame()).not.toContain('RANGE');
+      expect(w.frame()).toContain('Agent 2');
+      expect(w.frame()).toContain('sonnet');
+      await w.type('down', 'down');
+      expect(w.frame()).toContain('reported a failed attempt');
+      await w.resize(60, 16);
+      expect(w.frame()).toContain('Agent 1');
+      expect(w.frame()).toContain('Frontier');
+      await w.type('enter');
+      expect(w.frame()).not.toContain('Agent 2');
+      await w.type('enter');
+      expect(w.frame()).toContain('Agent 2');
+      await w.type({ text: 'h' });
+      expect(w.frame()).toContain('RANGE');
+      await w.type('escape');
+      expect(w.frame()).toContain('Agent 2');
+    } finally {
+      session.close();
+    }
+  });
+
   it('shows current sessions alongside history and handles a session ending', async () => {
     const env = plansEnv();
     const first = trackSession(env, 'codex', realpathSync(process.cwd()), () => true, () => {});
@@ -176,10 +206,11 @@ describe('the Agent tab folder connection', () => {
       expect(w.frame()).toContain('SESSION 1 OF 2');
       first.close();
       await w.type({ text: 'r' });
-      expect(w.frame()).toContain('SESSION 1 OF 1');
+      expect(w.frame()).toContain('ACTIVE');
       second.close();
       await w.type({ text: 'r' });
-      expect(w.frame()).toContain('RANGE');
+      expect(w.frame()).toContain('No active sessions');
+      expect(w.frame()).not.toContain('RANGE');
     } finally {
       first.close();
       second.close();
@@ -216,7 +247,9 @@ describe('the Agent tab folder connection', () => {
     await w.type({ text: '3' });
     expect(w.frame()).toContain('Start Claude Code');
     expect(w.frame()).toContain('tool results');
-    expect(w.frame()).toContain('Your providers bill for model calls.');
+    expect(w.frame()).toContain('Codex workers');
+    expect(w.frame()).toContain('Parallel calls');
+    expect(w.frame()).toContain('failed checks');
     expect(w.frame()).toContain('[ Approve & start ]');
     expect(w.frame()).not.toContain('Frontier cap');
     await w.type('enter');
@@ -269,7 +302,7 @@ describe('the Agent tab folder connection', () => {
       codex.record(requestRecord({ model: 'Demo Sonnet', picked: 'frontier', reason: 'router:capable_hold' }));
       await w.type({ text: 'r' });
       expect(w.frame()).toContain('Frontier · Demo Sonnet');
-      expect(w.frame()).toContain('An earlier request moved up to Frontier.');
+      expect(w.frame()).toContain('Kept Frontier for continuity with the last step.');
       codex.deny('PHANTOM paused. In-flight model calls can finish.');
       await w.type({ text: 'r' });
       expect(w.frame()).toContain('Request blocked');
@@ -782,6 +815,8 @@ describe('the workspace as the terminal and saved state change', () => {
     expect(w.frame()).toContain('test-model-7');
     expect(w.frame()).toContain('8 REQUESTS');
     await w.type('up', 'escape');
+    expect(w.frame()).toContain('No active sessions');
+    await w.type('escape');
     expect(w.frame()).toContain('AGENTS');
   });
 });

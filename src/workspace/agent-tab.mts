@@ -103,14 +103,14 @@ export function agentLayout(size: Size, agentCount: number) {
 
 export function reviewLayout(review: ConnectionReview, size: Size) {
   const width = Math.min(72, size.columns - 4);
-  const destination = 'Chat and tool results go to ' + review.routingOrigin;
-  const originLines = destination.length <= width ? [destination] : ['Chat and tool results go to'];
+  const destination = 'All chat and tool results go to ' + review.routingOrigin;
+  const originLines = destination.length <= width ? [destination] : ['All chat and tool results go to'];
   if (destination.length > width) {
     for (let offset = 0; offset < review.routingOrigin.length; offset += width) {
       originLines.push(review.routingOrigin.slice(offset, offset + width));
     }
   }
-  const needed = 9 + Number(review.recommended) + originLines.length + Number(review.improveAiModel);
+  const needed = 8 + Number(review.adaptiveChecks) + Number(review.recommended) + originLines.length + Number(review.improveAiModel);
   const rows = size.rows - SCREEN_CHROME_ROWS;
   return { width, originLines, fits: rows >= needed, gap: rows >= needed + 3 ? 1 : 0 };
 }

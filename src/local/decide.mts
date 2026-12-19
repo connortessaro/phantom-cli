@@ -2,7 +2,7 @@ import { createHmac, randomBytes } from 'node:crypto';
 import type { PhantomKeySource } from '../agents/phantom-key.mts';
 import { CliError, PhantomApiError } from '../core/errors.mts';
 import { answerError, apiBase, fetchAnswer } from '../core/request.mts';
-import { agentSession, isHelperAgent } from './agent-headers.mts';
+import { agentSession, isHelperAgent, type WorkerName } from './agent-headers.mts';
 import type { Sensitivity, Tier } from './config.mts';
 import { retryAfterMs } from './retry-after.mts';
 
@@ -20,7 +20,8 @@ export type ReadsImages = boolean | 'unknown';
 
 export type ImageReaders = Record<Tier, ReadsImages>;
 
-export type Picker = (headers: Headers, messages: unknown) => Promise<TierPick>;
+export type RoutingScope = { worker: WorkerName; independent: boolean; sensitivity?: Sensitivity };
+export type Picker = (headers: Headers, messages: unknown, scope?: RoutingScope) => Promise<TierPick>;
 
 export const MAX_MOVE_UP_TOKENS = 40_000;
 
@@ -134,7 +135,6 @@ export function phantomPicker(opts: {
   maxMoveUpTokens?: number;
   imageReaders?: () => Promise<ImageReaders>;
 }): Picker {
-  const sensitivity = opts.sensitivity ?? 'balanced';
   const maxMoveUpTokens = opts.maxMoveUpTokens ?? MAX_MOVE_UP_TOKENS;
   const lastTier = new Map<string, Tier>();
   // Only the next distinct request in the same task consumes a hold.
@@ -148,13 +148,14 @@ export function phantomPicker(opts: {
 
   let tierCallsPaused: { until: number; noTier: NoTier } | null = null;
 
-  async function firstPick(headers: Headers, messages: unknown, convo: string | null): Promise<TierPick> {
-    if (isHelperAgent(headers)) return { tier: 'standard', reason: 'helper' };
+  async function firstPick(headers: Headers, messages: unknown, convo: string | null, scope?: RoutingScope): Promise<TierPick> {
+    const sensitivity = scope?.sensitivity ?? opts.sensitivity ?? 'balanced';
+    if (scope ? scope.worker === 'Helpers' || (scope.worker !== 'Main' && !scope.independent) : isHelperAgent(headers)) return { tier: 'standard', reason: 'helper' };
     const keptOrStandard = (noTier: NoTier): TierPick => ({ tier: (convo && lastTier.get(convo)) || 'standard', reason: UNAVAILABLE, noTier });
     if (tierCallsPaused && Date.now() < tierCallsPaused.until) return keptOrStandard(tierCallsPaused.noTier);
     try {
       const history = Array.isArray(messages) ? messages : [];
-      const session = agentSession(headers);
+      const session = scope && scope.worker !== 'Main' ? null : agentSession(headers);
       if (!convo) return await opts.askForTier(history, session, sensitivity);
       const digest = createHmac('sha256', SALT).update(JSON.stringify(history)).digest('hex');
       const previous = holds.get(convo);
@@ -174,16 +175,30 @@ export function phantomPicker(opts: {
     }
   }
 
-  return async (headers, messages) => {
-    const convo = conversationId(headers, messages);
+  async function decide(headers: Headers, messages: unknown, convo: string | null, scope?: RoutingScope) {
     const hasImages = taskHasImages(messages);
-    let pick = await firstPick(headers, messages, convo);
+    let pick = await firstPick(headers, messages, convo, scope);
     if (opts.imageReaders && hasImages) pick = pickForImages(pick, await opts.imageReaders());
     const onFrontier = convo !== null && lastTier.get(convo) === 'frontier';
     const waitsOnSize = pick.tier === 'frontier' && !onFrontier && !MOVES_UP_AT_ANY_SIZE.has(pick.reason);
     if (waitsOnSize && conversationTokens(messages) > maxMoveUpTokens) pick = { tier: 'standard', reason: 'too-large' };
     if (convo) remember(lastTier, convo, pick.tier);
     return pick;
+  }
+
+  const pending = new Map<string, { step: string; result: Promise<TierPick> }>();
+  return (headers, messages, scope) => {
+    const convo = conversationId(headers, messages, scope?.worker);
+    if (!convo || !scope) return decide(headers, messages, convo, scope);
+    const step = createHmac('sha256', SALT).update(JSON.stringify(messages)).digest('hex');
+    const previous = pending.get(convo);
+    if (previous?.step === step) return previous.result;
+    const start = () => decide(headers, messages, convo, scope);
+    const result = (previous ? previous.result.then(start, start) : start()).finally(() => {
+      if (pending.get(convo)?.result === result) pending.delete(convo);
+    });
+    pending.set(convo, { step, result });
+    return result;
   };
 }
 
@@ -229,7 +244,8 @@ const SALT = randomBytes(32);
 
 type Message = { role?: unknown; content?: unknown };
 
-export function conversationId(headers: Headers, messages: unknown): string | null {
+export function conversationId(headers: Headers, messages: unknown, worker: WorkerName = 'Main'): string | null {
+  if (worker === 'Helpers') return null;
   if (!Array.isArray(messages)) return null;
   const all = messages as Message[];
   const isSystem = (m: Message) => m?.role === 'system' || m?.role === 'developer';
@@ -239,7 +255,7 @@ export function conversationId(headers: Headers, messages: unknown): string | nu
   const lastUserIndex = list.findLastIndex((m) => m?.role === 'user');
   if (lastUserIndex === -1) return null;
   const session = agentSession(headers);
-  const scope = session ? ['session-task', session.slice(0, 200)] : ['prompt-task', JSON.stringify(system)];
+  const scope = worker !== 'Main' ? ['worker-task', worker] : session ? ['session-task', session.slice(0, 200)] : ['prompt-task', JSON.stringify(system)];
   const h = createHmac('sha256', SALT);
   for (const part of [...scope, JSON.stringify(list.slice(0, lastUserIndex + 1))]) h.update(part).update('\0');
   return 'c:' + h.digest('hex');

@@ -92,3 +92,8 @@ it('labels missing or partial counts even when token columns are hidden', () => 
     expect(lines).toContain('2 unreachable');
   }
 });
+
+it('keeps minority tiers visible even below half a percent', () => {
+  const lines = reportTableLines({ ...BUSY_REPORT, requests: 4108, tiers: { standard: 4092, frontier: 16 } }, 100, 'UTC');
+  expect(lines.map((line) => line.text)).toEqual(expect.arrayContaining([expect.stringMatching(/^Standard.*>99%/), expect.stringMatching(/^Frontier.*<1%/)]));
+});

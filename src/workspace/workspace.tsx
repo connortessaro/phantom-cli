@@ -6,7 +6,10 @@ import type { RunCommand } from '../core/helpers.mts';
 import type { Env } from '../core/state.mts';
 import { colorOn } from '../core/style.mts';
 import { onPath, type Agent } from '../agents/command.mts';
-import { loadModelOptions, readWorkspace, readWorkspaceActivity } from './data.mts';
+import { statSync } from 'node:fs';
+import { readRequests } from '../local/report.mts';
+import { requestLogPaths } from '../local/request-log.mts';
+import { usageFor, loadModelOptions, readWorkspace, readWorkspaceActivity } from './data.mts';
 import { Box, ColorsOn, Text } from './colors.tsx';
 import { KeyLine, Notice, TabBar } from './parts.tsx';
 import { MIN_COLUMNS, MIN_ROWS, contentTopPadding, tooSmall, type Size } from './layout.mts';
@@ -161,9 +164,25 @@ export function Workspace({ env, runCommand, installed = onPath, initialTab = 'a
   const visibleTab = state.tab;
   useEffect(() => {
     if (visibleTab !== 'agent' && visibleTab !== 'report') return;
+    let previousLog: string | undefined;
     const refresh = () => {
       const live = readWorkspaceActivity(env);
-      update((s) => withData(s, { ...s.data, live }));
+      update((s) => {
+        const data = { ...s.data, live };
+        if (visibleTab === 'report' && data.localLog && !data.problem) {
+          try {
+            const info = statSync(requestLogPaths(env).current, { throwIfNoEntry: false });
+            const stamp = [info?.mtimeMs, info?.size, Math.floor(Date.now() / 60000)].join('/');
+            if (previousLog !== stamp) {
+              Object.assign(data, usageFor(readRequests(env), Date.now()));
+              previousLog = stamp;
+            }
+          } catch {
+            previousLog = undefined;
+          }
+        }
+        return withData(s, data);
+      });
     };
     refresh();
     const timer = setInterval(refresh, 1000);

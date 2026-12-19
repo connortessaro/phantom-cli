@@ -7,6 +7,7 @@ import type { Agent } from '../agents/command.mts';
 import { whyInWords } from '../local/status-line.mts';
 import { TIER_NAME, type Tier } from '../local/config.mts';
 import { shown } from '../local/redact.mts';
+import type { WorkerName } from '../local/agent-headers.mts';
 import type { RequestRecord } from '../local/request-log.mts';
 
 import { routingBlock, routingMode } from './mode.mts';
@@ -26,7 +27,18 @@ type LastRequest = {
   tier: string;
 };
 
+type WorkerActivity = {
+  name: WorkerName;
+  pending: number;
+  last: LastRequest | null;
+  target?: { tier: string; model: string; account: string };
+  stopped?: boolean;
+  adjustment?: string;
+  previousTier?: string;
+};
+
 type Session = {
+  workers?: WorkerActivity[];
   id: string;
   pid: number;
   agent: Agent;
@@ -49,25 +61,25 @@ function explainRoute(record: RequestRecord, actualTier: Tier): string | undefin
   }
   switch (record.reason) {
     case 'router:dimensions':
-      return `The router scored recent conversation and tool activity in favor of ${selected}.`;
+      return `Chat and tool activity favored ${selected}.`;
     case 'router:fall_open':
-      return 'The router found no strong routing signal and used the Standard default.';
+      return 'No strong signal. Used the Standard default.';
     case 'router:capable_hold':
-      return 'An earlier request moved up to Frontier. PHANTOM kept this request there for continuity.';
+      return 'Kept Frontier for continuity with the last step.';
     case 'router:override':
-      return 'An override moved this request to Frontier. Critical errors, repeated failures, or context compaction can trigger an override.';
+      return 'A recovery rule selected Frontier.';
     case 'said-failed':
-      return 'You reported a failed attempt, so PHANTOM moved this request to Frontier.';
+      return 'You reported a failed attempt.';
     case 'agent-failed':
-      return 'The agent reported a failed attempt, so PHANTOM moved this request to Frontier.';
+      return 'The agent reported a failed attempt.';
     case 'router:unavailable':
-      return `The router did not return a tier, so PHANTOM used ${selected} as a fallback.`;
+      return `Router unavailable. Used ${selected} as a fallback.`;
     case 'too-large':
-      return 'The conversation exceeded the size limit for moving up to Frontier, so PHANTOM used Standard.';
+      return 'Too much context to move up to Frontier.';
     case 'helper':
-      return 'PHANTOM uses Standard for requests from this kind of helper agent.';
+      return 'This helper uses Standard by default.';
     case 'image':
-      return `This request included an image. PHANTOM picked ${selected} for image support.`;
+      return `Selected ${selected} to read an image.`;
     default:
       return undefined;
   }
@@ -91,6 +103,24 @@ export function trackSession(env: Env, agent: Agent, project: string, connected:
       warned = true;
     }
   }
+  function recordResult(record: RequestRecord, actualTier: Tier = record.picked) {
+    const { outcome, model, account, reason } = record;
+    if (outcome === 'ok') session.completed++;
+    else session.failed++;
+    delete session.lastBlocked;
+    const last = {
+      at: Date.now(),
+      outcome,
+      model: label(model),
+      account: label(account),
+      reason: actualTier === record.picked ? whyInWords({ tier: record.picked, reason }, 'router decision') : 'provider key refused',
+      explanation: explainRoute(record, actualTier),
+      tier: TIER_NAME[actualTier],
+    };
+    return last;
+  }
+  let latest = 0;
+  const latestByWorker = new Map<WorkerName, number>();
   publish();
   const heartbeat = setInterval(publish, 3000);
   heartbeat.unref();
@@ -111,20 +141,50 @@ export function trackSession(env: Env, agent: Agent, project: string, connected:
     },
     denials: () => denied,
     record(record: RequestRecord, actualTier: Tier = record.picked) {
-      const { outcome, model, account, reason } = record;
-      if (outcome === 'ok') session.completed++;
-      else session.failed++;
-      delete session.lastBlocked;
-      session.last = {
-        at: Date.now(),
-        outcome,
-        model: label(model),
-        account: label(account),
-        reason: actualTier === record.picked ? whyInWords({ tier: record.picked, reason }, 'router decision') : 'provider key refused',
-        explanation: explainRoute(record, actualTier),
-        tier: TIER_NAME[actualTier],
-      };
+      session.last = recordResult(record, actualTier);
       publish();
+    },
+    begin(name: WorkerName, adjustment?: string) {
+      const rows = session.workers ??= [];
+      let current = rows.find((entry) => entry.name === name);
+      if (!current) {
+        current = { name, pending: 0, last: null };
+        rows.push(current);
+      }
+      const row = current;
+      const order = ++latest;
+      latestByWorker.set(name, order);
+      row.pending++;
+      row.previousTier = row.last?.tier;
+      row.stopped = false;
+      row.adjustment = adjustment;
+      delete row.target;
+      publish();
+      let ended = false;
+      function end(result?: LastRequest) {
+        ended = true;
+        row.pending--;
+        if (latestByWorker.get(name) === order) {
+          delete row.target;
+          row.stopped = !result;
+          if (result) row.last = result;
+        }
+        if (result && order === latest) session.last = result;
+        publish();
+      }
+      return {
+        selected(tier: Tier, model: string, account: string) {
+          if (ended || latestByWorker.get(name) !== order) return;
+          row.target = { tier: TIER_NAME[tier], model: label(model), account: label(account) };
+          publish();
+        },
+        finish(record: RequestRecord, tier: Tier) {
+          if (!ended) end(recordResult(record, tier));
+        },
+        cancel() {
+          if (!ended) end();
+        },
+      };
     },
     close() {
       if (closed) return;

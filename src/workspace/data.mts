@@ -200,6 +200,18 @@ function formatAge(ms: number): string {
   return `${Math.floor(h / 24)}d ago`;
 }
 
+export function usageFor(records: RequestRecord[], now: number) {
+  const report = (days: UsageDays) => summarize(records, new Date(now - Number(days) * DAY));
+  return {
+    charts: {
+      '1': hourlyRequests(records, now),
+      '7': dailyRequests(records, 7, now),
+      '30': dailyRequests(records, 30, now),
+    },
+    usage: { '1': report('1'), '7': report('7'), '30': report('30') },
+  };
+}
+
 export function readWorkspace(env: Env, installed: (bin: string) => boolean = onPath, now = Date.now()): WorkspaceData {
   const settings = readSettings(env, now);
   const config = settings.saved ?? NOTHING_SAVED;
@@ -218,7 +230,6 @@ export function readWorkspace(env: Env, installed: (bin: string) => boolean = on
     projectProblem = 'Choose default models in Settings before applying project overrides.';
   }
   const records = settings.problem || !config.log ? [] : readRequests(env);
-  const report = (days: UsageDays) => summarize(records, new Date(now - Number(days) * DAY));
   const last = readLastAgentRun(env);
   const lastRun = last && now >= last.startedAt.getTime() ? { agent: last.agent, ago: formatAge(now - last.startedAt.getTime()) } : null;
   return {
@@ -236,17 +247,12 @@ export function readWorkspace(env: Env, installed: (bin: string) => boolean = on
     retiredProvider: [routing.standard, routing.frontier].some((target) => providerOfTarget(target, settings.providers)?.kind === 'phantom'),
     connectable: connectableProviders(env, settings.providers),
     figures: homeFigures(effective ?? config, settings.providers, records, now),
-    charts: {
-      '1': hourlyRequests(records, now),
-      '7': dailyRequests(records, 7, now),
-      '30': dailyRequests(records, 30, now),
-    },
+    ...usageFor(records, now),
     agents: [
       ...ROUTES_HERE.map((agent): AgentRow => ({ agent, name: AGENTS[agent].name, installed: installed(AGENTS[agent].bin), routesHere: settings.config !== null, starts: true })),
       ...agentsLookedUp(installed).found.map((agent): AgentRow => ({ agent: agent.id, name: agent.name, installed: true, routesHere: false, starts: false })),
     ],
     lastRun,
-    usage: { '1': report('1'), '7': report('7'), '30': report('30') },
     improveAiModelAsk: improveAiModelAsk(tracesFolder(env)),
     doNotTrack: doNotTrack(env),
   };

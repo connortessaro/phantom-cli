@@ -43,7 +43,7 @@ Build succeeds | standard | dimensions | hold 0
 `phantom` opens on **Home**. Tab and Shift+Tab change tabs. Press `?` for help or `q` to quit.
 
 - **Home** shows your project, agents, models and live sessions. Press `s` to inspect a session or `d` to review a one-time launch with the agent’s own account. The macOS binary also opens a menu bar monitor.
-- **Sessions** shows the last routing decision for each live agent. Use ↑ and ↓ to switch sessions. Press `h` for aggregate history and `s` to return to live activity.
+- **Sessions** lists live runs and their workers. Use ↑ and ↓ to see why PHANTOM chose a model. Press Enter to expand or collapse a run, `h` for usage history and `s` to return.
 - **Providers** shows connected accounts. A check mark means PHANTOM found credentials. A provider can still reject them.
 - **Settings** controls default models, Frontier use, the local request log and sharing. Balanced, More and Most correspond to the CLI presets `balanced`, `conservative` and `strict`.
 
@@ -66,6 +66,16 @@ sensitivity = "balanced"
 PHANTOM keeps credentials and approvals outside the project. A change to the effective routing settings requires review before the next connected launch.
 
 Press `o` on Home or run `phantom off` to block new routed requests across all projects. Model calls already underway can finish. New shell launches go directly to the agent. Run `phantom on` to restore routing. Use `phantom disconnect` to revoke project approval or `phantom disconnect codex` for one agent.
+
+## Workers and project learning
+
+After project approval, Codex workers can use either model. PHANTOM sends their message history and tool results to the same routing service as the parent. Each worker keeps its own routing history. Parallel calls can increase usage on your accounts.
+
+The CLI recognizes up to 64 workers per run from Codex CLI 0.179.0. It groups other recognized helpers under **Helpers** and starts them on Standard. If a client omits all helper metadata, PHANTOM sees an ordinary request. Earlier approvals keep their original behavior until you review the project again with `phantom connect --project`.
+
+With **Balanced** and local logging on, PHANTOM can favor Frontier sooner after repeated failed checks. It looks for a test, build, type check or lint command with a clear exit code and a rerun of the same command after Standard responds. It takes one result per kind of check per run. If at least three and at least 60% of the last eight observed Standard retries failed in the last 30 days, PHANTOM requests **More** for that kind of failure. Your saved preset stays the same. Clients that omit the command or exit code may provide no usable evidence.
+
+The local learning file stores only the check category, time and whether the retry failed. It keeps up to 128 results per project and routing configuration. Set `PHANTOM_LEARNING=0` before launching an agent to skip reading and writing this file. Turning off the local request log also disables learning on subsequent launches.
 
 ## Routing
 

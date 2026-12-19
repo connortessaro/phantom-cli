@@ -40,3 +40,27 @@ function codexTurn(headers: Headers): Record<string, unknown> {
 function text(value: unknown): string | null {
   return typeof value === 'string' && value.trim() ? value.trim() : null;
 }
+
+export type WorkerName = 'Main' | 'Helpers' | `Agent ${number}`;
+
+export function createWorkerResolver(codexVersion?: string) {
+  const workers = new Map<string, WorkerName>();
+  return (headers: Headers): WorkerName => {
+    if (!isHelperAgent(headers)) return 'Main';
+    if (codexVersion !== '0.179.0') return 'Helpers';
+    const turn = codexTurn(headers);
+    const thread = text(turn.thread_id);
+    const parent = text(turn.parent_thread_id);
+    if (turn.thread_source !== 'subagent' || turn.subagent_kind !== 'thread_spawn'
+      || headers.get('x-openai-subagent') !== 'collab_spawn' || !thread || !parent || thread === parent
+      || !/^[\w-]{1,128}$/.test(thread) || !/^[\w-]{1,128}$/.test(parent)
+      || headers.get('thread-id') !== thread || headers.get('x-codex-parent-thread-id') !== parent
+      || !text(turn.session_id) || headers.get('session-id') !== turn.session_id) return 'Helpers';
+    const known = workers.get(thread);
+    if (known) return known;
+    if (workers.size >= 64) return 'Helpers';
+    const alias: WorkerName = `Agent ${workers.size + 1}`;
+    workers.set(thread, alias);
+    return alias;
+  };
+}

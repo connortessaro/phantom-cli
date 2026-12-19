@@ -104,3 +104,24 @@ describe('project routing', () => {
     expect(folderConnections(env).approvedHere).toHaveLength(4);
   });
 });
+
+it('binds learning consent to the project review and keeps worker-only approvals distinct', () => {
+  const env = plansEnv();
+  const review = reviewConnection(env, 'codex', true);
+  expect(review.adaptiveChecks).toBe(true);
+  env.PHANTOM_LEARNING = '0';
+  expect(() => approveConnection(env, review)).toThrow('Routing settings changed');
+  const fixed = reviewConnection(env, 'codex', true);
+  expect(fixed.adaptiveChecks).toBe(false);
+  approveConnection(env, fixed);
+  const file = path.join(env.PHANTOM_STATE_DIR!, 'connections', 'project-' + folderConnections(env).projectKey, 'codex');
+  const original = readFileSync(file, 'utf8');
+  expect(original).toContain(':workers-v1:');
+  approveConnection(env, fixed);
+  expect(readFileSync(file, 'utf8')).toBe(original);
+  delete env.PHANTOM_LEARNING;
+  approveConnection(env, review);
+  expect(readFileSync(file, 'utf8')).toContain(':adaptive-v1:');
+  expect(reviewConnection(plansEnv({}, { ...PLANS, log: false }), 'codex', true).adaptiveChecks).toBe(false);
+  expect(reviewConnection(plansEnv({}, { ...PLANS, sensitivity: 'strict' }), 'codex', true).adaptiveChecks).toBe(false);
+});

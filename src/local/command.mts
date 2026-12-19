@@ -13,6 +13,7 @@ import { CHATGPT_PLAN, NOTICES, chatCompletionsUrl, hostOf, providerLabel, type 
 import { sessionProblem } from './chatgpt-plan.mts';
 import { SENSITIVITIES, TIERS, accountsInUse, describeTier, formatTarget, isPlanAccount, localConfigPath, readLocalConfig, readLocalSettings, writeLocalConfig, type LocalConfig, type LocalSettings, type Sensitivity, type Target } from './config.mts';
 import { MAX_MOVE_UP_TOKENS, askPhantomForTier, phantomPicker } from './decide.mts';
+import { createProjectLearning } from './learning.mts';
 import { replay, replayText } from './replay.mts';
 import { keyRow, keyRowText, keysCommand, noKeyText, resolveKey } from './keys.mts';
 import { shown } from './redact.mts';
@@ -170,6 +171,9 @@ type Router = {
 };
 
 export type ConnectedSession = {
+  codexVersion?: string;
+  independent?: boolean;
+  adaptiveScope?: string;
   blocked(): string | null;
   project: string;
   verify(config: LocalConfig, catalog: Catalog): LocalConfig;
@@ -223,19 +227,24 @@ export async function startRouter(opts: {
   const blocked = () => opts.connected?.blocked() ?? routingBlock(env);
   const askForTier = askPhantomForTier(phantomKey, apiBase(env.PHANTOM_BASE_URL), blocked);
   const readImages = imageReaderFor(config.accounts, env);
+  const learning = opts.connected?.adaptiveScope && config.log && config.sensitivity === 'balanced' && env.PHANTOM_LEARNING !== '0'
+    ? createProjectLearning(env, opts.connected.adaptiveScope, warnSave) : undefined;
   const requests = config.log ? requestLog({ env, warn: warnSave }) : null;
   const uploader = sharingUploader(env, config, { phantomKey, accountKeys: keys, relayToken: opts.token, notify, warn: opts.warnAfterRun });
   const traces = config.improveAiModel ? traceLog({ env, warn: warnSave, onWritten: uploader?.add }) : null;
-  const record: NonNullable<LocalServerOptions['record']> = (r, actualTier) => {
+  const record: NonNullable<LocalServerOptions['record']> = (r) => {
     requests?.write(r);
     opts.onRequest?.(r);
-    opts.activity?.record(r, actualTier);
   };
   const stopCatalogRefresh = refreshCatalogInBackground(env);
   let server;
   try {
     server = await startLocalServer({
       connected: Boolean(opts.connected),
+      codexVersion: opts.connected?.codexVersion,
+      independent: opts.connected?.independent,
+      begin: opts.activity?.begin,
+      learning,
       blocked,
       pendingChanged: opts.activity?.pending,
       policyDenied: opts.activity?.deny,
@@ -264,6 +273,7 @@ export async function startRouter(opts: {
     close: async () => {
       stopCatalogRefresh();
       await server.close();
+      learning?.save();
       await requests?.idle();
       await traces?.idle();
       await uploader?.close();

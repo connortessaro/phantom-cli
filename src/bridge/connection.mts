@@ -88,6 +88,7 @@ export type ConnectionReview = {
   routingOrigin: string;
   sensitivity: LocalConfig['sensitivity'];
   improveAiModel: boolean;
+  adaptiveChecks?: boolean;
 };
 
 function prepareReview(env: Env, agent: Agent, shared: boolean) {
@@ -108,6 +109,7 @@ function prepareReview(env: Env, agent: Agent, shared: boolean) {
     routingOrigin: new URL(apiBase(env.PHANTOM_BASE_URL)).origin,
     sensitivity: settings.sensitivity,
     improveAiModel: settings.improveAiModel,
+    adaptiveChecks: settings.log && settings.sensitivity === 'balanced' && env.PHANTOM_LEARNING !== '0',
   };
   return { review, recommendation };
 }
@@ -118,7 +120,7 @@ export function reviewConnection(env: Env, agent: Agent, shared = false): Connec
 
 export function approveConnection(env: Env, reviewed: ConnectionReview): void {
   const { review: current, recommendation } = prepareReview(env, reviewed.agent, reviewed.shared);
-  if (current.project !== reviewed.project || current.fingerprint !== reviewed.fingerprint || current.recommended !== reviewed.recommended) {
+  if (current.project !== reviewed.project || current.fingerprint !== reviewed.fingerprint || current.recommended !== reviewed.recommended || current.adaptiveChecks !== reviewed.adaptiveChecks) {
     die('Routing settings changed. Review this connection again.', 'connection_changed');
   }
   if (!current.shared) {
@@ -133,7 +135,7 @@ export function approveConnection(env: Env, reviewed: ConnectionReview): void {
   }
   for (const agent of current.shared ? ROUTES_HERE : [current.agent]) {
     const file = approvalFile(env, agent, current.project, current.shared);
-    const approval = current.fingerprint + ':';
+    const approval = current.fingerprint + (current.adaptiveChecks ? ':adaptive-v1:' : ':workers-v1:');
     if (!readApproval(file)?.startsWith(approval)) writePrivate(env, file, approval + randomUUID());
     if (!current.shared) {
       const shared = approvalFile(env, agent, projectRoot(env), true);
@@ -205,8 +207,10 @@ export async function connectionCommand(input: CommandInput): Promise<number> {
     '',
     shared ? '  All agents in this project and its subfolders. Nested projects stay separate.' : '  Only launches from this folder use this connection.',
     ...(connection.recommended ? ['  Save these models as your defaults.'] : []),
-    '  PHANTOM sends message history and tool results to',
+    '  PHANTOM sends message history and tool results, including Codex workers, to',
     '  ' + connection.routingOrigin + ' for routing. Both tiers may incur charges.',
+    '  Codex workers can use either model. Parallel calls can cost more.',
+    ...(connection.adaptiveChecks ? ['  Balanced learns locally from failed checks and may use Frontier sooner.'] : []),
     '  ' + (connection.improveAiModel ? p.yellow('Improve AI model is on. Check trace sharing in phantom settings.') : 'Improve AI model is off.'),
     '',
   ].join('\n') + '\n');
@@ -225,6 +229,8 @@ export async function connectionCommand(input: CommandInput): Promise<number> {
       standard: connection.standard,
       frontier: connection.frontier,
       routing_origin: connection.routingOrigin,
+      route_codex_workers: true,
+      adaptive_checks: connection.adaptiveChecks,
       sensitivity: connection.sensitivity,
       improve_ai_model: connection.improveAiModel,
     }, null, 2) + '\n');
@@ -296,7 +302,14 @@ export async function shellCommand(input: CommandInput): Promise<number> {
   }, (line) => io.stderr(line + '\n'), version);
   try {
     if (io.isTTY) startMenu(env, io.stderr);
-    return await routeOnThisComputer(agent, args, input, session, { ...session, project: realpathSync(process.cwd()), verify });
+    const adaptive = approval.includes(':adaptive-v1:');
+    const workers = adaptive || approval.includes(':workers-v1:');
+    return await routeOnThisComputer(agent, args, input, session, {
+      ...session, project: realpathSync(process.cwd()), verify,
+      codexVersion: version,
+      independent: workers,
+      adaptiveScope: adaptive ? digest(JSON.stringify([project, approval.split(':')[0]])) : undefined,
+    });
   } finally {
     session.close();
   }
