@@ -4,9 +4,6 @@ struct LastRequest: Decodable {
     let at: Double
     let outcome: String
     let model: String
-    let account: String
-    let tier: String
-    let reason: String
 }
 
 struct Session: Decodable {
@@ -19,9 +16,8 @@ struct Session: Decodable {
     let pending: Int
     let completed: Int
     let failed: Int
-    let frontierLimit: Int?
-    let frontierAttempts: Int
     let last: LastRequest?
+    let lastBlocked: String?
     let disconnected: Bool
 
     var title: String {
@@ -37,6 +33,7 @@ struct Session: Decodable {
         }
         if mode == .off { return "Off" }
         if mode == .paused { return "Paused" }
+        if lastBlocked != nil { return "Request blocked" }
         guard let request = last else { return "Waiting for first request" }
         let seconds = max(0, Int((now - request.at) / 1000))
         let age = seconds < 60 ? "\(seconds)s" : "\(seconds / 60)m"

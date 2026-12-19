@@ -225,10 +225,10 @@ export async function startRouter(opts: {
   const requests = config.log ? requestLog({ env, warn: warnSave }) : null;
   const uploader = sharingUploader(env, config, { phantomKey, accountKeys: keys, relayToken: opts.token, notify, warn: opts.warnAfterRun });
   const traces = config.improveAiModel ? traceLog({ env, warn: warnSave, onWritten: uploader?.add }) : null;
-  const record = (r: RequestRecord) => {
+  const record: NonNullable<LocalServerOptions['record']> = (r, actualTier) => {
     requests?.write(r);
     opts.onRequest?.(r);
-    opts.activity?.record(r);
+    opts.activity?.record(r, actualTier);
   };
   const stopCatalogRefresh = refreshCatalogInBackground(env);
   let server;

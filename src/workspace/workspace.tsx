@@ -29,6 +29,7 @@ const SHORTCUTS: readonly (readonly [keys: string, what: string])[] = [
   ['← →', 'Choose the Report range or a button when one is highlighted.'],
   ['↑ ↓', 'Move up and down within a tab, a list or a picker.'],
   ['↵  space', 'Review or start an agent, open a picker, or press a button.'],
+  ['s', 'See the latest routing decision for a live session.'],
   ['o  p', 'On Agent, turn routing on or off, or pause and resume.'],
   ['1-4', 'Start that coding agent from the Agent tab.'],
   ['/  a', 'Filter providers. Add a provider.'],

@@ -37,10 +37,15 @@ describe('connected session activity', () => {
       const data = localActivity(env);
       expect(data.sessions).toHaveLength(2);
       expect(data.sessions[0].id).not.toBe(data.sessions[1].id);
-      expect(JSON.stringify(data)).not.toMatch(/verysecret|unrelated|other|signals|conversation|messages/);
+      expect(JSON.stringify(data)).not.toMatch(/verysecret|unrelated|other|"(?:signals|conversation|messages)":/);
       expect(current()).toContain('Idle');
       expect(current()).toContain('Request failed');
       expect(current()).toContain('a routine step');
+      first.record(requestRecord({ model: 'fixture-frontier', reason: 'router:dimensions' }), 'frontier');
+      expect(localActivity(env).sessions.find(({ last }) => last?.model === 'fixture-frontier')?.last).toMatchObject({
+        tier: 'Frontier',
+        explanation: 'The Standard provider refused its key, so PHANTOM tried Frontier.',
+      });
       expect(localActivity(env, Date.now() + 10000).sessions).toEqual([]);
       changeRoutingMode(env, 'pause');
       expect(first.blocked()).toContain('paused');

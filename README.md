@@ -43,7 +43,7 @@ Build succeeds | standard | dimensions | hold 0
 
 `phantom` opens on **AGENT**. Use Tab or the arrow keys to change tabs. Press `?` for help and `q` to quit.
 
-- **AGENT** shows your folder, agents, models and live sessions. Press `o` to turn routing on or off. The macOS binary also opens a menu bar monitor.
+- **AGENT** shows your folder, agents, models and live sessions. Press `s` to see why a live session used its last model. Press `o` to turn routing on or off. The macOS binary also opens a menu bar monitor.
 - **PROVIDERS**: connect and remove accounts. `✓` means PHANTOM found that account's key on this computer.
 - **SETTINGS**: the model for each tier, **Sensitivity** (how soon a task moves up to Frontier: balanced, conservative or strict), the local request log, and Improve AI model.
 - **REPORT**: requests per hour over 24 hours, or per day over 7 or 30 days, with the split between tiers and the tokens and latency for each model.

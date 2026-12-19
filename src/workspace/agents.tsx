@@ -9,7 +9,7 @@ import { Box, Text, type ExactColor } from './colors.tsx';
 import { providerOfTarget, type WorkspaceActivity, type WorkspaceData } from './data.mts';
 import { cut, cutMiddle } from '../core/style.mts';
 import { Buttons, Notice, Rule } from './parts.tsx';
-import { agentLayout, agentRowAction, orderedStartableAgents, reviewLayout } from './agent-tab.mts';
+import { agentLayout, agentRowAction, orderedSessions, orderedStartableAgents, reviewLayout } from './agent-tab.mts';
 import type { Size } from './layout.mts';
 import type { TabState } from './state.mts';
 
@@ -189,9 +189,57 @@ function RoutingStatus({ live, width }: { live: WorkspaceActivity; width: number
   );
 }
 
+type LiveSession = WorkspaceActivity['sessions'][number];
+
+function sessionStatus(session: LiveSession, mode: WorkspaceActivity['mode']) {
+  if (session.disconnected) return 'Disconnected · Relaunch';
+  if (session.pending) return `${mode === 'on' ? 'Routing' : 'Finishing'} ${session.pending} ${session.pending === 1 ? 'request' : 'requests'}`;
+  if (mode === 'off') return 'Off';
+  if (mode === 'paused') return 'Paused';
+  if (session.lastBlocked) return 'Request blocked';
+  if (!session.last) return 'Waiting for first request';
+  return session.last.outcome === 'ok' ? 'Idle' : 'Request failed';
+}
+
+function SessionDetails({ live, id, width }: { live: WorkspaceActivity; id: string; width: number }) {
+  const sessions = orderedSessions(live);
+  const index = sessions.findIndex((session) => session.id === id);
+  const session = sessions[index];
+  const heading = session ? `SESSION ${index + 1} OF ${sessions.length}` : 'SESSION ENDED';
+  if (!session) return <Rule width={width} label={heading} />;
+  const last = session.last;
+  const frontier = session.frontierLimit === null ? `${session.frontierAttempts} attempts · Unlimited`
+    : session.frontierLimit === 0 ? 'Off' : `${session.frontierAttempts} of ${session.frontierLimit} attempts`;
+  const explanation = session.lastBlocked ?? last?.explanation ?? (last?.reason === 'router decision' ? 'No specific reason was recorded.' : last?.reason);
+  const status = sessionStatus(session, live.mode);
+  const contentWidth = width - 4;
+  return (
+    <Box flexDirection="column">
+      <Rule width={width} label={heading} />
+      <Box flexDirection="column" paddingX={2}>
+        <Text bold>{cutMiddle(`${AGENTS[session.agent].name} · ${session.project} · ${session.id.slice(0, 6)}`, contentWidth)}</Text>
+        <Text color={session.lastBlocked || session.disconnected || last && last.outcome !== 'ok' ? 'warn' : 'muted'}>{status}</Text>
+        <Text color="muted">Frontier · {frontier}</Text>
+        {last ? (
+          <Box flexDirection="column" marginTop={1}>
+            <Text bold>{session.lastBlocked ? 'Previous request' : 'Last request'}</Text>
+            <Text>{cutMiddle(`${last.tier} · ${last.model} on ${last.account}`, contentWidth)}</Text>
+          </Box>
+        ) : null}
+        {explanation ? (
+          <Box flexDirection="column" marginTop={1}>
+            <Text bold>{session.lastBlocked ? 'Why it was blocked' : 'Routing reason'}</Text>
+            <Text>{explanation}</Text>
+          </Box>
+        ) : null}
+      </Box>
+    </Box>
+  );
+}
+
 function LiveSessions({ live, top, count, width, gap }: { live: WorkspaceActivity; top: number; count: number; width: number; gap: number }) {
-  const { mode, projectKey, sessions } = live;
-  const ordered = [...sessions.filter((session) => session.projectKey === projectKey), ...sessions.filter((session) => session.projectKey !== projectKey)];
+  const { mode, projectKey } = live;
+  const ordered = orderedSessions(live);
   const shown = ordered.slice(top, top + count);
   const section = ordered.length > count ? `LIVE SESSIONS · ${top + 1}–${top + shown.length} of ${ordered.length}` : 'LIVE SESSIONS';
   const headingWidth = Math.min(32, Math.floor((width - 4) * 0.39));
@@ -200,12 +248,12 @@ function LiveSessions({ live, top, count, width, gap }: { live: WorkspaceActivit
     <Box marginTop={gap} flexDirection="column">
       <Rule width={width} label={section} />
       <Box flexDirection="column" paddingX={2}>
-        {shown.map(({ agent, project, projectKey: sessionProject, id, disconnected, pending, last, frontierLimit, frontierAttempts }) => {
+        {shown.map((session) => {
+          const { agent, project, projectKey: sessionProject, id, disconnected, pending, last, lastBlocked, frontierLimit, frontierAttempts } = session;
           const heading = `${AGENTS[agent].name} · ${sessionProject === projectKey ? 'here' : project}`;
-          const detail = disconnected ? 'Disconnected · Relaunch'
-            : pending ? `${mode === 'on' ? 'Routing' : 'Finishing'} ${pending} ${pending === 1 ? 'request' : 'requests'}`
-            : mode === 'off' ? 'Off' : mode === 'paused' ? 'Paused'
-            : last ? `${last.outcome === 'ok' ? last.tier : 'Failed'} · ${last.model}` : 'Waiting for first request';
+          const status = sessionStatus(session, mode);
+          const detail = last && !disconnected && !pending && !lastBlocked && mode === 'on'
+            ? `${last.outcome === 'ok' ? last.tier : 'Failed'} · ${last.model}` : status;
           const budget = frontierLimit === null ? '' : frontierLimit === 0 ? ' · Frontier off' : ` · Frontier ${frontierAttempts}/${frontierLimit}`;
           return (
             <Text key={id}>
@@ -221,6 +269,7 @@ function LiveSessions({ live, top, count, width, gap }: { live: WorkspaceActivit
 
 export function AgentsTab({ state, width }: { state: TabState<'agent'>; width: number }) {
   const { data, focus } = state;
+  if (focus.at === 'session') return <SessionDetails live={data.live} id={focus.sessionId} width={width} />;
   if (focus.at === 'review-connection') return <ReviewConnection review={focus.review} size={state.size} highlighted={focus.highlighted} />;
   const { spacious, compact, bannerRows, gap, sessionRows } = agentLayout(state.size, orderedStartableAgents(data).length);
   const contentWidth = width - 4;

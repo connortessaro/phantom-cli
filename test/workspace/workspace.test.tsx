@@ -176,6 +176,44 @@ describe('the Agent tab folder connection', () => {
     }
   });
 
+  it('explains the latest routing decision in the live session at the smallest size', async () => {
+    const env = plansEnv();
+    const codex = trackSession(env, 'codex', realpathSync(process.cwd()), () => true, () => {}, undefined, 2);
+    const pi = trackSession(env, 'pi', '/fixtures/calendar', () => true, () => {});
+    try {
+      pi.record(requestRecord({ model: 'Demo Flash', reason: 'router:fall_open' }));
+      const w = openApp(env);
+      await w.resize(60, 16);
+      expect(w.frame()).toContain('s details');
+      await w.type({ text: 's' });
+      expect(w.frame()).toContain('SESSION 1 OF 2');
+      expect(w.frame()).toContain('Waiting for first request');
+      expect(w.frame()).not.toContain('Routing reason');
+      codex.record(requestRecord({ model: 'Demo Sonnet', picked: 'frontier', reason: 'router:capable_hold' }));
+      await w.type({ text: 'r' });
+      expect(w.frame()).toContain('Frontier · Demo Sonnet');
+      expect(w.frame()).toContain('An earlier request moved up to Frontier.');
+      codex.deny('This session reached its PHANTOM Frontier limit.');
+      await w.type({ text: 'r' });
+      expect(w.frame()).toContain('Request blocked');
+      expect(w.frame()).toContain('This session reached its PHANTOM Frontier limit.');
+      expect(w.frame()).toContain('Previous request');
+      await w.type('down');
+      expect(w.frame()).toContain('SESSION 2 OF 2');
+      expect(w.frame()).toContain('Standard · Demo Flash');
+      expect(w.frame()).toContain('Standard default.');
+      pi.close();
+      await w.type({ text: 'r' });
+      expect(w.frame()).toContain('SESSION ENDED');
+      await w.type('escape');
+      expect(w.frame()).toContain('LIVE SESSIONS');
+      expect(w.ends).toEqual([]);
+    } finally {
+      codex.close();
+      pi.close();
+    }
+  });
+
   it('keeps the current session visible in the smallest window and shares the CLI routing mode', async () => {
     const env = plansEnv();
     const codex = trackSession(env, 'codex', realpathSync(process.cwd()), () => true, () => {}, undefined, 3);

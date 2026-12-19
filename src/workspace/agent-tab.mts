@@ -1,6 +1,6 @@
 import type { Agent } from '../agents/command.mts';
 import type { ConnectionReview } from '../bridge/connection.mts';
-import { providerOfTarget, type StartableAgentRow, type WorkspaceData } from './data.mts';
+import { providerOfTarget, type StartableAgentRow, type WorkspaceActivity, type WorkspaceData } from './data.mts';
 import { SCREEN_CHROME_ROWS, type Size } from './layout.mts';
 import { PROVIDERS_TAB, openAddProvider } from './providers-tab.mts';
 import { SETTINGS_TAB } from './settings-tab.mts';
@@ -111,6 +111,21 @@ export function reviewLayout(review: ConnectionReview, size: Size) {
   return { width, originLines, fits: rows >= needed, gap: rows >= needed + 3 ? 1 : 0 };
 }
 
+export function orderedSessions({ sessions, projectKey }: WorkspaceActivity) {
+  return [...sessions.filter((session) => session.projectKey === projectKey), ...sessions.filter((session) => session.projectKey !== projectKey)];
+}
+
+function inspectSession(state: AgentState, focus: Extract<AgentFocus, { at: 'session' }>, press: KeyPress): Step {
+  if (isKey(press, 'escape') || isText(press, 's')) return at(state, focus.backTo);
+  if (isText(press, 'r')) return { state, effect: { type: 'reload' } };
+  if (isText(press, 'q')) return { state, effect: { type: 'exit', code: 0 } };
+  if (!isKey(press, 'up', 'down')) return { state, effect: NONE };
+  const sessions = orderedSessions(state.data.live);
+  const index = sessions.findIndex(({ id }) => id === focus.sessionId);
+  const next = sessions[index < 0 ? 0 : index + (isKey(press, 'up') ? -1 : 1)];
+  return next ? at(state, { ...focus, sessionId: next.id }) : { state, effect: NONE };
+}
+
 function sessionOffset(state: AgentState, offset: number) {
   const { sessionRows } = agentLayout(state.size, orderedStartableAgents(state.data).length);
   return Math.max(0, Math.min(offset, state.data.live.sessions.length - sessionRows));
@@ -138,6 +153,11 @@ function confirmConnection(state: AgentState, focus: Extract<AgentFocus, { at: '
 
 function onKey(state: AgentState, focus: AgentFocus, press: KeyPress): Step {
   if (focus.at === 'review-connection') return confirmConnection(state, focus, press);
+  if (focus.at === 'session') return inspectSession(state, focus, press);
+  if (isText(press, 's')) {
+    const session = orderedSessions(state.data.live)[focus.sessionTop ?? 0];
+    return session ? at(state, { at: 'session', sessionId: session.id, backTo: focus }) : { state, effect: NONE };
+  }
   const { mode, approvedHere } = state.data.live;
   if (isText(press, 'o')) return runMode(state, mode === 'off' ? 'on' : 'off');
   if (isText(press, 'p') && mode !== 'off') return runMode(state, mode === 'paused' ? 'resume' : 'pause');
@@ -161,9 +181,11 @@ function onKey(state: AgentState, focus: AgentFocus, press: KeyPress): Step {
 
 function hint(state: AgentState, focus: AgentFocus): string {
   if (focus.at === 'review-connection') return reviewLayout(focus.review, state.size).fits ? '↑↓ limit  ←→ choose  ↵ select  esc back' : 'esc back';
+  if (focus.at === 'session') return state.data.live.sessions.length > 1 ? '↑↓ session  esc back' : 'esc back';
   const { mode, approvedHere, sessions } = state.data.live;
   const { sessionRows } = agentLayout(state.size, orderedStartableAgents(state.data).length);
-  const hints = [mode === 'off' ? 'o turn on' : 'o turn off'];
+  const hints = sessions.length ? ['s details'] : [];
+  hints.push(mode === 'off' ? 'o turn on' : 'o turn off');
   if (mode !== 'off' && (sessions.length || mode === 'paused')) hints.push(mode === 'paused' ? 'p resume' : 'p pause');
   if (mode === 'on' && focus.at === 'agent' && approvedHere.includes(focus.agent)) hints.push('b limit');
   if (sessions.length > sessionRows) hints.push('j/k sessions');
@@ -174,11 +196,15 @@ export const AGENT_TAB: TabLogic<'agent'> = {
   firstFocus,
   refit: (state, focus) => {
     if (focus.at === 'review-connection') return focus;
+    if (focus.at === 'session') {
+      const top = sessionOffset(state, focus.backTo.sessionTop ?? 0);
+      return { ...focus, backTo: { ...focus.backTo, sessionTop: top } };
+    }
     if (!agentRows(state).some((row) => sameRow(row, focus))) return firstFocus(state);
     if (focus.sessionTop === undefined) return focus;
     return { ...focus, sessionTop: sessionOffset(state, focus.sessionTop) };
   },
-  keyShare: (focus) => focus.at === 'review-connection' ? 'dialog' : 'list',
+  keyShare: (focus) => focus.at === 'agent' || focus.at === 'set-up' ? 'list' : 'dialog',
   onEscape: () => null,
   onKey,
   hint,

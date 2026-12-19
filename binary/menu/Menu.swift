@@ -39,12 +39,12 @@ final class Monitor: NSObject, NSMenuDelegate {
         if let summary { info(summary, text: counts(sessions), heading: true) }
         for (id, update) in openRows { update(sessions.first { $0.id == id }) }
         let routing = sessions.contains { $0.pending > 0 && !$0.disconnected }
-        let failed = sessions.contains { $0.disconnected || ($0.last != nil && $0.last?.outcome != "ok") }
+        let failed = sessions.contains { $0.disconnected || $0.lastBlocked != nil || ($0.last != nil && $0.last?.outcome != "ok") }
         let observed = sessions.contains { $0.completed + $0.failed > 0 }
-        let state = mode == .off ? "Off" : mode == .paused ? "Paused" : routing ? "Routing" : failed ? "Check connection" : sessions.isEmpty ? "On" : observed ? "Ready" : "Waiting"
+        let state = mode == .off ? "Off" : mode == .paused ? "Paused" : routing ? "Routing" : failed ? "Check session" : sessions.isEmpty ? "On" : observed ? "Ready" : "Waiting"
         guard state != sign else { return }
         sign = state
-        let symbols = ["Routing": "arrow.triangle.branch", "Paused": "pause.circle", "Off": "power", "Check connection": "exclamationmark.triangle", "On": "circle", "Waiting": "circle.dotted", "Ready": "checkmark.circle"]
+        let symbols = ["Routing": "arrow.triangle.branch", "Paused": "pause.circle", "Off": "power", "Check session": "exclamationmark.triangle", "On": "circle", "Waiting": "circle.dotted", "Ready": "checkmark.circle"]
         item.button?.image = NSImage(systemSymbolName: symbols[state]!, accessibilityDescription: state)
         item.button?.imagePosition = .imageLeading
         item.button?.title = " PHANTOM · " + state
@@ -104,25 +104,14 @@ final class Monitor: NSObject, NSMenuDelegate {
             menu.addItem(.separator())
             _ = row(session.title, heading: true)
             let detail = row(session.detail(mode: mode, now: now))
-            let explanation = row("")
-            let budget = session.frontierLimit == nil ? nil : row("")
             let update: (Session?) -> Void = { [weak self] current in
                 guard let self else { return }
                 guard let current else {
                     self.info(detail, text: "Session ended")
-                    explanation.isHidden = true
-                    budget?.isHidden = true
                     return
                 }
                 let timestamp = Date().timeIntervalSince1970 * 1000
                 self.info(detail, text: current.detail(mode: self.activity.mode, now: timestamp))
-                explanation.isHidden = current.last == nil || current.pending > 0 || current.disconnected || self.activity.mode != .on
-                if let last = current.last {
-                    self.info(explanation, text: "\(last.tier) on \(last.account)  ·  \(last.reason)")
-                }
-                if let limit = current.frontierLimit, let budget {
-                    self.info(budget, text: "Frontier attempts  ·  \(current.frontierAttempts) of \(limit)")
-                }
             }
             openRows[session.id] = update
             update(session)

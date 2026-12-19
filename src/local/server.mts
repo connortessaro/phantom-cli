@@ -29,12 +29,12 @@ export type LocalServerOptions = {
   connected?: { blocked(): string | null; reserveFrontier(): boolean };
   blocked?: () => string | null;
   pendingChanged?: (count: number) => void;
-  policyDenied?: () => void;
+  policyDenied?: (message: string) => void;
   config: LocalConfig;
   keys: Record<string, string>;
   endpoints: Record<string, string>;
   picker: Picker;
-  record?: (record: RequestRecord) => void;
+  record?: (record: RequestRecord, actualTier: Tier) => void;
   warn: (line: string) => void;
   takeSaveProblems?: () => string[];
   targetReadsImages?: (target: Target) => Promise<ReadsImages>;
@@ -346,7 +346,7 @@ export async function startLocalServer(opts: LocalServerOptions): Promise<LocalS
       res.end(format ? format.error(status, JSON.stringify(reply)) : JSON.stringify(reply));
     };
     const refusePolicy = (code: string, message: string) => {
-      opts.policyDenied?.();
+      opts.policyDenied?.(message);
       if (format !== RESPONSES) return refuse(403, code, message);
       res.writeHead(400, { 'content-type': 'text/plain; charset=utf-8' });
       res.end(message);
@@ -427,7 +427,7 @@ export async function startLocalServer(opts: LocalServerOptions): Promise<LocalS
         tokens: end.tokens,
         signals: signalsOf(body.messages, body.tools),
       };
-      opts.record?.(record);
+      opts.record?.(record, tier);
       opts.trace?.({ record, tiers: config.tiers, request: body, received: { sse: received.sse, text: received.parts.join('') } });
     };
     const noAnswer = (outcome: Outcome) => ({ status: null, outcome, firstByte: null, tokens: null });
