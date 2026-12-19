@@ -1,5 +1,6 @@
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { render } from 'ink-testing-library';
+import { stripVTControlCharacters } from 'node:util';
 import { run } from '../../src/cli/run.mts';
 import type { RunCommand } from '../../src/core/helpers.mts';
 import { writeSecret } from '../../src/core/secrets.mts';
@@ -15,7 +16,8 @@ import { requestRecord } from '../helpers/request-record.ts';
 import { rememberAgentRun } from '../../src/agents/last-run.mts';
 import { saveCredentials } from '../../src/chatgpt/session.mts';
 import { SENSITIVITY_HELP } from '../../src/workspace/routing.tsx';
-import { Workspace, type WorkspaceEnd } from '../../src/workspace/workspace.tsx';
+import { tooSmall } from '../../src/workspace/layout.mts';
+import { Workspace, tooSmallText, type WorkspaceEnd } from '../../src/workspace/workspace.tsx';
 import { cleanDirs, cli, tenv, type Env } from '../helpers/env.ts';
 import { ZAI_PLAN, modelsDevCatalog, saveCatalog } from '../helpers/catalog.ts';
 import { GATEWAY_LIST } from '../helpers/gateway-models.ts';
@@ -55,13 +57,24 @@ function openApp(env: Env, answer: (...args: Parameters<RunCommand>) => number |
       await settle();
     }
   };
+  const frame = () => app.lastFrame() ?? '';
   const resize = async (columns: number, rows: number) => {
+    await vi.waitFor(() => expect(app.stdout.listenerCount('resize')).toBeGreaterThan(0));
     Object.defineProperty(app.stdout, 'columns', { value: columns, configurable: true });
     Object.defineProperty(app.stdout, 'rows', { value: rows, configurable: true });
     app.stdout.emit('resize');
-    await settle();
+    await vi.waitFor(() => {
+      const rendered = stripVTControlCharacters(frame());
+      if (tooSmall({ columns, rows })) {
+        expect(rendered.replace(/\s+/g, ' ')).toContain(tooSmallText('to use phantom'));
+      } else {
+        const lines = rendered.split('\n');
+        expect(lines).toHaveLength(rows);
+        expect(lines[1].trim()).toBe('─'.repeat(columns - 4));
+      }
+    });
   };
-  return { ran, ends, type, resize, app, frame: () => app.lastFrame() ?? '' };
+  return { ran, ends, type, resize, app, frame };
 }
 
 afterEach(cleanDirs);
@@ -501,10 +514,10 @@ describe('the workspace as the terminal and saved state change', () => {
     const w = openApp(plansEnv({}, SAVED_KEYS));
     await w.type('tab', 'down', 'down', 'enter', 'right', 'right');
     await w.resize(70, 24);
-    await vi.waitFor(() => expect(w.frame()).toMatch(/ACCOUNT +STATE +FROM +USED FOR/));
+    expect(w.frame()).toMatch(/ACCOUNT +STATE +FROM +USED FOR/);
     expect(w.frame()).toContain('Remove (x)');
     await w.resize(190, 56);
-    await vi.waitFor(() => expect(w.frame()).toContain('ROUTING NOW'));
+    expect(w.frame()).toContain('ROUTING NOW');
     await w.type('enter');
     expect(w.frame()).toMatch(/REMOVE THE KEY FOR.*GATEWAY/);
     await w.type('right', 'left', 'enter');
