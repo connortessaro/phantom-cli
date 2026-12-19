@@ -163,7 +163,7 @@ export function commandDone(state: WorkspaceState, data: WorkspaceData, result: 
   const shortStatus = saved.length ? `Saved ${inWords(saved.map((row) => SETTING_SAVED_NAMES[row] ?? row))}` : headline.length <= 28 ? headline : 'Done';
   const unlisted = result.code === 0 ? unlistedTiers(state.models, result.argv) : [];
   const transientStatus: TransientStatus | null =
-    result.code !== 0
+    result.code !== 0 || state.tab === 'overview'
       ? null
       : unlisted.length
         ? { text: `! Saved, ${unlisted.map((row) => TIER_ROW_NAMES[row]).join(' and ')} model not in list`, tone: 'warn' }

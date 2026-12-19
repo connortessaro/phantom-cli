@@ -41,14 +41,25 @@ Build succeeds | standard | dimensions | hold 0
 
 ## The workspace
 
-`phantom` opens a workspace with four tabs. Move between them with ← and →; press `?` for help and `q` to quit.
+`phantom` opens on **OVERVIEW**. Use Tab or the arrow keys to change tabs. Press `?` for help and `q` to quit.
 
+- **OVERVIEW** displays routing status and active sessions. Press Enter to review a folder connection or `o` to turn routing on or off. The macOS binary also opens a menu bar monitor.
 - **AGENT**: start an agent, and see both tiers and the last 24 hours of requests.
 - **PROVIDERS**: connect and remove accounts. `✓` means PHANTOM found that account's key on this computer.
 - **SETTINGS**: the model for each tier, **Sensitivity** (how soon a task moves up to Frontier: balanced, conservative or strict), the local request log, and Improve AI model.
 - **REPORT**: requests per hour over 24 hours, or per day over 7 or 30 days, with the split between tiers and the tokens and latency for each model.
 
 `phantom settings` opens the workspace on SETTINGS.
+
+## Use your usual agent command
+
+From the folder you want to connect, run `phantom` and press Enter on **OVERVIEW**, or run `phantom connect codex`. Review the folder, both models, and where PHANTOM sends requests.
+
+After approving, run `eval "$(phantom shell)"` in your Bash or Zsh terminal. Then launch your agent from that folder as usual. The shell helper leaves existing aliases and functions in place. Run `phantom status --local --json` to check whether PHANTOM has observed any requests.
+
+Use `phantom connect codex --frontier-limit 0` to block Frontier model calls for that connection. Set a whole number for a per-launch attempt cap. The cap counts retries. Omit the option to keep a saved cap, or choose `unlimited` to remove it.
+
+`phantom off` blocks new routed requests and lets model calls already underway finish. New shell launches go directly to the agent. Run `phantom on` to restore your approved connections, or `phantom disconnect codex` to remove approval for Codex in the current folder.
 
 ## Routing
 
@@ -66,7 +77,7 @@ phantom claude -- -p "explain this repo"
 
 | Command | What it does |
 | --- | --- |
-| `phantom` | Open the workspace on AGENT |
+| `phantom` | Open the workspace on OVERVIEW |
 | `phantom pi`, `opencode`, `claude`, `codex` | Start that agent with routing |
 | `phantom settings` | Open the workspace on SETTINGS |
 | `phantom settings --standard <account>:<model>` | Set a tier from a script, for example `--standard zai:glm-5.4`. `--frontier` sets the other tier |
@@ -76,7 +87,8 @@ phantom claude -- -p "explain this repo"
 | `phantom report [--since 1h\|1d\|7d\|<date>]` | Sum up the saved requests by tier, model and reason |
 | `phantom replay` | Run saved traces through the tier decision again, to see how other settings would route them |
 | `phantom doctor` | Check this computer's setup |
-| `phantom status` | Check whether PHANTOM is up |
+| `phantom status` | Check whether the hosted PHANTOM service is up |
+| `phantom status --local` | Show routing mode, sessions and this folder's approvals |
 | `phantom bug`, `phantom feedback` | Report a bug, or send anything else to the PHANTOM team |
 | `phantom docs` | Open the documentation |
 

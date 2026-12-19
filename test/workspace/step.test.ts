@@ -22,7 +22,7 @@ import { INSTALLED, PLANS, SAVED_KEYS, opened, plansEnv, press, type Press } fro
 
 afterEach(cleanDirs);
 
-const ran = (effects: Effect[]) => effects.filter((e) => e.type === 'run' || e.type === 'run-with-input' || e.type === 'start-oauth' || e.type === 'hand-back');
+const ran = (effects: Effect[]) => effects.filter((e) => e.type === 'run' || e.type === 'run-with-input' || e.type === 'start-oauth');
 const providers = (...keys: Press[]): Press[] => ['tab', ...keys];
 const settings = (...keys: Press[]): Press[] => ['tab', 'tab', ...keys];
 const reportTab = (...keys: Press[]): Press[] => ['tab', 'tab', 'tab', 'down', ...keys];
@@ -33,16 +33,17 @@ const signedIn = (state: WorkspaceState): WorkspaceState => ({
 });
 
 describe('the workspace reducer: 3-layer navigation & leaving', () => {
-  it('Tab and Shift+Tab walk the 4 tabs cleanly, Esc returns to Agent and never exits, q quits', () => {
+  it('Tab and Shift+Tab walk all 5 tabs cleanly, Esc returns to Agent and never exits, q quits', () => {
     const env = plansEnv();
     const visited = [];
     let state = opened(env);
-    for (let k = 0; k < 4; k++) {
+    for (let k = 0; k < 5; k++) {
       state = step(state, { key: 'tab' }).state;
       visited.push(state.tab);
     }
-    expect(visited).toEqual(['providers', 'settings', 'report', 'agent']);
-    expect(press(opened(env), ['shift-tab']).state.tab).toBe('report');
+    expect(visited).toEqual(['providers', 'settings', 'report', 'overview', 'agent']);
+    expect(press(opened(env), ['shift-tab']).state.tab).toBe('overview');
+    expect(press(opened(env), ['shift-tab', 'shift-tab']).state.tab).toBe('report');
 
     expect(press(opened(env), ['escape']).effects).toEqual([]);
     expect(press(opened(env), ['tab', 'tab', 'escape']).state.tab).toBe('agent');
@@ -55,9 +56,9 @@ describe('the workspace reducer: 3-layer navigation & leaving', () => {
     const start = opened(plansEnv());
     expect(press(start, ['right']).state.tab).toBe('providers');
     expect(press(start, ['right', 'right']).state.tab).toBe('settings');
-    expect(press(start, ['left']).state.tab).toBe('report');
-    expect(press(start, ['right', 'right', 'right', 'right']).state.tab).toBe('agent');
-    expect(press(start, ['left', 'down', 'right', 'up', 'left']).state.tab).toBe('settings');
+    expect(press(start, ['left', 'left']).state.tab).toBe('report');
+    expect(press(start, ['right', 'right', 'right', 'right', 'right']).state.tab).toBe('agent');
+    expect(press(start, ['left', 'left', 'down', 'right', 'up', 'left']).state.tab).toBe('settings');
   });
 
   it('Ctrl+C leaves with 130 from anywhere, even while a command runs', () => {
@@ -93,6 +94,23 @@ describe('the workspace reducer: 3-layer navigation & leaving', () => {
     const env = plansEnv();
     expect(press(opened(env), [{ text: 'r' }]).effects).toEqual([{ type: 'reload' }]);
     expect(press(opened(env), providers({ text: '/' }, { text: 'r' })).effects).toEqual([]);
+  });
+});
+
+describe('the workspace reducer: Overview', () => {
+  it('uses the same routing actions as the CLI', () => {
+    const data = readWorkspace(plansEnv(), INSTALLED);
+    const state = startState(data, { columns: 80, rows: 24 }, 'overview');
+    expect(step(state, { text: 'p' }).effect).toEqual({ type: 'run', argv: ['pause', '--table'] });
+    expect(step(state, { text: 'o' }).effect).toEqual({ type: 'run', argv: ['off', '--table'] });
+    const paused = withData(state, { ...data, live: { ...data.live, mode: 'paused', paused: true } });
+    expect(step(paused, { text: 'p' }).effect).toEqual({ type: 'run', argv: ['resume', '--table'] });
+    const off = withData(state, { ...data, live: { ...data.live, mode: 'off' } });
+    expect(step(off, { text: 'o' }).effect).toEqual({ type: 'run', argv: ['on', '--table'] });
+    expect(step(off, { text: 'p' }).effect).toEqual({ type: 'none' });
+    const agent = step(off, { key: 'tab' }).state;
+    expect(hintText(agent)).toContain('↵ overview');
+    expect(step(agent, { key: 'enter' }).state.tab).toBe('overview');
   });
 });
 

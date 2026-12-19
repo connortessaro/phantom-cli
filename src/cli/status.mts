@@ -1,6 +1,9 @@
 import { CliError } from '../core/errors.mts';
 import { out, type CommandInput } from '../core/helpers.mts';
 import { apiBase, apiError, explainNetworkError, fetchAnswer, type Answer } from '../core/request.mts';
+import { colorOn, paint } from '../core/style.mts';
+import { activityText, localActivity } from '../bridge/live.mts';
+import { folderConnections } from '../bridge/connection.mts';
 
 const STATUS_TIMEOUT_MS = 10_000;
 
@@ -42,6 +45,15 @@ function commitIn(answer: Answer): string | null {
 export const shortCommit = (commit: string) => commit.slice(0, 7);
 
 export async function statusCommand(input: CommandInput): Promise<number> {
+  if (input.flags.local) {
+    const activity = localActivity(input.env);
+    const { approvedHere, needsReview } = folderConnections(input.env);
+    const scope = 'Enabled here · ' + (approvedHere.join(', ') || 'none');
+    const review = needsReview.length ? '\n  Review again · ' + needsReview.join(', ') : '';
+    const p = paint(input.env, colorOn(input.env, input.io.stdoutIsTTY));
+    out({ ...activity, enabled_here: approvedHere, needs_review_here: needsReview }, input.table, () => activityText(activity, p) + '\n  ' + scope + review, input.io.stdout);
+    return 0;
+  }
   const service = await checkService(input.baseUrl, STATUS_TIMEOUT_MS);
   const line = service.up ? `PHANTOM is up${service.commit ? ` (commit ${shortCommit(service.commit)})` : ''}` : service.reason;
   out(service, input.table, () => line, input.io.stdout);

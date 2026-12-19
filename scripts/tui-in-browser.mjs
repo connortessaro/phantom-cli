@@ -29,6 +29,7 @@ export function childEnvironment({ executablePath, homeDirectory, stateDirectory
     COLORTERM: "truecolor",
     PHANTOM_STATE_DIR: stateDirectory,
     PHANTOM_KEYCHAIN: "0",
+    DO_NOT_TRACK: "1",
     PHANTOM_CATALOG_URL: "off",
   };
 }

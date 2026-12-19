@@ -1,3 +1,5 @@
+import type { trackSession } from '../bridge/live.mts';
+import { routingBlock } from '../bridge/mode.mts';
 import { existsSync } from 'node:fs';
 import { phantomKeySource, savedPhantomKey, type PhantomKeySource } from '../agents/phantom-key.mts';
 import { loadCatalog, refreshCatalog, refreshCatalogInBackground, type Catalog } from '../catalog/catalog.mts';
@@ -18,7 +20,7 @@ import { imageReaderFor, imageReadersFor, listModels, type ModelList } from './m
 import { SETTING_FLAGS, configFromFlags } from './tiers.mts';
 import { parseSince, readRequestLog, reportText, summarize } from './report.mts';
 import { requestLog, requestLogPaths, type RequestRecord } from './request-log.mts';
-import { startLocalServer } from './server.mts';
+import { startLocalServer, type LocalServerOptions } from './server.mts';
 import { doNotTrack, readSharingStartedAt, recordSharingStarted, sharedTracesCommand } from './improve-ai-model.mts';
 import { secretValuesToScrub, traceUploader, type TraceUploader } from './trace-upload.mts';
 import { traceLog, tracesFolder, tracesSize } from './traces.mts';
@@ -167,7 +169,14 @@ type Router = {
   close(): Promise<void>;
 };
 
+export type ConnectedSession = NonNullable<LocalServerOptions['connected']> & {
+  project: string;
+  verify(config: LocalConfig, catalog: Catalog): void;
+};
+
 export async function startRouter(opts: {
+  connected?: ConnectedSession;
+  activity?: ReturnType<typeof trackSession>;
   env: Env;
   token: string;
   notify: (line: string) => void;
@@ -177,8 +186,10 @@ export async function startRouter(opts: {
 }): Promise<Router> {
   const { env, notify, warn } = opts;
   const config = readLocalConfig(env);
+  const catalog = loadCatalog(env);
+  opts.connected?.verify(config, catalog);
   const inUse = accountsInUse(config);
-  const endpoints = keyTargetEndpoints(env, config, loadCatalog(env), notify);
+  const endpoints = keyTargetEndpoints(env, config, catalog, notify);
   const keys: Record<string, string> = {};
   const missing: string[] = [];
   for (const name of inUse) {
@@ -208,7 +219,8 @@ export async function startRouter(opts: {
     return lines;
   };
   const phantomKey = phantomKeySource(env);
-  const askForTier = askPhantomForTier(phantomKey, apiBase(env.PHANTOM_BASE_URL));
+  const blocked = () => opts.connected?.blocked() ?? routingBlock(env);
+  const askForTier = askPhantomForTier(phantomKey, apiBase(env.PHANTOM_BASE_URL), blocked);
   const readImages = imageReaderFor(config.accounts, env);
   const requests = config.log ? requestLog({ env, warn: warnSave }) : null;
   const uploader = sharingUploader(env, config, { phantomKey, accountKeys: keys, relayToken: opts.token, notify, warn: opts.warnAfterRun });
@@ -216,11 +228,16 @@ export async function startRouter(opts: {
   const record = (r: RequestRecord) => {
     requests?.write(r);
     opts.onRequest?.(r);
+    opts.activity?.record(r);
   };
   const stopCatalogRefresh = refreshCatalogInBackground(env);
   let server;
   try {
     server = await startLocalServer({
+      connected: opts.connected,
+      blocked,
+      pendingChanged: opts.activity?.pending,
+      policyDenied: opts.activity?.deny,
       config,
       keys,
       endpoints,

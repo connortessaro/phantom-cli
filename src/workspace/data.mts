@@ -1,3 +1,5 @@
+import { folderConnections } from '../bridge/connection.mts';
+import { localActivity, type Activity } from '../bridge/live.mts';
 import type { Env } from '../core/state.mts';
 import { keychainOn } from '../core/secrets.mts';
 import { AGENTS, ROUTES_HERE, onPath, type Agent } from '../agents/command.mts';
@@ -51,7 +53,19 @@ export type ConnectableProvider = {
   host: string | null;
 };
 
+export type WorkspaceActivity = Activity & ReturnType<typeof folderConnections> & { approvalsUnavailable: boolean };
+
+export function readWorkspaceActivity(env: Env): WorkspaceActivity {
+  const activity = localActivity(env);
+  try {
+    return { ...activity, ...folderConnections(env), approvalsUnavailable: false };
+  } catch {
+    return { ...activity, approvedHere: [], needsReview: [], approvalsUnavailable: true };
+  }
+}
+
 export type WorkspaceData = {
+  live: WorkspaceActivity;
   saved: Record<TierRow, string>;
   localLog: boolean;
   configured: boolean;
@@ -184,6 +198,7 @@ export function readWorkspace(env: Env, installed: (bin: string) => boolean = on
   const last = readLastAgentRun(env);
   const lastRun = last && now >= last.startedAt.getTime() ? { agent: last.agent, ago: formatAge(now - last.startedAt.getTime()) } : null;
   return {
+    live: readWorkspaceActivity(env),
     saved: savedRows(config),
     localLog: config.log,
     configured: settings.config !== null,

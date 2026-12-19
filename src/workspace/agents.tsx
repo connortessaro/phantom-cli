@@ -41,7 +41,7 @@ function AgentLauncher({ data, focused, width, setup }: { data: WorkspaceData; f
       {ordered.map((agent, index) => {
         const selected = agent.agent === focused;
         const lastUsed = data.lastRun?.agent === agent.agent ? `last used ${data.lastRun.ago}` : '';
-        const action = !agent.installed ? 'Not installed' : setup ? 'Set up' : 'Start';
+        const action = !agent.installed ? 'Not installed' : setup ? 'Set up' : data.live.mode === 'on' ? 'Start' : 'Overview';
         return (
           <Box key={agent.agent} backgroundColor={selected ? 'selected' : undefined} justifyContent="space-between" width={width}>
             <Text>

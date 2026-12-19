@@ -32,7 +32,7 @@ function agentRows(state: Shared): AgentFocus[] {
 const sameRow = (a: AgentFocus, b: AgentFocus) => (a.at === 'agent' && b.at === 'agent' ? a.agent === b.agent : a.at === b.at);
 
 /** Set up: Providers while local.json does not read or no provider is ready, else Settings. */
-function openSetup(state: Shared): Step {
+export function openSetup(state: Shared): Step {
   if (state.data.problem) return { state: { ...state, tab: 'providers', focus: PROVIDERS_TAB.firstFocus(state) }, effect: NONE };
   if (state.data.providers.some((provider) => provider.state.ready)) return { state: { ...state, tab: 'settings', focus: SETTINGS_TAB.firstFocus(state) }, effect: NONE };
   return openAddProvider({ ...state, providerFilter: '' });
@@ -43,6 +43,7 @@ function enterOn(state: AgentState, focus: AgentFocus): Step {
   if (focus.at === 'set-up') return openSetup(state);
   const row = state.data.agents.find((candidate): candidate is StartableAgentRow => candidate.starts && candidate.agent === focus.agent);
   if (!row?.installed) return { state, effect: NONE };
+  if (row.routesHere && state.data.live.mode !== 'on') return { state: { ...state, tab: 'overview', focus: { at: 'sessions', top: 0 } }, effect: NONE };
   return row.routesHere ? { state, effect: { type: 'start-agent', agent: row.agent } } : openSetup({ ...state, preferredAgent: row.agent });
 }
 
@@ -63,6 +64,7 @@ function hint(state: AgentState, focus: AgentFocus): string {
   const row = state.data.agents.find((candidate) => candidate.agent === focus.agent);
   if (!row?.installed) return '↑↓ move  not installed  ←→ tabs  ? help  q quit';
   if (!state.data.configured) return '↑↓ move  ↵ set up  ←→ tabs  ? help  q quit';
+  if (state.data.live.mode !== 'on') return '↑↓ move  ↵ overview  ←→ tabs  ? help  q quit';
   return '↑↓ move  ↵ start  1-4 start  ←→ tabs  ? help  q quit';
 }
 

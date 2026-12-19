@@ -23,7 +23,7 @@ const HELP_GROUPS: Array<{ heading: string; rows: HelpRow[] }> = [
   {
     heading: 'START',
     rows: [
-      { command: 'phantom', about: 'pick an agent' },
+      { command: 'phantom', about: 'open the routing dashboard' },
       { command: 'phantom pi', about: 'start pi with routing' },
       { command: 'phantom claude', about: 'start Claude Code with routing' },
       { command: 'phantom codex', about: 'start Codex with routing' },
@@ -33,6 +33,13 @@ const HELP_GROUPS: Array<{ heading: string; rows: HelpRow[] }> = [
   {
     heading: 'SET UP',
     rows: [
+      { command: 'phantom connect', about: 'detect providers or pair an agent here' },
+      { command: 'phantom shell', about: 'print the Bash and Zsh integration' },
+      { command: 'phantom on', about: 'turn routing on' },
+      { command: 'phantom off', about: 'stop routing on this computer' },
+      { command: 'phantom disconnect', about: 'unlink an agent here' },
+      { command: 'phantom pause', about: 'pause routing' },
+      { command: 'phantom resume', about: 'resume routing' },
       { command: 'phantom settings', about: 'accounts, tiers and agents' },
       { command: 'phantom settings key set <account>', about: 'save a key, in the Keychain on a Mac' },
     ],
@@ -43,6 +50,7 @@ const HELP_GROUPS: Array<{ heading: string; rows: HelpRow[] }> = [
       { command: 'phantom report', about: 'what routing did', aside: '--since 7d' },
       { command: 'phantom replay', about: 'rerun traced requests through the router' },
       { command: 'phantom doctor', about: 'check this computer' },
+      { command: 'phantom status --local', about: 'see routing mode and live sessions' },
       { command: 'phantom status', about: 'whether PHANTOM is up' },
     ],
   },

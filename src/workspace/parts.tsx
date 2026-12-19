@@ -19,6 +19,8 @@ const KEY_NAMES = new Set([
   'space',
   'r',
   'q',
+  'o',
+  'p',
   'a',
   'm',
   'f',

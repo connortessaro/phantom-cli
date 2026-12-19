@@ -1,9 +1,10 @@
+import type { ConnectionReview } from '../bridge/connection.mts';
 import type { Agent } from '../agents/command.mts';
 import type { ConnectableProvider, ModelOptions, UsageDays, WorkspaceData } from './data.mts';
 import type { Size } from './layout.mts';
 import type { PickerFocus } from './picker.mts';
 
-export const TAB_ORDER = ['agent', 'providers', 'settings', 'report'] as const;
+export const TAB_ORDER = ['overview', 'agent', 'providers', 'settings', 'report'] as const;
 export type Tab = (typeof TAB_ORDER)[number];
 
 export const SETTINGS_ROWS = ['standard', 'frontier', 'sensitivity', 'log', 'improve-ai-model'] as const;
@@ -41,7 +42,12 @@ export type SettingsFocus = { at: 'setting'; row: SettingsRow } | (PickerFocus &
 
 export type ReportFocus = { at: 'tab-bar' } | { at: 'range' } | { at: 'lines'; top: number };
 
-export type TabFocus = { agent: AgentFocus; providers: ProvidersFocus; settings: SettingsFocus; report: ReportFocus };
+export type OverviewFocus =
+  | { at: 'sessions'; top: number }
+  | { at: 'connect-agent'; agent: Agent }
+  | { at: 'review-connection'; review: ConnectionReview; highlighted: DialogButton };
+
+export type TabFocus = { overview: OverviewFocus; agent: AgentFocus; providers: ProvidersFocus; settings: SettingsFocus; report: ReportFocus };
 
 /** The keyboard help over a tab, and the focus it gives back when it closes. */
 export type Help<F> = { at: 'help'; backTo: F };
@@ -82,7 +88,8 @@ export type Effect =
   | { type: 'run-with-input'; argv: string[]; input: string }
   | { type: 'start-oauth'; account: string; label: string }
   | { type: 'cancel-oauth' }
-  | { type: 'hand-back'; argv: string[] }
+  | { type: 'review-connection'; agent: Agent }
+  | { type: 'approve-connection'; review: ConnectionReview }
   | { type: 'start-agent'; agent: Agent }
   | { type: 'load-models' }
   | { type: 'reload' }

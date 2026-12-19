@@ -8,11 +8,13 @@ import { resolveKey, savedKeyPath } from '../../src/local/keys.mts';
 import { requestLog, requestLogPaths } from '../../src/local/request-log.mts';
 import { mkdirSync } from 'node:fs';
 import { wordmark } from '../../src/core/brand.mts';
+import { trackSession } from '../../src/bridge/live.mts';
+import { requestRecord } from '../helpers/request-record.ts';
 import { rememberAgentRun } from '../../src/agents/last-run.mts';
 import { saveCredentials } from '../../src/chatgpt/session.mts';
 import { SENSITIVITY_HELP } from '../../src/workspace/routing.tsx';
 import { Workspace, type WorkspaceEnd } from '../../src/workspace/workspace.tsx';
-import { cleanDirs, tenv, type Env } from '../helpers/env.ts';
+import { cleanDirs, cli, tenv, type Env } from '../helpers/env.ts';
 import { ZAI_PLAN, modelsDevCatalog, saveCatalog } from '../helpers/catalog.ts';
 import { GATEWAY_LIST } from '../helpers/gateway-models.ts';
 import { INSTALLED, PLANS, SAVED_KEYS, plansEnv } from './helpers.ts';
@@ -105,6 +107,73 @@ describe('the unified TUI app: Agent, Help, and Navigation', () => {
     const w = openApp(plansEnv());
     await w.type('down', 'down', 'enter');
     expect(w.ends).toEqual([{ type: 'agent', agent: 'claude' }]);
+  });
+});
+
+describe('the unified TUI app: Overview', () => {
+  it('offers setup from the credentials PHANTOM finds without showing their values', async () => {
+    const key = 'fake-provider-placeholder-secret';
+    const w = openApp(tenv({ OPENAI_API_KEY: key, NO_COLOR: '1' }));
+    await w.type('shift-tab');
+    expect(w.frame()).toContain('Provider access found');
+    expect(w.frame()).toContain('Set up routing');
+    expect(w.frame()).not.toContain(key);
+    await w.type('enter');
+    expect(w.frame()).toContain('STANDARD');
+    expect(w.frame()).toContain('FRONTIER');
+    expect(w.ran).toEqual([]);
+  });
+
+  it('reviews the folder route with Cancel focused, then approves it for the CLI to read', async () => {
+    const env = plansEnv();
+    const w = openApp(env);
+    await w.resize(60, 16);
+    await w.type('shift-tab', 'enter');
+    expect(w.frame()).toContain('Connect an agent');
+    await w.type('down', 'enter');
+    expect(w.frame()).toContain('Connect Claude Code');
+    expect(w.frame()).toContain('tool results');
+    expect(w.frame()).toContain('Both models may incur charges.');
+    expect(w.frame()).toContain('[ Connect Claude Code ]');
+    await w.type('enter');
+    expect((await cli(['status', '--local'], env)).json().enabled_here).toEqual([]);
+    await w.type('enter', 'right', 'enter');
+    expect(w.frame()).toContain('Approved here');
+    expect(w.frame()).toContain('eval "$(phantom shell)"');
+    expect((await cli(['status', '--local'], env)).json().enabled_here).toEqual(['claude']);
+  });
+
+  it('keeps the current session visible in the smallest window and shares the CLI routing mode', async () => {
+    const env = plansEnv();
+    const codex = trackSession(env, 'codex', '/fixtures/calendar', () => true, () => {}, undefined, 3);
+    const claude = trackSession(env, 'claude', '/fixtures/billing', () => true, () => {});
+    try {
+      codex.pending(1);
+      claude.record(requestRecord({ model: 'Demo Flash', reason: 'router:dimensions' }));
+      const w = openApp(env, async (argv) => (await cli(argv, env)).code);
+      await w.resize(60, 16);
+      await w.type('shift-tab');
+      expect(w.frame()).toContain('1 in flight');
+      expect(w.frame()).toContain('1–1 of 2');
+      const first = w.frame();
+      await w.type('down');
+      expect(w.frame()).toContain('2–2 of 2');
+      expect(first + w.frame()).toContain('Routing 1 request');
+      expect(first + w.frame()).toContain('Demo Flash');
+      await w.type({ text: 'p' });
+      expect(w.frame()).toContain('PAUSED');
+      await w.type({ text: 'o' });
+      expect(w.frame()).toContain('OFF');
+      expect(codex.blocked()).toContain('PHANTOM is off');
+      await w.type({ text: 'o' });
+      expect(w.frame()).toContain('ROUTING');
+      expect(codex.blocked()).toBeNull();
+      await w.type({ text: 'q' });
+      expect(w.ends).toEqual([{ type: 'exit', code: 0 }]);
+    } finally {
+      codex.close();
+      claude.close();
+    }
   });
 });
 

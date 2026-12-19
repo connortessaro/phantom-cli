@@ -5,6 +5,7 @@ import { feedbackCommand } from './feedback.mts';
 import { replayCommand, reportCommand, settingsCommand } from '../local/command.mts';
 import { doctorCommand } from './doctor.mts';
 import { docsCommand } from './docs.mts';
+import { connectionCommand, routingModeCommand, shellCommand } from '../bridge/connection.mts';
 import { statusCommand } from './status.mts';
 
 const { defaultSetting, retentionDays } = CLAIMS.improveAiModel;
@@ -18,6 +19,7 @@ export type CommandFlags = { kind: 'checked'; names: readonly string[] } | { kin
 export type CommandDefinition = {
   name: string;
   otherNames?: readonly string[];
+  skipTelemetry?: boolean;
   handler: (input: CommandInput) => Promise<number>;
   help: string;
   flags: CommandFlags;
@@ -26,6 +28,32 @@ export type CommandDefinition = {
 const AGENTS_IN_HELP: readonly Agent[] = ['pi', 'opencode', 'codex', 'claude'];
 
 export const COMMANDS: readonly CommandDefinition[] = [
+  { name: 'connect', handler: connectionCommand, skipTelemetry: true, flags: { kind: 'checked', names: ['confirm', 'frontier-limit'] },
+    help: `  connect                           detect provider variables without sending keys
+  connect <agent> [--confirm] [--frontier-limit N|unlimited]
+                                    review the launch folder, models and sharing
+                                    settings. --confirm enables this folder.
+                                    --frontier-limit caps Frontier attempts per
+                                    launch, including retries. Zero blocks Frontier.
+                                    Omit it to keep a previous limit.
+                                    Run eval "$(phantom shell)" in Bash or Zsh.
+                                    Launch from this folder to use PHANTOM.
+                                    This does not restrict files the agent can read.` },
+  { name: 'disconnect', handler: connectionCommand, skipTelemetry: true, flags: { kind: 'checked', names: [] },
+    help: '  disconnect <agent>                unlink this folder and block new requests' },
+  { name: 'shell', handler: shellCommand, skipTelemetry: true, flags: { kind: 'checked', names: [] },
+    help: `  eval "$(phantom shell)"            enable connected agents in Bash or Zsh.
+                                    Add that line to your shell profile to keep it.
+                                    Existing aliases and functions take precedence.
+                                    Use command codex for a direct launch.` },
+  { name: 'on', handler: routingModeCommand, skipTelemetry: true, flags: { kind: 'checked', names: [] },
+    help: '  on                                turn PHANTOM routing on' },
+  { name: 'off', handler: routingModeCommand, skipTelemetry: true, flags: { kind: 'checked', names: [] },
+    help: '  off                               stop new routed requests and launch shell agents directly' },
+  { name: 'pause', handler: routingModeCommand, skipTelemetry: true, flags: { kind: 'checked', names: [] },
+    help: '  pause                             temporarily block new routed requests' },
+  { name: 'resume', handler: routingModeCommand, skipTelemetry: true, flags: { kind: 'checked', names: [] },
+    help: '  resume                            resume paused routing' },
   ...AGENTS_IN_HELP.map((agent): CommandDefinition => ({ name: agent, handler: agentCommand, help: AGENTS[agent].help, flags: { kind: 'passed-to-agent' } })),
   {
     name: 'settings', otherNames: ['config'], handler: settingsCommand,
@@ -33,8 +61,8 @@ export const COMMANDS: readonly CommandDefinition[] = [
     help: `  settings                          the workspace, at a terminal, open on
                                     Settings (each tier's model, sensitivity,
                                     the request log and Improve AI model); its
-                                    other tabs are Agent, Providers (a key or
-                                    the ChatGPT sign-in) and Report. Each
+                                    other tabs are Overview, Agent, Providers
+                                    and Report. Each
                                     choice runs one of the commands below
 
   For scripts and agents:
@@ -150,8 +178,9 @@ export const COMMANDS: readonly CommandDefinition[] = [
   },
   {
     name: 'status', handler: statusCommand,
-    flags: { kind: 'checked', names: [] },
-    help: `  status                            ask PHANTOM whether it is up, with no key,
+    flags: { kind: 'checked', names: ['local'] },
+    help: `  status --local                    show routing mode and sessions on this computer
+  status                            ask PHANTOM whether it is up, with no key,
                                     and print one line: up with its commit, or
                                     why not. Exits 1 when it is down or can't
                                     be reached`,

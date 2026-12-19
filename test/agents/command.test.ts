@@ -16,6 +16,8 @@ import { requestLogPaths } from '../../src/local/request-log.mts';
 import { readLastAgentRun } from '../../src/agents/last-run.mts';
 import { responsesResult, sseEvents } from '../helpers/agent-answers.ts';
 
+vi.mock('../../src/bridge/codex-check.mts', () => ({ checkCodex: async () => '0.179.0' }));
+
 const agent = vi.hoisted(() => ({
   calls: [] as Array<{ bin: string; args: string[]; env: Record<string, string | undefined> }>,
   behave: undefined as undefined | ((call: { bin: string; args: string[]; env: Record<string, string | undefined> }) => Promise<number | { signal: string }>),
@@ -131,6 +133,224 @@ describe('agents/command', () => {
     vi.clearAllMocks();
   });
 
+  it('lets a person inspect, cancel, and confirm a connection from the terminal', async () => {
+    const env = localEnv();
+    const terminal = { isTTY: true, stdoutIsTTY: true };
+    for (const keys of [['down', 'return'], ['escape']]) {
+      const result = await cli(['connect', 'claude'], env, { ...terminal, keys });
+      expect(result.err).toContain('Connect Claude Code here?');
+      expect((await cli(['status', '--local'], env)).json().enabled_here).toEqual([]);
+    }
+    const result = await cli(['connect', 'claude'], env, { ...terminal, keys: ['return'] });
+    expect(result.out).toContain('eval "$(phantom shell)"');
+    expect((await cli(['status', '--local'], env)).json().enabled_here).toEqual(['claude']);
+  });
+
+  it('a folder connection is opt-in, reversible, and bound to the selected accounts and routing site', async () => {
+    const e = localEnv();
+    const args = ['shell', 'codex', '--', 'exec', 'test'];
+    const enable = ['connect', 'codex', '--confirm'];
+    const status = async () => (await cli(['status', '--local'], e)).json();
+    const preview = await cli(['connect', 'codex'], e);
+    expect(preview.out).toContain('message history and tool results');
+    expect(preview.out).not.toContain(ZAI_KEY);
+    expect((await status()).enabled_here).toEqual([]);
+    expect((await cli(args, e)).code).toBe(0);
+    expect(agent.calls.pop()?.args).toEqual(['exec', 'test']);
+    for (let i = 0; i < 2; i++) expect((await cli(enable, e)).code).toBe(0);
+    expect((await status()).enabled_here).toEqual(['codex']);
+    const cwd = vi.spyOn(process, 'cwd').mockReturnValue(tmp('other-folder-'));
+    try {
+      expect((await status()).enabled_here).toEqual([]);
+      expect((await cli(args, e)).code).toBe(0);
+      expect(agent.calls.pop()?.args).toEqual(['exec', 'test']);
+    } finally {
+      cwd.mockRestore();
+    }
+    expect((await cli(args, { ...e, PHANTOM_BASE_URL: 'https://elsewhere.test' })).error().code).toBe('connection_changed');
+    for (const override of ['--cd', '-C/other', '--profile', '-c', '--config=abc', '--cloud', '--worktree']) {
+      expect((await cli([...args, override], e)).code).toBe(1);
+    }
+    expect((await cli(['shell', 'codex', '--', '--version'], e)).code).toBe(0);
+    expect(agent.calls.pop()?.args).toEqual(['--version']);
+    for (const cmd of ['pause', 'pause']) expect((await cli([cmd], e)).code).toBe(0);
+    expect((await cli(args, e)).error().code).toBe('routing_blocked');
+    for (const cmd of ['resume', 'resume']) expect((await cli([cmd], e)).code).toBe(0);
+    for (const cmd of ['off', 'off', 'resume']) {
+      expect((await cli([cmd, '--json'], e)).json()).toEqual({ mode: 'off' });
+    }
+    expect((await status()).mode).toBe('off');
+    expect((await status()).enabled_here).toEqual(['codex']);
+    expect((await cli(args, e)).code).toBe(0);
+    const direct = agent.calls.pop();
+    expect(direct?.args).toEqual(['exec', 'test']);
+    expect(direct?.env.PHANTOM_AGENT_TOKEN).toBeUndefined();
+    expect((await cli(['codex'], e)).error().code).toBe('routing_blocked');
+    for (const cmd of ['on', 'on']) expect((await cli([cmd], e)).json()).toEqual({ mode: 'on' });
+    expect((await status()).enabled_here).toEqual(['codex']);
+    writeFileSync(localConfigPath(e), JSON.stringify({ ...LOCAL, improveAiModel: true }));
+    expect((await cli(args, e)).error().code).toBe('connection_changed');
+    expect((await cli(['connect', 'codex'], e)).out).toContain('Improve AI model is on');
+    for (const cmd of ['disconnect', 'disconnect']) expect((await cli([cmd, 'codex'], e)).code).toBe(0);
+    expect((await status()).enabled_here).toEqual([]);
+    expect(agent.calls).toHaveLength(0);
+  });
+
+  it('checks the project OpenCode will open for a connected launch', async () => {
+    const env = localEnv();
+    const project = realpathSync(tmp('connected-project-'));
+    expect((await cli(['connect', 'opencode', '--confirm'], env)).code).toBe(0);
+    expect((await cli(['shell', 'opencode', '--', project], env)).error().code).toBe('opencode_config');
+    agent.answer = (q) => q.args[0] === 'session'
+      ? { stdout: JSON.stringify({ info: { location: { directory: project } } }) }
+      : cleanAnswer(q);
+    expect((await cli(['shell', 'opencode', '--', '--session', 'session-in-other-folder'], env)).error().code).toBe('opencode_config');
+    expect(agent.calls).toEqual([]);
+    expect((await cli(['shell', 'opencode', '--', '.'], env)).code).toBe(0);
+  });
+
+  it('counts a budget denial without claiming it came from an upstream provider', async () => {
+    const env = localEnv();
+    await cli(['connect', 'claude', '--frontier-limit', '0', '--confirm'], env);
+    const provider = stubFetch(() => json({ tier: 'frontier', reason: 'router:override' }));
+    let status: unknown;
+    agent.behave = async (call) => {
+      const result = await realFetch(call.env.ANTHROPIC_BASE_URL + '/v1/chat/completions', {
+        method: 'POST', headers: { authorization: 'Bearer ' + call.env.PHANTOM_AGENT_TOKEN }, body: JSON.stringify(BODY),
+      });
+      await result.text();
+      status = (await cli(['status', '--local'], env)).json();
+      return 0;
+    };
+    const run = await cli(['shell', 'claude', '--'], env);
+    expect(run.err).toContain('PHANTOM blocked 1 request');
+    expect(run.err).not.toContain('No requests observed');
+    expect(status).toMatchObject({ sessions: [{ failed: 1, completed: 0, frontierAttempts: 0 }] });
+    expect(provider.mock.calls.map(([url]) => url)).toEqual([BASE + '/tier']);
+  });
+
+  it('reserves Frontier attempts before concurrent provider calls and never exceeds the per-launch limit', async () => {
+    const env = localEnv();
+    const pair = ['connect', 'claude', '--frontier-limit', '1'];
+    expect((await cli(pair, env)).out).toContain('phantom connect claude --frontier-limit 1 --confirm');
+    expect((await cli([...pair, '--confirm'], env)).code).toBe(0);
+    expect((await cli(['connect', 'claude', '--frontier-limit=-1'], env)).error().code).toBe('connection_limit');
+    const fetch = stubFetch((url) => url === BASE + '/tier' ? json({ tier: 'frontier', reason: 'router:override' }) : json({ id: 'reply', choices: [{ message: { role: 'assistant', content: 'ok' } }] }));
+    const results: number[] = [];
+    agent.behave = async (call) => {
+      const send = async () => {
+        const res = await realFetch(call.env.ANTHROPIC_BASE_URL + '/v1/chat/completions', {
+          method: 'POST', headers: { authorization: 'Bearer ' + call.env.PHANTOM_AGENT_TOKEN }, body: JSON.stringify(BODY),
+        });
+        results.push(res.status);
+        await res.text();
+      };
+      await Promise.all([send(), send(), send()]);
+      return 0;
+    };
+    for (let i = 0; i < 2; i++) {
+      expect((await cli(['shell', 'claude', '--'], env)).code).toBe(0);
+      expect(results.sort()).toEqual([200, 403, 403]);
+      results.length = 0;
+    }
+    expect(fetch.mock.calls.filter(([url]) => String(url).includes('ai-gateway.vercel.sh'))).toHaveLength(2);
+  });
+
+  it('turns off a running explicit launch while allowing an already dispatched model call to finish', async () => {
+    const env = localEnv();
+    const dispatched = Promise.withResolvers<void>();
+    const finishCall = Promise.withResolvers<void>();
+    const provider = stubFetch(async (url) => {
+      if (url === BASE + '/tier') return json({ tier: 'standard', reason: 'router:dimensions' });
+      dispatched.resolve();
+      await finishCall.promise;
+      return json({ id: 'reply', choices: [{ message: { role: 'assistant', content: 'ok' } }] });
+    });
+    const result: Array<{ status: number; body: string }> = [];
+    agent.behave = async (call) => {
+      const request = async () => {
+        const res = await realFetch(call.env.OPENAI_BASE_URL + '/chat/completions', {
+          method: 'POST', headers: { authorization: 'Bearer ' + call.env.PHANTOM_AGENT_TOKEN }, body: JSON.stringify(BODY),
+        });
+        return { status: res.status, body: await res.text() };
+      };
+      const inFlight = request();
+      await dispatched.promise;
+      await cli(['off'], env);
+      result.push(await request());
+      finishCall.resolve();
+      result.push(await inFlight);
+      await cli(['on'], env);
+      result.push(await request());
+      return 0;
+    };
+    expect((await cli(['codex'], env)).code).toBe(0);
+    expect(result.map(({ status }) => status)).toEqual([403, 200, 200]);
+    expect(result[0].body).toContain('PHANTOM is off');
+    expect(provider).toHaveBeenCalledTimes(4);
+  });
+
+  it('answers paused Codex requests with a non-retryable error before sending any messages', async () => {
+    const env = localEnv();
+    await cli(['connect', 'codex', '--confirm'], env);
+    const upstream = accounts();
+    let response: Response | undefined;
+    agent.behave = async (call) => {
+      await cli(['pause'], env);
+      response = await realFetch(call.env.OPENAI_BASE_URL + '/responses', {
+        method: 'POST', headers: { authorization: 'Bearer ' + call.env.PHANTOM_AGENT_TOKEN }, body: '{}',
+      });
+      return 0;
+    };
+    expect((await cli(['shell', 'codex', '--'], env)).code).toBe(0);
+    expect(response?.status).toBe(400);
+    expect(await response?.text()).toBe('PHANTOM is paused. Run phantom resume before retrying.');
+    expect(upstream).not.toHaveBeenCalled();
+  });
+
+  it('an actual connected proxy counts only observed requests and honors revocation without fallback', async () => {
+    const e = localEnv();
+    const enable = ['connect', 'codex', '--confirm'];
+    expect((await cli(enable, e)).code).toBe(0);
+    const status = async () => (await cli(['status', '--local'], e)).json().sessions;
+    const upstream = stubFetch((url) => {
+      if (url === BASE + '/tier') return json({ tier: 'standard', reason: 'router:dimensions' });
+      return json({ error: { message: 'refused' } }, 401);
+    });
+    const results: number[] = [];
+    const snapshots: unknown[] = [];
+    agent.behave = async ({ env }) => {
+      const request = async () => {
+        const r = await realFetch(env.OPENAI_BASE_URL + '/chat/completions', {
+          method: 'POST', headers: { authorization: 'Bearer ' + env.PHANTOM_AGENT_TOKEN }, body: JSON.stringify(BODY),
+        });
+        results.push(r.status);
+        await r.text();
+      };
+      snapshots.push(await status());
+      await request();
+      snapshots.push(await status());
+      await cli(['pause'], e);
+      await request();
+      await cli(['resume'], e);
+      await cli(enable, e);
+      await request();
+      await cli(['disconnect', 'codex'], e);
+      await cli(enable, e);
+      await request();
+      return 0;
+    };
+    const launch = await cli(['shell', 'codex', '--'], e);
+    expect(launch.code, launch.err).toBe(0);
+    expect(launch.err).toContain('waiting for first request');
+    expect(snapshots[0]).toMatchObject([{ agent: 'codex', last: null, completed: 0 }]);
+    expect(snapshots[1]).toMatchObject([{ failed: 1, last: { account: 'zai', outcome: 'upstream-error' } }]);
+    expect(results).toEqual([401, 403, 401, 403]);
+    expect(upstream.mock.calls.filter(([url]) => String(url).endsWith('/tier'))).toHaveLength(2);
+    expect(upstream.mock.calls.some(([url]) => String(url).includes('ai-gateway.vercel.sh'))).toBe(false);
+    expect(await status()).toEqual([]);
+  });
+
   it('phantom claude gets the router in --settings and its token through apiKeyHelper, passes args and exit code, and keeps a model the user names', async () => {
     const e = localEnv({ ANTHROPIC_AUTH_TOKEN: 'other', ANTHROPIC_API_KEY: 'sk-ant-x' });
     accounts();
@@ -178,11 +398,12 @@ describe('agents/command', () => {
     const { args } = agent.calls[0];
     expect(args).toContain('model_provider="phantom_run"');
     expect(args.some((a) => a.startsWith('model_providers.phantom.'))).toBe(false);
-    expect(args).toContain('model="phantom"');
+    expect(args).not.toContain('model="phantom"');
+    expect(args.slice(-4, -2)).toEqual(['--model', 'phantom']);
     expect(args.slice(-2)).toEqual(['exec', 'hi']);
 
     await cli(['codex', '--', '-m', 'gpt-x'], e);
-    expect(agent.calls[1].args).not.toContain('model="phantom"');
+    expect(agent.calls[1].args).not.toContain('--model');
     expect(agent.calls[1].args.slice(-2)).toEqual(['-m', 'gpt-x']);
   });
 
@@ -703,7 +924,7 @@ describe('agents/command', () => {
       expect(call.args).toContain('model_provider="phantom_run"');
       expect(call.args).toContain('model_providers.phantom_run.wire_api="responses"');
       expect(call.args).toContain('model_providers.phantom_run.env_key="PHANTOM_AGENT_TOKEN"');
-      expect(call.args).toContain('model="phantom"');
+      expect(call.args.slice(-4, -2)).toEqual(['--model', 'phantom']);
       expect(call.args.some((a) => a.includes('model_catalog_url') || a.includes('api_key_model_discovery'))).toBe(false);
       expect(modelCatalog!.models).toEqual([expect.objectContaining({ slug: 'phantom', visibility: 'list', supports_search_tool: true, base_instructions: expect.stringMatching(/^You are a coding agent running in the Codex CLI/) })]);
 
