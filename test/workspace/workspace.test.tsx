@@ -362,12 +362,12 @@ describe('the Agent tab folder connection', () => {
       expect(second + w.frame()).toContain('Demo Flash');
       expect(second + w.frame()).toContain('Demo Reasoning');
       await w.type({ text: 'p' });
-      expect(w.frame()).toContain('Paused');
+      await w.waitUntilScreenShows('Paused');
       await w.type({ text: 'o' });
-      expect(w.frame()).toContain('Off · all projects');
+      await w.waitUntilScreenShows('Off · all projects');
       expect(codex.blocked()).toContain('PHANTOM is off');
       await w.type({ text: 'o' });
-      expect(w.frame()).toContain('1 in flight');
+      await w.waitUntilScreenShows('1 in flight');
       expect(codex.blocked()).toBeNull();
       await w.type({ text: 'q' });
       expect(w.ends).toEqual([{ type: 'exit', code: 0 }]);
