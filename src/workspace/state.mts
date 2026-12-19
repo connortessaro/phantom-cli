@@ -71,6 +71,7 @@ export type Shared = {
   size: Size;
   providerFilter: string;
   preferredAgent?: Agent;
+  folderAgent?: Agent;
   pendingTiers: Partial<Record<ModelTierRow, string>>;
   models: ModelOptions;
   usageDays: UsageDays;
@@ -89,7 +90,8 @@ export type Effect =
   | { type: 'start-oauth'; account: string; label: string }
   | { type: 'cancel-oauth' }
   | { type: 'review-connection'; agent: Agent }
-  | { type: 'approve-connection'; review: ConnectionReview }
+  | { type: 'approve-and-start'; review: ConnectionReview }
+  | { type: 'start-folder-agent'; agent: Agent }
   | { type: 'start-agent'; agent: Agent }
   | { type: 'load-models' }
   | { type: 'reload' }

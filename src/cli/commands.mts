@@ -41,11 +41,13 @@ export const COMMANDS: readonly CommandDefinition[] = [
                                     This does not restrict files the agent can read.` },
   { name: 'disconnect', handler: connectionCommand, skipTelemetry: true, flags: { kind: 'checked', names: [] },
     help: '  disconnect <agent>                unlink this folder and block new requests' },
-  { name: 'shell', handler: shellCommand, skipTelemetry: true, flags: { kind: 'checked', names: [] },
+  { name: 'shell', handler: shellCommand, skipTelemetry: true, flags: { kind: 'checked', names: ['require-connection'] },
     help: `  eval "$(phantom shell)"            enable connected agents in Bash or Zsh.
                                     Add that line to your shell profile to keep it.
                                     Existing aliases and functions take precedence.
-                                    Use command codex for a direct launch.` },
+                                    Use command codex for a direct launch.
+  shell <agent> --require-connection -- [<agent arguments>]
+                                    start through an approved connection.` },
   { name: 'on', handler: routingModeCommand, skipTelemetry: true, flags: { kind: 'checked', names: [] },
     help: '  on                                turn PHANTOM routing on' },
   { name: 'off', handler: routingModeCommand, skipTelemetry: true, flags: { kind: 'checked', names: [] },

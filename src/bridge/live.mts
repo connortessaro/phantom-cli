@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import { stateDir, writePrivate, type Env } from '../core/state.mts';
@@ -10,6 +10,8 @@ import { shown } from '../local/redact.mts';
 import type { RequestRecord } from '../local/request-log.mts';
 
 import { routingBlock, routingMode } from './mode.mts';
+
+export const folderKey = (project: string) => createHash('sha256').update(project).digest('hex');
 
 const folder = (env: Env) => path.join(stateDir(env), 'live');
 export const label = (name: string) => shown(name).replace(/[\p{Cc}\p{Cf}]/gu, '').slice(0, 100);
@@ -29,6 +31,7 @@ type Session = {
   agent: Agent;
   version?: string;
   project: string;
+  projectKey?: string;
   updated: number;
   pending: number;
   completed: number;
@@ -42,7 +45,7 @@ type Session = {
 export function trackSession(env: Env, agent: Agent, project: string, connected: () => boolean, warn: (message: string) => void, version?: string, frontierLimit: number | null = null) {
   const id = randomBytes(8).toString('hex');
   const file = path.join(folder(env), id + '.json');
-  const session: Session = { id, pid: process.pid, agent, version, project: label(path.basename(project)), updated: Date.now(), pending: 0, completed: 0, failed: 0, frontierLimit, frontierAttempts: 0, last: null, disconnected: false };
+  const session: Session = { id, pid: process.pid, agent, version, project: label(path.basename(project)), projectKey: folderKey(project), updated: Date.now(), pending: 0, completed: 0, failed: 0, frontierLimit, frontierAttempts: 0, last: null, disconnected: false };
   let closed = false;
   let warned = false;
   let denied = 0;

@@ -22,6 +22,7 @@ const KEY_NAMES = new Set([
   'o',
   'p',
   'a',
+  'b',
   'm',
   'f',
   'c',

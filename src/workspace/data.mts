@@ -1,5 +1,6 @@
+import path from 'node:path';
 import { folderConnections } from '../bridge/connection.mts';
-import { localActivity, type Activity } from '../bridge/live.mts';
+import { label, localActivity, type Activity } from '../bridge/live.mts';
 import type { Env } from '../core/state.mts';
 import { keychainOn } from '../core/secrets.mts';
 import { AGENTS, ROUTES_HERE, onPath, type Agent } from '../agents/command.mts';
@@ -60,7 +61,7 @@ export function readWorkspaceActivity(env: Env): WorkspaceActivity {
   try {
     return { ...activity, ...folderConnections(env), approvalsUnavailable: false };
   } catch {
-    return { ...activity, approvedHere: [], needsReview: [], approvalsUnavailable: true };
+    return { ...activity, approvedHere: [], needsReview: [], projectName: label(path.basename(process.cwd())), projectKey: '', approvalsUnavailable: true };
   }
 }
 

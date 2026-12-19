@@ -196,6 +196,19 @@ describe('agents/command', () => {
     expect(agent.calls).toHaveLength(0);
   });
 
+  it('requires approval for a dashboard launch and keeps that launch routed or stopped', async () => {
+    const env = localEnv();
+    const launch = ['shell', 'claude', '--require-connection', '--'];
+    expect((await cli(launch, env)).error().code).toBe('connection_required');
+    expect((await cli(['connect', 'claude', '--confirm'], env)).code).toBe(0);
+    expect((await cli(['off'], env)).code).toBe(0);
+    expect((await cli(launch, env)).error().code).toBe('routing_blocked');
+    expect(agent.calls).toHaveLength(0);
+    expect((await cli(['on'], env)).code).toBe(0);
+    expect((await cli(launch, env)).code).toBe(0);
+    expect(agent.calls[0].env.PHANTOM_AGENT_TOKEN).toBeTruthy();
+  });
+
   it('checks the project OpenCode will open for a connected launch', async () => {
     const env = localEnv();
     const project = realpathSync(tmp('connected-project-'));

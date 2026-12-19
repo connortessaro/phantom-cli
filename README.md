@@ -43,7 +43,7 @@ Build succeeds | standard | dimensions | hold 0
 
 `phantom` opens on **OVERVIEW**. Use Tab or the arrow keys to change tabs. Press `?` for help and `q` to quit.
 
-- **OVERVIEW** displays routing status and active sessions. Press Enter to review a folder connection or `o` to turn routing on or off. The macOS binary also opens a menu bar monitor.
+- **OVERVIEW** shows your folder, agent, and next action. Press `o` to turn routing on or off. The macOS binary also opens a menu bar monitor.
 - **AGENT**: start an agent, and see both tiers and the last 24 hours of requests.
 - **PROVIDERS**: connect and remove accounts. `✓` means PHANTOM found that account's key on this computer.
 - **SETTINGS**: the model for each tier, **Sensitivity** (how soon a task moves up to Frontier: balanced, conservative or strict), the local request log, and Improve AI model.
@@ -53,9 +53,9 @@ Build succeeds | standard | dimensions | hold 0
 
 ## Use your usual agent command
 
-From the folder you want to connect, run `phantom` and press Enter on **OVERVIEW**, or run `phantom connect codex`. Review the folder, both models, and where PHANTOM sends requests.
+Run `phantom` in your project folder. Choose your agent, review the models and data sharing, then choose **Approve & start**. New connections made from Overview start with a Frontier cap of zero. Change it during review.
 
-After approving, run `eval "$(phantom shell)"` in your Bash or Zsh terminal. Then launch your agent from that folder as usual. The shell helper leaves existing aliases and functions in place. Run `phantom status --local --json` to check whether PHANTOM has observed any requests.
+To type plain `codex` from an approved folder, run `eval "$(phantom shell)"` in Bash or Zsh. The shell helper leaves existing aliases and functions in place. Use `phantom connect codex` to approve from the CLI, and `phantom status --local --json` to check for routed requests.
 
 Use `phantom connect codex --frontier-limit 0` to block Frontier model calls for that connection. Set a whole number for a per-launch attempt cap. The cap counts retries. Omit the option to keep a saved cap, or choose `unlimited` to remove it.
 

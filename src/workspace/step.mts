@@ -136,7 +136,7 @@ export function step(state: WorkspaceState, press: KeyPress): Step {
   if (tab.keyShare === 'list' && isKey(press, 'left', 'right')) return nextTab(fresh, isKey(press, 'left') ? -1 : 1);
   if (isKey(press, 'tab')) return nextTab(fresh, 1);
   if (isKey(press, 'shift-tab')) return nextTab(fresh, -1);
-  if (isKey(press, 'escape')) return tab.onEscape() ?? switchTab(fresh, 'agent');
+  if (isKey(press, 'escape')) return tab.onEscape() ?? switchTab(fresh, fresh.folderAgent ? 'overview' : 'agent');
   return tab.onKey(press);
 }
 
@@ -169,9 +169,13 @@ export function commandDone(state: WorkspaceState, data: WorkspaceData, result: 
         ? { text: `! Saved, ${unlisted.map((row) => TIER_ROW_NAMES[row]).join(' and ')} model not in list`, tone: 'warn' }
         : { text: `✓ ${shortStatus}`, tone: 'good' };
   const next = withData({ ...state, pendingTiers: clearedPending, activity: { kind: 'idle' }, result, transientStatus, models: { status: 'idle' } }, data);
-  if (result.code === 0 && !state.data.configured && data.configured && state.preferredAgent) {
-    return switchTab(next, 'agent').state;
+  if (result.code === 0 && !state.data.configured && data.configured) {
+    if (state.folderAgent) return switchTab(next, 'overview').state;
+    if (state.preferredAgent) return switchTab(next, 'agent').state;
   }
+  const addedFirstProvider = state.tab === 'providers' && state.folderAgent && !data.configured
+    && !state.data.providers.some((provider) => provider.state.ready) && data.providers.some((provider) => provider.state.ready);
+  if (result.code === 0 && addedFirstProvider) return switchTab(next, 'settings').state;
   const added = result.code === 0 && addingProvider ? data.providers.find((p) => p.name === addingProvider && p.state.ready) : undefined;
   return added ? { ...next, tab: 'providers', focus: { at: 'pick-tier', account: added.name, label: added.label, choice: 'standard' } } : next;
 }

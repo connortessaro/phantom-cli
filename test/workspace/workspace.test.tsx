@@ -6,8 +6,10 @@ import { writeSecret } from '../../src/core/secrets.mts';
 import { SENSITIVITIES, isPlanAccount, readLocalConfig, writeLocalConfig } from '../../src/local/config.mts';
 import { resolveKey, savedKeyPath } from '../../src/local/keys.mts';
 import { requestLog, requestLogPaths } from '../../src/local/request-log.mts';
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, realpathSync } from 'node:fs';
+import path from 'node:path';
 import { wordmark } from '../../src/core/brand.mts';
+import { reviewConnection } from '../../src/bridge/connection.mts';
 import { trackSession } from '../../src/bridge/live.mts';
 import { requestRecord } from '../helpers/request-record.ts';
 import { rememberAgentRun } from '../../src/agents/last-run.mts';
@@ -113,10 +115,12 @@ describe('the unified TUI app: Agent, Help, and Navigation', () => {
 describe('the unified TUI app: Overview', () => {
   it('offers setup from the credentials PHANTOM finds without showing their values', async () => {
     const key = 'fake-provider-placeholder-secret';
-    const w = openApp(tenv({ OPENAI_API_KEY: key, NO_COLOR: '1' }));
+    const w = openApp(tenv({ OPENAI_API_KEY: key, NO_COLOR: '1' }), undefined, (bin) => bin === 'codex');
     await w.type('shift-tab');
-    expect(w.frame()).toContain('Provider access found');
-    expect(w.frame()).toContain('Set up routing');
+    expect(w.frame()).toContain('Codex');
+    expect(w.frame()).toContain('Choose models');
+    expect(w.frame()).toContain('SETUP NEEDED');
+    expect(w.frame()).not.toContain('LIVE SESSIONS');
     expect(w.frame()).not.toContain(key);
     await w.type('enter');
     expect(w.frame()).toContain('STANDARD');
@@ -124,33 +128,71 @@ describe('the unified TUI app: Overview', () => {
     expect(w.ran).toEqual([]);
   });
 
-  it('reviews the folder route with Cancel focused, then approves it for the CLI to read', async () => {
+  it('offers provider repair when an approved folder cannot use a saved account', async () => {
     const env = plansEnv();
+    expect((await cli(['connect', 'claude', '--confirm'], env)).code).toBe(0);
+    const w = openApp(env);
+    await w.type('shift-tab');
+    expect(w.frame()).toContain('PROVIDER SIGN-IN NEEDED');
+    expect(w.frame()).toContain('Connect Vercel');
+    await w.type('enter');
+    expect(w.frame()).toContain('Vercel');
+    expect(w.ends).toEqual([]);
+  });
+
+  it('reviews a new folder with a zero Frontier cap and starts through its saved approval', async () => {
+    const env = plansEnv({ AI_GATEWAY_API_KEY: 'fixture-provider-key' });
     const w = openApp(env);
     await w.resize(60, 16);
     await w.type('shift-tab', 'enter');
-    expect(w.frame()).toContain('Connect an agent');
+    expect(w.frame()).toContain('Choose an agent');
     await w.type('down', 'enter');
     expect(w.frame()).toContain('Connect Claude Code');
     expect(w.frame()).toContain('tool results');
-    expect(w.frame()).toContain('Both models may incur charges.');
-    expect(w.frame()).toContain('[ Connect Claude Code ]');
+    expect(w.frame()).toContain('Your providers bill for model calls.');
+    expect(w.frame()).toContain('[ Approve & start ]');
+    expect(w.frame()).toContain('[ 0 ]');
     await w.type('enter');
     expect((await cli(['status', '--local'], env)).json().enabled_here).toEqual([]);
-    await w.type('enter', 'right', 'enter');
-    expect(w.frame()).toContain('Approved here');
-    expect(w.frame()).toContain('eval "$(phantom shell)"');
+    await w.type('enter', 'up', 'right', 'enter');
     expect((await cli(['status', '--local'], env)).json().enabled_here).toEqual(['claude']);
+    expect(reviewConnection(env, 'claude').frontierLimit).toBe(1);
+    expect(w.ends).toEqual([{ type: 'agent', agent: 'claude', folder: true }]);
+  });
+
+  it('keeps same-named folders separate and starts an approved agent with its existing cap', async () => {
+    const env = plansEnv({ AI_GATEWAY_API_KEY: 'fixture-provider-key' });
+    expect((await cli(['connect', 'codex', '--frontier-limit', '3', '--confirm'], env)).code).toBe(0);
+    const other = trackSession(env, 'codex', path.join('/fixtures/another-project', path.basename(process.cwd())), () => true, () => {});
+    try {
+      other.pending(1);
+      const w = openApp(env, async (argv) => (await cli(argv, env)).code, (bin) => bin === 'codex');
+      await w.type('shift-tab');
+      expect(w.frame()).toContain('READY');
+      expect(w.frame()).toContain('Start Codex');
+      expect(w.frame()).not.toContain('1 in flight');
+      await w.type({ text: 'o' });
+      expect(w.frame()).toContain('Turn routing on');
+      await w.type('enter');
+      expect(w.frame()).toContain('READY');
+      await w.type('enter');
+      expect(w.ends).toEqual([{ type: 'agent', agent: 'codex', folder: true }]);
+      expect(reviewConnection(env, 'codex').frontierLimit).toBe(3);
+    } finally {
+      other.close();
+    }
   });
 
   it('keeps the current session visible in the smallest window and shares the CLI routing mode', async () => {
     const env = plansEnv();
-    const codex = trackSession(env, 'codex', '/fixtures/calendar', () => true, () => {}, undefined, 3);
+    const codex = trackSession(env, 'codex', realpathSync(process.cwd()), () => true, () => {}, undefined, 3);
     const claude = trackSession(env, 'claude', '/fixtures/billing', () => true, () => {});
+    const pi = trackSession(env, 'pi', '/fixtures/calendar', () => true, () => {});
     try {
       codex.pending(1);
       claude.record(requestRecord({ model: 'Demo Flash', reason: 'router:dimensions' }));
-      const w = openApp(env, async (argv) => (await cli(argv, env)).code);
+      pi.record(requestRecord({ model: 'Demo Reasoning', reason: 'router:dimensions' }));
+      const w = openApp(env, async (argv) => (await cli(argv, env)).code, (bin) => bin === 'codex' || INSTALLED(bin));
       await w.resize(60, 16);
       await w.type('shift-tab');
       expect(w.frame()).toContain('1 in flight');
@@ -158,8 +200,9 @@ describe('the unified TUI app: Overview', () => {
       const first = w.frame();
       await w.type('down');
       expect(w.frame()).toContain('2–2 of 2');
-      expect(first + w.frame()).toContain('Routing 1 request');
+      expect(w.frame()).toContain('ROUTING');
       expect(first + w.frame()).toContain('Demo Flash');
+      expect(first + w.frame()).toContain('Demo Reasoning');
       await w.type({ text: 'p' });
       expect(w.frame()).toContain('PAUSED');
       await w.type({ text: 'o' });
@@ -173,6 +216,7 @@ describe('the unified TUI app: Overview', () => {
     } finally {
       codex.close();
       claude.close();
+      pi.close();
     }
   });
 });

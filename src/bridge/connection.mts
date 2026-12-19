@@ -13,13 +13,13 @@ import { CHATGPT_PLAN, chatCompletionsUrl, howToConnect } from '../local/account
 import { TIERS, formatTarget, hasTiers, isPlanAccount, readLocalConfig, savedOrNothing, type LocalConfig } from '../local/config.mts';
 import { startMenu } from './menu.mts';
 import { checkCodex } from './codex-check.mts';
-import { label, trackSession } from './live.mts';
+import { folderKey, label, trackSession } from './live.mts';
 import { changeRoutingMode, routingBlock, routingMode, type RoutingMode } from './mode.mts';
 
 const digest = (value: string) => createHash('sha256').update(value).digest('hex');
 
 function approvalFile(env: Env, agent: Agent, project: string) {
-  return path.join(stateDir(env), 'connections', digest(project) + '-' + agent);
+  return path.join(stateDir(env), 'connections', folderKey(project) + '-' + agent);
 }
 
 function readApproval(file: string): string | null {
@@ -70,7 +70,7 @@ export function folderConnections(env: Env) {
       (fingerprint && approval.startsWith(fingerprint) ? approvedHere : needsReview).push(agent);
     }
   }
-  return { approvedHere, needsReview };
+  return { approvedHere, needsReview, projectName: label(path.basename(project) || project), projectKey: folderKey(project) };
 }
 
 export type ConnectionReview = {
@@ -85,13 +85,13 @@ export type ConnectionReview = {
   frontierLimit: number | null;
 };
 
-export function reviewConnection(env: Env, agent: Agent, frontierLimit?: number | null): ConnectionReview {
+export function reviewConnection(env: Env, agent: Agent, frontierLimit?: number | null, defaultFrontierLimit: number | null = null): ConnectionReview {
   const project = realpathSync(process.cwd());
   const settings = savedOrNothing(env);
   if (!hasTiers(settings)) return die('Run phantom settings to choose both models first.', 'local_tiers_missing');
   if (frontierLimit === undefined) {
     const savedLimit = readApproval(approvalFile(env, agent, project))?.split(':')[1];
-    frontierLimit = savedLimit === 'unlimited' ? null : attemptLimit(savedLimit);
+    frontierLimit = savedLimit === undefined ? defaultFrontierLimit : savedLimit === 'unlimited' ? null : attemptLimit(savedLimit);
   }
   return {
     agent,
@@ -213,17 +213,21 @@ export async function shellCommand(input: CommandInput): Promise<number> {
     return 0;
   }
   const agent = selectedAgent(input);
-  if (argv[2] !== '--') die('Run eval "$(phantom shell)" to enable your shell.', 'connection_usage');
-  const args = argv.slice(3);
+  const required = argv[2] === '--require-connection';
+  const boundary = required ? 3 : 2;
+  if (argv[boundary] !== '--') die('Run eval "$(phantom shell)" to enable your shell.', 'connection_usage');
+  const args = argv.slice(boundary + 1);
   const native = ['--help', '-h', '--version', '-V', '-v'].includes(args[0])
     || (agent === 'codex' && ['help', 'login', 'logout', 'mcp', 'plugin', 'doctor', 'completion', 'update'].includes(args[0]))
     || (agent === 'opencode' && ['auth', 'mcp', 'plugin', 'update', 'upgrade'].includes(args[0]));
-  if (native) return waitFor(AGENTS[agent], args, env);
-  if (routingMode(env) === 'off') return waitFor(AGENTS[agent], args, env);
+  if (!required && (native || routingMode(env) === 'off')) return waitFor(AGENTS[agent], args, env);
   const project = realpathSync(process.cwd());
   const file = approvalFile(env, agent, project);
   const approval = readApproval(file);
-  if (!approval) return waitFor(AGENTS[agent], args, env);
+  if (!approval) {
+    if (required) die('Approve this folder in PHANTOM before starting the agent.', 'connection_required');
+    return waitFor(AGENTS[agent], args, env);
+  }
   const block = routingBlock(env);
   if (block) die(block + ' Use command ' + agent + ' to launch directly.', 'routing_blocked');
   if (args.some((arg) => /^(?:-C|--(?:cd|cwd|dir|add-dir|project|project-dir)(?:=|$))/.test(arg))) die('Launch from the intended folder. Directory overrides are disabled for connected sessions.', 'connection_folder');

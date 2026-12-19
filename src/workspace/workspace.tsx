@@ -103,7 +103,7 @@ export async function captureCommand(
   return { argv, code, output };
 }
 
-export type WorkspaceEnd = { type: 'exit'; code: number } | { type: 'agent'; agent: Agent };
+export type WorkspaceEnd = { type: 'exit'; code: number } | { type: 'agent'; agent: Agent; folder?: true };
 
 export function keyPress(input: string, key: Key): KeyPress | null {
   if (input === '\x03' || (key.ctrl && input === 'c')) return { key: 'ctrl-c' };
@@ -197,12 +197,16 @@ export function Workspace({ env, runCommand, installed = onPath, initialTab = 'a
         oauthAbort.current = null;
         return update((s) => oauthCancelled(s));
       case 'review-connection': {
-        const review = reviewConnection(env, effect.agent);
+        const review = reviewConnection(env, effect.agent, undefined, 0);
         return update((s) => s.tab === 'overview' ? { ...s, focus: { at: 'review-connection', review, highlighted: 'cancel' } } : s);
       }
-      case 'approve-connection':
+      case 'approve-and-start':
         approveConnection(env, effect.review);
-        return finish({ argv: ['connect', effect.review.agent], code: 0, output: 'Folder approved.' });
+        onEnd({ type: 'agent', agent: effect.review.agent, folder: true });
+        return exit();
+      case 'start-folder-agent':
+        onEnd({ type: 'agent', agent: effect.agent, folder: true });
+        return exit();
       case 'load-models': {
         const models = await loadModelOptions(env, latest.current.data.providers);
         return update((s) => withModels(s, models));
@@ -271,7 +275,8 @@ export async function openFullScreen(draw: (onEnd: (end: WorkspaceEnd) => void) 
   }
   const ended = end as WorkspaceEnd;
   if (ended.type === 'exit') return ended;
-  return { ...ended, code: await runCommand([ended.agent]) };
+  const argv = ended.folder ? ['shell', ended.agent, '--require-connection', '--'] : [ended.agent];
+  return { ...ended, code: await runCommand(argv) };
 }
 
 export const openWorkspace = (env: Env, runCommand: RunCommand, initialTab: Tab = 'agent') =>
