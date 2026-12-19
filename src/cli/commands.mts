@@ -63,7 +63,7 @@ export const COMMANDS: readonly CommandDefinition[] = [
     help: `  settings                          the workspace, at a terminal, open on
                                     Settings (each tier's model, sensitivity,
                                     the request log and Improve AI model); its
-                                    other tabs are Overview, Agent, Providers
+                                    other tabs are Agent, Providers
                                     and Report. Each
                                     choice runs one of the commands below
 

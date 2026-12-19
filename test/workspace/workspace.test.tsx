@@ -105,21 +105,16 @@ describe('the unified TUI app: Agent, Help, and Navigation', () => {
     expect(w.app.lastFrame() ?? '').toContain('ADD A MODEL PROVIDER');
   });
 
-  it('Enter or 1-4 on an installed agent closes the workspace to start it', async () => {
-    const w = openApp(plansEnv());
-    await w.type('down', 'down', 'enter');
-    expect(w.ends).toEqual([{ type: 'agent', agent: 'claude' }]);
-  });
 });
 
-describe('the unified TUI app: Overview', () => {
+describe('the Agent tab folder connection', () => {
   it('offers setup from the credentials PHANTOM finds without showing their values', async () => {
     const key = 'fake-provider-placeholder-secret';
     const w = openApp(tenv({ OPENAI_API_KEY: key, NO_COLOR: '1' }), undefined, (bin) => bin === 'codex');
-    await w.type('shift-tab');
+    await w.type();
     expect(w.frame()).toContain('Codex');
-    expect(w.frame()).toContain('Choose models');
-    expect(w.frame()).toContain('SETUP NEEDED');
+    expect(w.frame()).toContain('Open Settings');
+    expect(w.frame()).not.toContain('OVERVIEW');
     expect(w.frame()).not.toContain('LIVE SESSIONS');
     expect(w.frame()).not.toContain(key);
     await w.type('enter');
@@ -132,8 +127,8 @@ describe('the unified TUI app: Overview', () => {
     const env = plansEnv();
     expect((await cli(['connect', 'claude', '--confirm'], env)).code).toBe(0);
     const w = openApp(env);
-    await w.type('shift-tab');
-    expect(w.frame()).toContain('PROVIDER SIGN-IN NEEDED');
+    await w.type();
+    expect(w.frame()).toContain('needs a key');
     expect(w.frame()).toContain('Connect Vercel');
     await w.type('enter');
     expect(w.frame()).toContain('Vercel');
@@ -144,9 +139,7 @@ describe('the unified TUI app: Overview', () => {
     const env = plansEnv({ AI_GATEWAY_API_KEY: 'fixture-provider-key' });
     const w = openApp(env);
     await w.resize(60, 16);
-    await w.type('shift-tab', 'enter');
-    expect(w.frame()).toContain('Choose an agent');
-    await w.type('down', 'enter');
+    await w.type({ text: '3' });
     expect(w.frame()).toContain('Connect Claude Code');
     expect(w.frame()).toContain('tool results');
     expect(w.frame()).toContain('Your providers bill for model calls.');
@@ -157,7 +150,7 @@ describe('the unified TUI app: Overview', () => {
     await w.type('enter', 'up', 'right', 'enter');
     expect((await cli(['status', '--local'], env)).json().enabled_here).toEqual(['claude']);
     expect(reviewConnection(env, 'claude').frontierLimit).toBe(1);
-    expect(w.ends).toEqual([{ type: 'agent', agent: 'claude', folder: true }]);
+    expect(w.ends).toEqual([{ type: 'agent', agent: 'claude' }]);
   });
 
   it('keeps same-named folders separate and starts an approved agent with its existing cap', async () => {
@@ -167,16 +160,16 @@ describe('the unified TUI app: Overview', () => {
     try {
       other.pending(1);
       const w = openApp(env, async (argv) => (await cli(argv, env)).code, (bin) => bin === 'codex');
-      await w.type('shift-tab');
-      expect(w.frame()).toContain('READY');
-      expect(w.frame()).toContain('Start Codex');
+      await w.type();
+      expect(w.frame()).toContain('Routing on');
+      expect(w.frame()).toContain('Start ↵');
       expect(w.frame()).not.toContain('1 in flight');
       await w.type({ text: 'o' });
       expect(w.frame()).toContain('Turn routing on');
       await w.type('enter');
-      expect(w.frame()).toContain('READY');
+      expect(w.frame()).toContain('Routing on');
       await w.type('enter');
-      expect(w.ends).toEqual([{ type: 'agent', agent: 'codex', folder: true }]);
+      expect(w.ends).toEqual([{ type: 'agent', agent: 'codex' }]);
       expect(reviewConnection(env, 'codex').frontierLimit).toBe(3);
     } finally {
       other.close();
@@ -194,22 +187,24 @@ describe('the unified TUI app: Overview', () => {
       pi.record(requestRecord({ model: 'Demo Reasoning', reason: 'router:dimensions' }));
       const w = openApp(env, async (argv) => (await cli(argv, env)).code, (bin) => bin === 'codex' || INSTALLED(bin));
       await w.resize(60, 16);
-      await w.type('shift-tab');
       expect(w.frame()).toContain('1 in flight');
-      expect(w.frame()).toContain('1–1 of 2');
+      expect(w.frame()).toContain('1–1 OF 3');
       const first = w.frame();
-      await w.type('down');
-      expect(w.frame()).toContain('2–2 of 2');
-      expect(w.frame()).toContain('ROUTING');
-      expect(first + w.frame()).toContain('Demo Flash');
-      expect(first + w.frame()).toContain('Demo Reasoning');
+      await w.type({ text: 'j' });
+      expect(w.frame()).toContain('2–2 OF 3');
+      const second = w.frame();
+      await w.type({ text: 'j' });
+      expect(w.frame()).toContain('3–3 OF 3');
+      expect(first).toContain('Routing 1 request');
+      expect(second + w.frame()).toContain('Demo Flash');
+      expect(second + w.frame()).toContain('Demo Reasoning');
       await w.type({ text: 'p' });
-      expect(w.frame()).toContain('PAUSED');
+      expect(w.frame()).toContain('Paused');
       await w.type({ text: 'o' });
-      expect(w.frame()).toContain('OFF');
+      expect(w.frame()).toContain('Routing off');
       expect(codex.blocked()).toContain('PHANTOM is off');
       await w.type({ text: 'o' });
-      expect(w.frame()).toContain('ROUTING');
+      expect(w.frame()).toContain('1 in flight');
       expect(codex.blocked()).toBeNull();
       await w.type({ text: 'q' });
       expect(w.ends).toEqual([{ type: 'exit', code: 0 }]);

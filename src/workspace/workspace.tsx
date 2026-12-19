@@ -28,8 +28,8 @@ const SHORTCUTS: readonly (readonly [keys: string, what: string])[] = [
   ['tab  shift+tab', 'Next and previous tab. ← → switch tabs too, except where they choose an option.'],
   ['← →', 'Choose the Report range or a button when one is highlighted.'],
   ['↑ ↓', 'Move up and down within a tab, a list or a picker.'],
-  ['↵  space', 'Set up routing from Overview, start an agent, open a picker, or press a button.'],
-  ['o  p', 'On Overview, turn routing on or off, or pause and resume.'],
+  ['↵  space', 'Review or start an agent, open a picker, or press a button.'],
+  ['o  p', 'On Agent, turn routing on or off, or pause and resume.'],
   ['1-4', 'Start that coding agent from the Agent tab.'],
   ['/  a', 'Filter providers. Add a provider.'],
   ['c  k  x', 'On Providers: connect with a key or sign in, use a Keychain item, remove a saved key (it asks first).'],
@@ -103,7 +103,7 @@ export async function captureCommand(
   return { argv, code, output };
 }
 
-export type WorkspaceEnd = { type: 'exit'; code: number } | { type: 'agent'; agent: Agent; folder?: true };
+export type WorkspaceEnd = { type: 'exit'; code: number } | { type: 'agent'; agent: Agent };
 
 export function keyPress(input: string, key: Key): KeyPress | null {
   if (input === '\x03' || (key.ctrl && input === 'c')) return { key: 'ctrl-c' };
@@ -150,7 +150,7 @@ export function Workspace({ env, runCommand, installed = onPath, initialTab = 'a
 
   const visibleTab = state.tab;
   useEffect(() => {
-    if (visibleTab !== 'overview' && visibleTab !== 'agent') return;
+    if (visibleTab !== 'agent') return;
     const refresh = () => {
       const live = readWorkspaceActivity(env);
       update((s) => withData(s, { ...s.data, live }));
@@ -198,14 +198,14 @@ export function Workspace({ env, runCommand, installed = onPath, initialTab = 'a
         return update((s) => oauthCancelled(s));
       case 'review-connection': {
         const review = reviewConnection(env, effect.agent, undefined, 0);
-        return update((s) => s.tab === 'overview' ? { ...s, focus: { at: 'review-connection', review, highlighted: 'cancel' } } : s);
+        return update((s) => s.tab === 'agent' ? { ...s, focus: { at: 'review-connection', review, highlighted: 'cancel' } } : s);
       }
       case 'approve-and-start':
         approveConnection(env, effect.review);
-        onEnd({ type: 'agent', agent: effect.review.agent, folder: true });
+        onEnd({ type: 'agent', agent: effect.review.agent });
         return exit();
       case 'start-folder-agent':
-        onEnd({ type: 'agent', agent: effect.agent, folder: true });
+        onEnd({ type: 'agent', agent: effect.agent });
         return exit();
       case 'load-models': {
         const models = await loadModelOptions(env, latest.current.data.providers);
@@ -213,9 +213,6 @@ export function Workspace({ env, runCommand, installed = onPath, initialTab = 'a
       }
       case 'reload':
         return update((s) => withData(s, read()));
-      case 'start-agent':
-        onEnd({ type: 'agent', agent: effect.agent });
-        return exit();
       case 'exit':
         onEnd({ type: 'exit', code: effect.code });
         return exit();
@@ -275,7 +272,7 @@ export async function openFullScreen(draw: (onEnd: (end: WorkspaceEnd) => void) 
   }
   const ended = end as WorkspaceEnd;
   if (ended.type === 'exit') return ended;
-  const argv = ended.folder ? ['shell', ended.agent, '--require-connection', '--'] : [ended.agent];
+  const argv = ['shell', ended.agent, '--require-connection', '--'];
   return { ...ended, code: await runCommand(argv) };
 }
 

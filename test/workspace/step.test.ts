@@ -33,17 +33,17 @@ const signedIn = (state: WorkspaceState): WorkspaceState => ({
 });
 
 describe('the workspace reducer: 3-layer navigation & leaving', () => {
-  it('Tab and Shift+Tab walk all 5 tabs cleanly, Esc returns to Agent and never exits, q quits', () => {
+  it('Tab and Shift+Tab walk all four tabs cleanly, Esc returns to Agent and never exits, q quits', () => {
     const env = plansEnv();
     const visited = [];
     let state = opened(env);
-    for (let k = 0; k < 5; k++) {
+    for (let k = 0; k < 4; k++) {
       state = step(state, { key: 'tab' }).state;
       visited.push(state.tab);
     }
-    expect(visited).toEqual(['providers', 'settings', 'report', 'overview', 'agent']);
-    expect(press(opened(env), ['shift-tab']).state.tab).toBe('overview');
-    expect(press(opened(env), ['shift-tab', 'shift-tab']).state.tab).toBe('report');
+    expect(visited).toEqual(['providers', 'settings', 'report', 'agent']);
+    expect(press(opened(env), ['shift-tab']).state.tab).toBe('report');
+    expect(press(opened(env), ['shift-tab', 'shift-tab']).state.tab).toBe('settings');
 
     expect(press(opened(env), ['escape']).effects).toEqual([]);
     expect(press(opened(env), ['tab', 'tab', 'escape']).state.tab).toBe('agent');
@@ -56,9 +56,9 @@ describe('the workspace reducer: 3-layer navigation & leaving', () => {
     const start = opened(plansEnv());
     expect(press(start, ['right']).state.tab).toBe('providers');
     expect(press(start, ['right', 'right']).state.tab).toBe('settings');
-    expect(press(start, ['left', 'left']).state.tab).toBe('report');
-    expect(press(start, ['right', 'right', 'right', 'right', 'right']).state.tab).toBe('agent');
-    expect(press(start, ['left', 'left', 'down', 'right', 'up', 'left']).state.tab).toBe('settings');
+    expect(press(start, ['left']).state.tab).toBe('report');
+    expect(press(start, ['right', 'right', 'right', 'right']).state.tab).toBe('agent');
+    expect(press(start, ['left', 'down', 'right', 'up', 'left']).state.tab).toBe('settings');
   });
 
   it('Ctrl+C leaves with 130 from anywhere, even while a command runs', () => {
@@ -97,10 +97,10 @@ describe('the workspace reducer: 3-layer navigation & leaving', () => {
   });
 });
 
-describe('the workspace reducer: Overview', () => {
+describe('the workspace reducer: routing controls', () => {
   it('uses the same routing actions as the CLI', () => {
     const data = readWorkspace(plansEnv(), INSTALLED);
-    const state = startState(data, { columns: 80, rows: 24 }, 'overview');
+    const state = startState(data, { columns: 80, rows: 24 });
     expect(step(state, { text: 'p' }).effect).toEqual({ type: 'run', argv: ['pause', '--table'] });
     expect(step(state, { text: 'o' }).effect).toEqual({ type: 'run', argv: ['off', '--table'] });
     const paused = withData(state, { ...data, live: { ...data.live, mode: 'paused', paused: true } });
@@ -108,28 +108,27 @@ describe('the workspace reducer: Overview', () => {
     const off = withData(state, { ...data, live: { ...data.live, mode: 'off' } });
     expect(step(off, { text: 'o' }).effect).toEqual({ type: 'run', argv: ['on', '--table'] });
     expect(step(off, { text: 'p' }).effect).toEqual({ type: 'none' });
-    const agent = step(off, { key: 'tab' }).state;
-    expect(hintText(agent)).toContain('↵ overview');
-    expect(step(agent, { key: 'enter' }).state.tab).toBe('overview');
+    expect(hintText(off)).toContain('o turn on');
+    expect(step(off, { key: 'enter' }).effect).toEqual({ type: 'run', argv: ['on', '--table'] });
   });
 });
 
 describe('the workspace reducer: Agent', () => {
-  it('Enter and 1-4 start installed startable agents, skipping uninstalled ones', () => {
-    const env = plansEnv();
-    expect(press(opened(env), ['enter']).effects).toEqual([{ type: 'start-agent', agent: 'pi' }]);
+  it('Enter and 1-4 review installed agents, skipping uninstalled ones', () => {
+    const env = plansEnv({ AI_GATEWAY_API_KEY: 'fixture-provider-key' });
+    expect(press(opened(env), ['enter']).effects).toEqual([{ type: 'review-connection', agent: 'pi' }]);
     expect(press(opened(env), ['down', 'enter']).effects).toEqual([]);
-    expect(press(opened(env), ['down', 'down', 'enter']).effects).toEqual([{ type: 'start-agent', agent: 'claude' }]);
-    expect(press(opened(env), [{ text: '3' }]).effects).toEqual([{ type: 'start-agent', agent: 'claude' }]);
+    expect(press(opened(env), ['down', 'down', 'enter']).effects).toEqual([{ type: 'review-connection', agent: 'claude' }]);
+    expect(press(opened(env), [{ text: '3' }]).effects).toEqual([{ type: 'review-connection', agent: 'claude' }]);
     expect(press(opened(env), [{ text: '2' }]).effects).toEqual([]);
   });
 
-  it('focuses the installed agent, and Enter starts it with no sign-in and no PHANTOM key saved', () => {
+  it('focuses the installed agent and sends Enter to the missing provider', () => {
     const state = startState(readWorkspace(plansEnv(), bin => bin === 'codex'), { columns: 80, rows: 24 });
     expect(state.focus).toEqual({ at: 'agent', agent: 'codex' });
     const started = press(state, ['enter']);
-    expect(started.effects).toEqual([{ type: 'start-agent', agent: 'codex' }]);
-    expect(started.state.focus).toEqual(state.focus);
+    expect(started.effects).toEqual([]);
+    expect(started.state).toMatchObject({ tab: 'providers', preferredAgent: 'codex', focus: { at: 'provider', account: 'gateway' } });
   });
 
   it('unconfigured Agent lands on Set up: Enter jumps to Providers when no account is ready, or Settings when one is', () => {
@@ -151,7 +150,7 @@ describe('the workspace reducer: Agent', () => {
     const state = startState(readWorkspace(env, (bin) => INSTALLED(bin) || bin === 'gemini'), { columns: 120, rows: 40 });
     expect(state.data.agents.map((agent) => agent.agent)).toEqual(['pi', 'opencode', 'claude', 'codex', 'gemini']);
     expect(press(state, [{ text: '5' }]).effects).toEqual([]);
-    expect(press(state, ['down', 'down', 'down', 'down', 'enter']).effects).toEqual([{ type: 'start-agent', agent: 'codex' }].filter(() => false));
+    expect(press(state, ['down', 'down', 'down', 'down', 'enter']).effects).toEqual([]);
   });
 });
 

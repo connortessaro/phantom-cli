@@ -136,7 +136,7 @@ export function step(state: WorkspaceState, press: KeyPress): Step {
   if (tab.keyShare === 'list' && isKey(press, 'left', 'right')) return nextTab(fresh, isKey(press, 'left') ? -1 : 1);
   if (isKey(press, 'tab')) return nextTab(fresh, 1);
   if (isKey(press, 'shift-tab')) return nextTab(fresh, -1);
-  if (isKey(press, 'escape')) return tab.onEscape() ?? switchTab(fresh, fresh.folderAgent ? 'overview' : 'agent');
+  if (isKey(press, 'escape')) return tab.onEscape() ?? switchTab(fresh, 'agent');
   return tab.onKey(press);
 }
 
@@ -163,17 +163,14 @@ export function commandDone(state: WorkspaceState, data: WorkspaceData, result: 
   const shortStatus = saved.length ? `Saved ${inWords(saved.map((row) => SETTING_SAVED_NAMES[row] ?? row))}` : headline.length <= 28 ? headline : 'Done';
   const unlisted = result.code === 0 ? unlistedTiers(state.models, result.argv) : [];
   const transientStatus: TransientStatus | null =
-    result.code !== 0 || state.tab === 'overview'
+    result.code !== 0 || state.tab === 'agent'
       ? null
       : unlisted.length
         ? { text: `! Saved, ${unlisted.map((row) => TIER_ROW_NAMES[row]).join(' and ')} model not in list`, tone: 'warn' }
         : { text: `✓ ${shortStatus}`, tone: 'good' };
   const next = withData({ ...state, pendingTiers: clearedPending, activity: { kind: 'idle' }, result, transientStatus, models: { status: 'idle' } }, data);
-  if (result.code === 0 && !state.data.configured && data.configured) {
-    if (state.folderAgent) return switchTab(next, 'overview').state;
-    if (state.preferredAgent) return switchTab(next, 'agent').state;
-  }
-  const addedFirstProvider = state.tab === 'providers' && state.folderAgent && !data.configured
+  if (result.code === 0 && !state.data.configured && data.configured && state.preferredAgent) return switchTab(next, 'agent').state;
+  const addedFirstProvider = state.tab === 'providers' && state.preferredAgent && !data.configured
     && !state.data.providers.some((provider) => provider.state.ready) && data.providers.some((provider) => provider.state.ready);
   if (result.code === 0 && addedFirstProvider) return switchTab(next, 'settings').state;
   const added = result.code === 0 && addingProvider ? data.providers.find((p) => p.name === addingProvider && p.state.ready) : undefined;

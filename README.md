@@ -20,7 +20,7 @@ For each routing decision the CLI sends message history, including tool results,
 
 1. Run `phantom`. Under **PROVIDERS**, connect the accounts you want to use: a key for a provider such as Z.AI or the Vercel AI Gateway, or your ChatGPT plan.
 2. Under **SETTINGS**, pick a model for Standard and one for Frontier.
-3. Under **AGENT**, pick an agent and press Enter. Or start one with `phantom pi`, `phantom opencode`, `phantom claude` or `phantom codex`.
+3. Under **AGENT**, pick an agent and review the connection for this folder. Choose **Approve & start**.
 4. Under **REPORT**, or with `phantom report`, see which tier each request went to and what it cost in tokens and time.
 
 `phantom doctor` checks the setup and says how to fix each problem it finds.
@@ -41,10 +41,9 @@ Build succeeds | standard | dimensions | hold 0
 
 ## The workspace
 
-`phantom` opens on **OVERVIEW**. Use Tab or the arrow keys to change tabs. Press `?` for help and `q` to quit.
+`phantom` opens on **AGENT**. Use Tab or the arrow keys to change tabs. Press `?` for help and `q` to quit.
 
-- **OVERVIEW** shows your folder, agent, and next action. Press `o` to turn routing on or off. The macOS binary also opens a menu bar monitor.
-- **AGENT**: start an agent, and see both tiers and the last 24 hours of requests.
+- **AGENT** shows your folder, agents, models and live sessions. Press `o` to turn routing on or off. The macOS binary also opens a menu bar monitor.
 - **PROVIDERS**: connect and remove accounts. `✓` means PHANTOM found that account's key on this computer.
 - **SETTINGS**: the model for each tier, **Sensitivity** (how soon a task moves up to Frontier: balanced, conservative or strict), the local request log, and Improve AI model.
 - **REPORT**: requests per hour over 24 hours, or per day over 7 or 30 days, with the split between tiers and the tokens and latency for each model.
@@ -53,7 +52,7 @@ Build succeeds | standard | dimensions | hold 0
 
 ## Use your usual agent command
 
-Run `phantom` in your project folder. Choose your agent, review the models and data sharing, then choose **Approve & start**. New connections made from Overview start with a Frontier cap of zero. Change it during review.
+Run `phantom` in your project folder. Choose your agent, review the models and data sharing, then choose **Approve & start**. New connections start with a Frontier cap of zero. Change it during review.
 
 To type plain `codex` from an approved folder, run `eval "$(phantom shell)"` in Bash or Zsh. The shell helper leaves existing aliases and functions in place. Use `phantom connect codex` to approve from the CLI, and `phantom status --local --json` to check for routed requests.
 
@@ -77,7 +76,7 @@ phantom claude -- -p "explain this repo"
 
 | Command | What it does |
 | --- | --- |
-| `phantom` | Open the workspace on OVERVIEW |
+| `phantom` | Open the agent list for this folder |
 | `phantom pi`, `opencode`, `claude`, `codex` | Start that agent with routing |
 | `phantom settings` | Open the workspace on SETTINGS |
 | `phantom settings --standard <account>:<model>` | Set a tier from a script, for example `--standard zai:glm-5.4`. `--frontier` sets the other tier |

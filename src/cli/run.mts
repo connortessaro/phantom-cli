@@ -71,7 +71,7 @@ export async function run(
     const counted = countRun('picker');
     try {
       startMenu(env, io.stderr);
-      return (await openWorkspace(env, runCommand, 'overview')).code;
+      return (await openWorkspace(env, runCommand)).code;
     } catch (err) {
       return handleError(err, io.stderr, { human: io.isTTY, env });
     } finally {

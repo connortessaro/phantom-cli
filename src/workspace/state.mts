@@ -4,7 +4,7 @@ import type { ConnectableProvider, ModelOptions, UsageDays, WorkspaceData } from
 import type { Size } from './layout.mts';
 import type { PickerFocus } from './picker.mts';
 
-export const TAB_ORDER = ['overview', 'agent', 'providers', 'settings', 'report'] as const;
+export const TAB_ORDER = ['agent', 'providers', 'settings', 'report'] as const;
 export type Tab = (typeof TAB_ORDER)[number];
 
 export const SETTINGS_ROWS = ['standard', 'frontier', 'sensitivity', 'log', 'improve-ai-model'] as const;
@@ -20,7 +20,9 @@ export type AccountAction = 'connect' | 'keychain' | 'remove' | 'sign-in' | 'sig
 /** The highlighted button of a two-button dialog: cancel leaves things as they are, confirm goes ahead. */
 export type DialogButton = 'cancel' | 'confirm';
 
-export type AgentFocus = { at: 'agent'; agent: Agent } | { at: 'set-up' };
+export type AgentFocus =
+  | ({ at: 'agent'; agent: Agent } | { at: 'set-up' }) & { sessionTop?: number }
+  | { at: 'review-connection'; review: ConnectionReview; highlighted: DialogButton };
 
 /**
  * Where a key being typed goes once saved: to a provider already in the list, or to one being added
@@ -42,12 +44,7 @@ export type SettingsFocus = { at: 'setting'; row: SettingsRow } | (PickerFocus &
 
 export type ReportFocus = { at: 'tab-bar' } | { at: 'range' } | { at: 'lines'; top: number };
 
-export type OverviewFocus =
-  | { at: 'sessions'; top: number }
-  | { at: 'connect-agent'; agent: Agent }
-  | { at: 'review-connection'; review: ConnectionReview; highlighted: DialogButton };
-
-export type TabFocus = { overview: OverviewFocus; agent: AgentFocus; providers: ProvidersFocus; settings: SettingsFocus; report: ReportFocus };
+export type TabFocus = { agent: AgentFocus; providers: ProvidersFocus; settings: SettingsFocus; report: ReportFocus };
 
 /** The keyboard help over a tab, and the focus it gives back when it closes. */
 export type Help<F> = { at: 'help'; backTo: F };
@@ -71,7 +68,6 @@ export type Shared = {
   size: Size;
   providerFilter: string;
   preferredAgent?: Agent;
-  folderAgent?: Agent;
   pendingTiers: Partial<Record<ModelTierRow, string>>;
   models: ModelOptions;
   usageDays: UsageDays;
@@ -92,7 +88,6 @@ export type Effect =
   | { type: 'review-connection'; agent: Agent }
   | { type: 'approve-and-start'; review: ConnectionReview }
   | { type: 'start-folder-agent'; agent: Agent }
-  | { type: 'start-agent'; agent: Agent }
   | { type: 'load-models' }
   | { type: 'reload' }
   | { type: 'exit'; code: number };
