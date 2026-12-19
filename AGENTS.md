@@ -1,6 +1,6 @@
 # Working on the PHANTOM CLI
 
-The PHANTOM CLI (`phantom`) is the Apache-2.0 command line for PHANTOM
+The PHANTOM CLI (`phantom`) is the MIT-licensed command line for PHANTOM
 ([LICENSE](LICENSE)). It starts coding agents and routes their requests to the
 user's own accounts with phantom: `phantom` (the Agent, Providers, Settings and
 Report tabs), `phantom pi|opencode|codex|claude`, `phantom settings`,

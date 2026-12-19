@@ -114,4 +114,6 @@ pnpm build
 
 `pnpm tui:browser` serves the workspace in a browser with a throwaway home folder, for checking screen changes. [AGENTS.md](AGENTS.md) has the security rules and release steps.
 
-Apache-2.0 licensed.
+## License
+
+The [MIT license](LICENSE) covers the PHANTOM CLI. See [third-party notices](THIRD_PARTY_NOTICES.md) for the Ramp CLI attribution.

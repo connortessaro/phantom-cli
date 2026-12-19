@@ -44,11 +44,12 @@ jobs:
           fi
       - run: pnpm build:binary
       - run: pnpm smoke:binary
-      - name: Pack the file as phantom
+      - name: Pack the CLI and license notices
         run: |
           mkdir pack
+          cp LICENSE THIRD_PARTY_NOTICES.md pack/
           cp dist-binary/phantom-${{ matrix.system }}-${{ matrix.cpu }} pack/phantom
-          tar -czf phantom-${{ matrix.system }}-${{ matrix.cpu }}.tar.gz -C pack phantom
+          tar -czf phantom-${{ matrix.system }}-${{ matrix.cpu }}.tar.gz -C pack phantom LICENSE THIRD_PARTY_NOTICES.md
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: phantom-${{ matrix.system }}-${{ matrix.cpu }}

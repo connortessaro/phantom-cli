@@ -24,7 +24,8 @@ describe('cli/process', () => {
     expect(manifest.publishConfig).toBeUndefined();
     expect(manifest.files).toBeUndefined();
     expect(manifest.scripts.prepare).toBeUndefined();
-    expect(manifest.license).toBe('Apache-2.0');
+    expect(manifest.license).toBe('MIT');
+    expect(readFileSync(path.join(cliDir, 'LICENSE'), 'utf8')).toMatch(/^MIT License/);
     const readme = readFileSync(path.join(cliDir, 'README.md'), 'utf8');
     expect(readme).not.toMatch(/`phantom-key`|\bpai (login|setup|key|claude|codex|pi|fund)\b|@phantomcodes\/pai/);
   });

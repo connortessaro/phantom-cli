@@ -41,7 +41,7 @@
   "bugs": {
     "url": "https://github.com/connortessaro/phantom-cli/issues"
   },
-  "license": "Apache-2.0",
+  "license": "MIT",
   "author": "Harbor Financial LLC",
   "devDependencies": {
     "@types/node": "^24.19.2",
