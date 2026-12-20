@@ -42,6 +42,11 @@ it('keeps every reported model and preserves token usage independently of charge
   });
   expect(receiptOf({ status: 429, type: 'application/json', body: 'retry later' }))
     .toEqual({ status: 429, models: [], charge: null, usage: null });
+  for (const model of ['tool result with private text', 'a'.repeat(201), 'private\ntext', 'https://host?token=secret']) {
+    expect(receiptOf({ status: 200, type: 'application/json', body: JSON.stringify({ model }) }).models).toEqual([]);
+  }
+  expect(receiptOf({ status: 200, type: 'application/json', body: '{"model":"anthropic/claude-5.5:latest"}' }).models)
+    .toEqual(['anthropic/claude-5.5:latest']);
 });
 
 it('rejects non-loopback plaintext, missing credentials, and identical controls before dispatch', () => {
@@ -116,7 +121,7 @@ const fs = require('node:fs');
       env: { PATH: process.env.PATH, FIXTURE_TIER_KEY: 'test-tier', FIXTURE_PROVIDER_KEY: 'test-provider' },
     });
     const report = JSON.parse(result.stdout);
-    expect(report).toMatchObject({ opencodeVersion: '2.5.1', inference: 'configured', arms: [
+    expect(report).toMatchObject({ schema: 1, opencodeVersion: '2.5.1', inference: 'configured', arms: [
       { arm: 'standard', pickedTier: 'standard', servedModels: ['standard-observed'], grade: 'fail', costMicroUsd: null },
       { arm: 'frontier', pickedTier: 'frontier', servedModels: ['frontier-observed'], grade: 'pass', costMicroUsd: 42 },
       { arm: 'phantom', pickedTier: 'standard', servedModels: ['standard-observed'], grade: 'fail', costMicroUsd: null },

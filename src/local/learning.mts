@@ -8,10 +8,10 @@ import type { Tier } from './config.mts';
 const categories = ['tests', 'build', 'types', 'lint'] as const;
 type Category = typeof categories[number];
 type Sample = { time: number; category: Category; failed: boolean };
-type Check = { category: Category; key: string; id: string; failed: boolean };
+type Check = { category: Category; key: string; id: string; failed: boolean; shellExitCode?: number };
 const digest = (value: string) => createHash('sha256').update(value).digest('hex');
 
-function latestCheck(messages: unknown, shellExit?: { id: string; code: number }): Check | undefined {
+export function latestCheck(messages: unknown, shellExit?: { id: string; code: number }): Check | undefined {
   if (!Array.isArray(messages)) return;
   const result = messages.at(-1);
   const assistant = messages.at(-2);
@@ -34,7 +34,10 @@ function latestCheck(messages: unknown, shellExit?: { id: string; code: number }
       : /^(typecheck|tsc|check)$/.test(name) ? 'types'
       : /^(lint|eslint|clippy)$/.test(name) ? 'lint' : null;
     if (!category) return;
-    return { category, key: digest(JSON.stringify([command, args.workdir ?? args.cwd ?? null])), id: call.id, failed: Number(exit) !== 0 };
+    return {
+      category, key: digest(JSON.stringify([command, args.workdir ?? args.cwd ?? null])),
+      id: call.id, failed: Number(exit) !== 0, shellExitCode: tool === 'shell' ? Number(exit) : undefined,
+    };
   } catch {
     return;
   }

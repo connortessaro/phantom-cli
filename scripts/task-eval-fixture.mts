@@ -34,18 +34,24 @@ export function gradeTask(folder: string): 'pass' | 'fail' {
     price('international', true) === 2300 && price('international', false) === 2300 ? 'pass' : 'fail';
 }
 
-export async function fixtureProvider(_url: URL | RequestInfo, init?: RequestInit): Promise<Response> {
+export async function fixtureProvider(_url: URL | RequestInfo, init?: RequestInit, dynamic = false): Promise<Response> {
   const body = JSON.parse(String(init?.body));
-  const canEdit = body.model === 'fixture-frontier' && body.tools?.some(({ function: tool }: { function: { name: string } }) => tool.name === 'edit')
-    && body.messages.at(-1)?.role === 'user';
-  const tool = {
+  const hasTool = (name: string) => body.tools?.some(({ function: tool }: { function: { name: string } }) => tool.name === name);
+  const last = body.messages.at(-1);
+  const canRead = dynamic && body.model === 'fixture-standard' && hasTool('read') && last?.role === 'user';
+  const canEdit = body.model === 'fixture-frontier' && hasTool('edit')
+    && (last?.role === 'user' || (dynamic && last?.tool_call_id === 'call_shipping_read'));
+  const tool = canRead ? {
+    index: 0, id: 'call_shipping_read', type: 'function',
+    function: { name: 'read', arguments: JSON.stringify({ path: task.filename }) },
+  } : canEdit ? {
     index: 0, id: 'call_shipping_edit', type: 'function',
     function: { name: 'edit', arguments: JSON.stringify({ path: task.filename, oldString: snapshot.trim(), newString: fixedSnapshot.trim() }) },
-  };
+  } : null;
   const response = { id: 'eval-fixture', object: 'chat.completion.chunk', created: 1, model: body.model };
   const chunks = [
-    { ...response, choices: [{ index: 0, delta: { role: 'assistant', ...(canEdit ? { tool_calls: [tool] } : { content: 'Finished.' }) }, finish_reason: null }] },
-    { ...response, choices: [{ index: 0, delta: {}, finish_reason: canEdit ? 'tool_calls' : 'stop' }], usage: {
+    { ...response, choices: [{ index: 0, delta: { role: 'assistant', ...(tool ? { tool_calls: [tool] } : { content: 'Finished.' }) }, finish_reason: null }] },
+    { ...response, choices: [{ index: 0, delta: {}, finish_reason: tool ? 'tool_calls' : 'stop' }], usage: {
       prompt_tokens: 20, completion_tokens: 5, total_tokens: 25, cost: body.model === 'fixture-frontier' ? 0.000040 : 0.000010,
     } },
   ];

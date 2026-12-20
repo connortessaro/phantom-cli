@@ -18,7 +18,7 @@ import type { Outcome, RequestRecord } from './request-log.mts';
 import { MAX_WAIT_MS, pause, retryAfterMs } from './retry-after.mts';
 import { isUsageLimit, limitReply } from './limits.mts';
 import { KEY_FIX, keyRefusedNote, problemNotice, statusLine, type KeyRefusal } from './status-line.mts';
-import { createWorkerResolver, openCodeCheckExit, openCodeRequestKind } from './agent-headers.mts';
+import { createWorkerResolver, openCodeCheckExit, openCodeRequestKind, type OpenCodeRequestKind, type WorkerName } from './agent-headers.mts';
 import type { createProjectLearning } from './learning.mts';
 import type { trackSession } from '../bridge/live.mts';
 import type { TraceInput } from './traces.mts';
@@ -26,6 +26,13 @@ import type { TraceInput } from './traces.mts';
 export type LocalServer = {
   url: string;
   close(): Promise<void>;
+};
+
+export type ProviderDispatch = {
+  requestId: string;
+  workerId: WorkerName;
+  kind?: OpenCodeRequestKind;
+  shellExit?: ReturnType<typeof openCodeCheckExit>;
 };
 
 export type LocalServerOptions = {
@@ -41,7 +48,7 @@ export type LocalServerOptions = {
   config: LocalConfig;
   keys: Record<string, string>;
   endpoints: Record<string, string>;
-  fetchChatCompletions?: typeof fetch;
+  fetchChatCompletions?: (url: string, init: RequestInit, dispatch: ProviderDispatch) => Promise<Response>;
   picker: Picker;
   record?: (record: RequestRecord, actualTier: Tier) => void;
   warn: (line: string) => void;
@@ -282,15 +289,17 @@ export async function startLocalServer(opts: LocalServerOptions): Promise<LocalS
   const inFlight = new Set<Promise<void>>();
   let pending = 0;
 
-  async function tryKeyAccount(target: Target, raw: string, accept: string | undefined, signal: AbortSignal): Promise<Attempt> {
+  async function tryKeyAccount(target: Target, raw: string, accept: string | undefined, signal: AbortSignal, dispatch: ProviderDispatch): Promise<Attempt> {
     let answer: Response;
     try {
-      answer = await (opts.fetchChatCompletions ?? fetch)(endpoints[formatTarget(target)], {
+      const url = endpoints[formatTarget(target)];
+      const init = {
         method: 'POST',
         headers: { 'content-type': 'application/json', accept: accept ?? 'application/json', 'user-agent': `phantom-local/${VERSION}`, authorization: `Bearer ${keys[target.account]}` },
         body: withModel(raw, target.model),
         signal,
-      });
+      };
+      answer = await (opts.fetchChatCompletions ? opts.fetchChatCompletions(url, init, dispatch) : fetch(url, init));
     } catch (err) {
       return unreachable(target, err);
     }
@@ -379,11 +388,12 @@ export async function startLocalServer(opts: LocalServerOptions): Promise<LocalS
     const worker = resolveWorker(headers);
     const independent = Boolean(opts.independent);
     const kind = opts.opencode ? openCodeRequestKind(headers) : undefined;
+    const check = kind === 'primary' ? openCodeCheckExit(headers) : undefined;
     const convo = conversationId(headers, body.messages, worker, kind);
     const stopped = opts.blocked?.();
     if (stopped) return refusePolicy('routing_blocked', stopped);
     const learning = (!kind || kind === 'primary') && (worker === 'Main' || independent)
-      ? opts.learning?.observe(convo, body.messages, kind === 'primary' ? openCodeCheckExit(headers) : undefined)
+      ? opts.learning?.observe(convo, body.messages, check)
       : undefined;
     const adjustment = learning?.adjustment;
     const sensitivity = adjustment ? 'conservative' : config.sensitivity;
@@ -488,7 +498,9 @@ export async function startLocalServer(opts: LocalServerOptions): Promise<LocalS
       activity?.selected(tier, target.model, target.account);
       const attempt = await inPlainWords(planSession
         ? await tryPlan(target, sentBody, abort.signal, planSession)
-        : await tryKeyAccount(target, imagesLeftOut ? JSON.stringify(sentBody) : raw, accept, abort.signal));
+        : await tryKeyAccount(target, imagesLeftOut ? JSON.stringify(sentBody) : raw, accept, abort.signal, {
+          requestId: id, workerId: worker, kind, shellExit: check,
+        }));
       if (abort.signal.aborted) {
         if (attempt.kind !== 'reply') await attempt.answer.body?.cancel().catch(() => {});
         return finish(noAnswer('client-closed'));
