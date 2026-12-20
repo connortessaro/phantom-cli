@@ -28,6 +28,7 @@ const HELP_GROUPS: Array<{ heading: string; rows: HelpRow[] }> = [
       { command: 'phantom claude', about: 'start Claude Code with routing' },
       { command: 'phantom codex', about: 'start Codex with routing' },
       { command: 'phantom opencode', about: 'start OpenCode with routing' },
+      { command: 'phantom task', about: 'run and check one OpenCode task' },
     ],
   },
   {

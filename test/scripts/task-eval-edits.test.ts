@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { classifierHistory } from '../../scripts/task-eval-edits.mts';
+import { classifierHistory } from '../../src/agents/opencode-edits.mts';
 
 const edit = { id: 'a', function: { name: 'edit' } };
 const read = { id: 'b', function: { name: 'read' } };

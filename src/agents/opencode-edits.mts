@@ -1,14 +1,14 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { isObject, list } from '../src/local/chat-answer.mts';
+import { isObject, list } from '../local/chat-answer.mts';
 
-export const editHeader = 'x-phantom-eval-edit-errors';
+export const editHeader = 'x-phantom-opencode-edit-errors';
 
 export function editObserver(root: string, provider: string) {
-  const folder = path.join(root, 'eval-edit-observer');
+  const folder = path.join(root, 'phantom-edit-observer');
   mkdirSync(folder, { mode: 0o700 });
   writeFileSync(path.join(folder, 'index.ts'), `export default {
-    id: "eval-edit-observer",
+    id: "phantom-edit-observer",
     async setup({ session, tool }) {
       const failures = new Map();
       await tool.hook("execute.after", event => {
@@ -18,6 +18,7 @@ export function editObserver(root: string, provider: string) {
         ids.delete(event.id);
         if (event.status === 'error') ids.add(event.id);
         if (ids.size > 16) ids.delete(ids.values().next().value);
+        if (!failures.has(event.sessionID) && failures.size >= 128) failures.delete(failures.keys().next().value);
         failures.set(event.sessionID, ids);
       });
       await session.hook("model.request", event => {

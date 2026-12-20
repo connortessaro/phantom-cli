@@ -7,7 +7,7 @@ import { runToken } from '../src/core/loopback.mts';
 import { isObject } from '../src/local/chat-answer.mts';
 import { TIERS, type Tier } from '../src/local/config.mts';
 import { startLocalServer } from '../src/local/server.mts';
-import { classifierHistory, editHeader } from './task-eval-edits.mts';
+import { classifierHistory, editHeader } from '../src/agents/opencode-edits.mts';
 import { fixtureCharge, fixtureResponse, gradeTask, snapshot, task } from './task-eval-fixture.mts';
 import { openCodeVersion, runOpenCode } from './task-eval-opencode.mts';
 

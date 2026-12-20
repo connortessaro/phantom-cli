@@ -501,6 +501,7 @@ export async function routeOnThisComputer(name: Agent, agentArgs: string[], inpu
       activity,
       connected,
       opencode: name === 'opencode',
+      task: input.task,
       env,
       token,
       notify: (line) => atStart.push(line),
@@ -520,7 +521,9 @@ export async function routeOnThisComputer(name: Agent, agentArgs: string[], inpu
     if (launched.warning) io.stderr(warning(launched.warning) + '\n');
     saveLastAgentRun(name, input, warning);
     const startedAt = Date.now();
-    const code = await waitFor(spec, launched.args, launched.env);
+    const code = input.task
+      ? await input.task.start(spec.bin, launched.args, launched.env, tmp)
+      : await waitFor(spec, launched.args, launched.env);
     await router.close();
     const denied = activity.denials();
     const summary = connected && records.length === 0 && denied === 0

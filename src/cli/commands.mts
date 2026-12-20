@@ -1,5 +1,6 @@
 import type { CommandInput } from '../core/helpers.mts';
 import { AGENTS, type Agent } from '../agents/command.mts';
+import { taskCommand } from '../agents/task.mts';
 import { CLAIMS } from '../core/claims.mts';
 import { feedbackCommand } from './feedback.mts';
 import { replayCommand, reportCommand, settingsCommand } from '../local/command.mts';
@@ -57,6 +58,18 @@ export const COMMANDS: readonly CommandDefinition[] = [
     help: '  pause                             temporarily block new routed requests' },
   { name: 'resume', handler: routingModeCommand, skipTelemetry: true, flags: { kind: 'checked', names: [] },
     help: '  resume                            resume paused routing' },
+  {
+    name: 'task', handler: input => taskCommand(input, launchAgent), skipTelemetry: true,
+    flags: { kind: 'checked', names: ['max-requests', 'timeout-seconds'] },
+    help: `  phantom task "<goal>" [--max-requests N] [--timeout-seconds N] [--json] [-- program args...]
+  Run one OpenCode task in this folder, then run your optional trusted check.
+  The check runs directly with your permissions on the edited files.
+  Example   phantom task "Fix shipping rates" -- node --test
+  The request limit includes workers and retries. Provider charges still apply.
+  The timeout covers agent work and verification. Without a check, the result
+  is unknown. Exit 0 means verified work, 1 a failure, 2 unverified.
+  Use --json for a local receipt without prompts, file names or tool output.`,
+  },
   ...AGENTS_IN_HELP.map((agent): CommandDefinition => ({ name: agent, handler: launchAgent, help: AGENTS[agent].help, flags: { kind: 'passed-to-agent' } })),
   {
     name: 'settings', otherNames: ['config'], handler: settingsCommand,

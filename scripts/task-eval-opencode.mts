@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { AGENTS } from '../src/agents/command.mts';
-import { editObserver } from './task-eval-edits.mts';
+import { editObserver } from '../src/agents/opencode-edits.mts';
 import { task } from './task-eval-fixture.mts';
 
 const exec = promisify(execFile);

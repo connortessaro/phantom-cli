@@ -14,7 +14,7 @@ import { redactSecrets } from '../src/local/redact.mts';
 import type { RequestRecord } from '../src/local/request-log.mts';
 import { startLocalServer, type ProviderDispatch } from '../src/local/server.mts';
 import { fixtureProvider, gradeTask, snapshot, task } from './task-eval-fixture.mts';
-import { classifierHistory, editHeader } from './task-eval-edits.mts';
+import { classifierHistory, editHeader } from '../src/agents/opencode-edits.mts';
 
 const MAX_ATTEMPTS = 6;
 const TIME_LIMIT_MS = 60_000;

@@ -1,0 +1,187 @@
+import { spawn, spawnSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { lstatSync } from 'node:fs';
+import { findModel, loadCatalog } from '../catalog/catalog.mts';
+import { die } from '../core/errors.mts';
+import type { CommandInput } from '../core/helpers.mts';
+import type { Env } from '../core/state.mts';
+import type { OpenCodeRequestKind, WorkerName } from '../local/agent-headers.mts';
+import type { Tier } from '../local/config.mts';
+import { shown } from '../local/redact.mts';
+import type { RequestRecord } from '../local/request-log.mts';
+import { whyInWords } from '../local/status-line.mts';
+import { editObserver } from './opencode-edits.mts';
+
+export type TaskSession = {
+  admit(): boolean;
+  start(bin: string, args: string[], env: Env, tmp: string): Promise<number>;
+  record(record: RequestRecord, actual: Tier, worker: WorkerName, kind: OpenCodeRequestKind | undefined, provider: string, editFailures: number | null): void;
+};
+
+function usage(): never {
+  die('Use phantom task "<goal>" [--max-requests N] [--timeout-seconds N] [--json] [-- program args...].', 'task_usage');
+}
+
+function options(argv: string[]) {
+  const [, goal] = argv;
+  if (!goal?.trim() || goal.startsWith('-')) usage();
+  const split = argv.indexOf('--');
+  const check = split < 0 ? [] : argv.slice(split + 1);
+  if (split >= 0 && !check[0]?.trim()) usage();
+  const flags = new Map<string, number>();
+  for (let i = 2; i < (split < 0 ? argv.length : split); i++) {
+    const match = /^(--json|--table|--max-requests|--timeout-seconds)(?:=(.*))?$/.exec(argv[i]);
+    if (!match || flags.has(match[1])) usage();
+    const [, key, inline] = match;
+    const toggle = key === '--json' || key === '--table';
+    if (toggle && inline !== undefined) usage();
+    const value = toggle ? '1' : inline ?? argv[++i];
+    if (!/^[1-9]\d{0,5}$/.test(value)) usage();
+    flags.set(key, Number(value));
+  }
+  if (flags.has('--json') && flags.has('--table')) usage();
+  return { goal, check, json: flags.has('--json'), maxRequests: flags.get('--max-requests'), seconds: flags.get('--timeout-seconds') };
+}
+
+function checkEnv(env: Env): Env {
+  return { PATH: env.PATH, HOME: env.HOME, TMPDIR: env.TMPDIR, LANG: env.LANG, SystemRoot: env.SystemRoot };
+}
+
+function workingChanges(env: Env) {
+  const entries = new Map<string, string>();
+  for (const args of [['ls-files', '-mo', '--exclude-standard'], ['diff', '--cached', '--name-only', '--relative']]) {
+    const git = spawnSync('git', ['-c', 'core.fsmonitor=false', ...args, '-z', '--', '.'],
+      { env: checkEnv(env), encoding: 'utf8', timeout: 3000, maxBuffer: 2_000_000 });
+    if (git.status !== 0) return null;
+    for (const file of git.stdout.split('\0')) {
+      if (!file) continue;
+      try {
+        const info = lstatSync(file, { throwIfNoEntry: false });
+        entries.set(file, info ? [info.ino, info.size, info.ctimeMs].join('/') : 'deleted');
+      } catch {
+        return null;
+      }
+    }
+  }
+  return entries;
+}
+
+function runProcess(bin: string, args: string[], env: Env, quiet: boolean, signal: AbortSignal): Promise<number | null> {
+  if (signal.aborted) return Promise.resolve(null);
+  return new Promise(resolve => {
+    const group = process.platform !== 'win32';
+    const child = spawn(bin, args, { env, detached: group, stdio: quiet ? 'ignore' : ['ignore', 2, 2] });
+    const stop = () => {
+      try {
+        if (group && child.pid) process.kill(-child.pid, 'SIGKILL');
+        else child.kill('SIGKILL');
+      } catch {}
+    };
+    const done = (code: number | null) => {
+      signal.removeEventListener('abort', stop);
+      resolve(code);
+    };
+    signal.addEventListener('abort', stop, { once: true });
+    child.once('error', () => done(null));
+    child.once('close', done);
+  });
+}
+
+type Step = {
+  requestId: string; editFailures: number | null; worker: WorkerName; kind: string; picked: Tier; target: Tier; model: string; reason: string;
+  outcome: RequestRecord['outcome']; tokens: RequestRecord['tokens']; ms: RequestRecord['ms'];
+  listPriceMicroUsd: number | null;
+};
+
+function receiptText(report: ReturnType<typeof summarize>, files: string[] | null) {
+  const cost = report.listPriceMicroUsd === null ? 'cost unknown' : 'estimated list price $' + (report.listPriceMicroUsd / 1e6).toFixed(6);
+  return [
+    'PHANTOM  ·  ' + report.verdict.toUpperCase() + '  ·  ' + report.checkStatus,
+    '  OpenCode ' + report.agentStatus + '  ·  ' + report.dispatches + ' provider attempts  ·  ' + report.elapsedMs + ' ms  ·  ' + cost,
+    ...report.steps.map(step => '  ' + (step.kind === 'primary' ? step.worker : step.kind) + '  ' + (step.target === 'standard' ? 'Standard' : 'Frontier') + '  ' + step.model + '  ·  ' + step.reason
+      + (step.editFailures ? ' · ' + step.editFailures + ' failed edit' + (step.editFailures === 1 ? '' : 's') + ' in context' : '')
+      + (step.picked === step.target ? '' : ' (fallback from ' + step.picked + ')') + (step.outcome === 'ok' ? '' : '  ·  ' + step.outcome)),
+    ...(report.tokens ? ['  Tokens  ' + report.tokens.in + ' in  ·  ' + report.tokens.out + ' out'] : ['  Token usage incomplete']),
+    ...(files ? ['  Working tree changes  ' + files.length, ...files.slice(0, 12).map(file => '    ' + shown(JSON.stringify(file)))] : ['  Working tree comparison unavailable']),
+    ...(report.limit ? [report.limit === 'interrupt' ? '  Interrupted.' : '  Stopped at the ' + report.limit + ' limit.'] : []),
+    ...(!report.routed ? ['  No successful main request observed. Routing unverified.'] : []),
+    ...(report.verdict === 'unknown' ? ['  Verify the work before accepting it.'] : []),
+  ].join('\n') + '\n';
+}
+
+function summarize(steps: Step[], dispatches: number, checkExit: number | null, requested: boolean,
+  agentExit: number, limit: string | null, elapsedMs: number, files: string[] | null) {
+  const verified = checkExit !== null;
+  const routed = steps.some(s => s.worker === 'Main' && s.outcome === 'ok' && s.kind === 'primary');
+  const grade = !verified ? 'unknown' : checkExit === 0 ? 'pass' : 'fail';
+  const verdict = grade === 'fail' ? 'failed' : !verified || agentExit !== 0 || limit || !routed ? 'unknown' : 'verified';
+  const complete = dispatches > 0 && dispatches === steps.length;
+  return {
+    version: 1, taskId: randomUUID(), agent: 'opencode', agentExit, agentStatus: agentExit ? 'interrupted or failed' : 'exited normally',
+    checkExit, checkStatus: !requested ? 'no check supplied' : !verified ? 'check unavailable' : checkExit === 0 ? 'check passed' : 'check failed',
+    grade, verdict, routed,
+    changedPaths: files?.length ?? null, elapsedMs, limit, dispatches,
+    tokens: complete && steps.every(s => s.tokens !== null)
+      ? steps.reduce((total, s) => ({ in: total.in + s.tokens!.in, out: total.out + s.tokens!.out }), { in: 0, out: 0 }) : null,
+    listPriceMicroUsd: complete && steps.every(s => s.listPriceMicroUsd !== null) ? steps.reduce((n, s) => n + s.listPriceMicroUsd!, 0) : null,
+    steps,
+  };
+}
+
+export async function taskCommand(input: CommandInput, launch: (command: CommandInput) => Promise<number>) {
+  const { env, io } = input;
+  const { goal, check, json, maxRequests, seconds } = options(input.argv);
+  const catalog = loadCatalog(env);
+  const steps: Step[] = [];
+  const started = performance.now();
+  const before = workingChanges(env);
+  const controller = new AbortController();
+  let dispatches = 0;
+  let limit: string | null = null;
+  const stop = (reason: string) => {
+    limit ??= reason;
+    controller.abort();
+  };
+  const interrupted = () => stop('interrupt');
+  const timer = seconds ? setTimeout(() => stop('time'), seconds * 1000) : undefined;
+  const task: TaskSession = {
+    admit() {
+      if (maxRequests && dispatches >= maxRequests) stop('request');
+      if (controller.signal.aborted) return false;
+      dispatches++;
+      return true;
+    },
+    async start(bin, args, childEnv, tmp) {
+      const config = JSON.parse(childEnv.OPENCODE_CONFIG_CONTENT!);
+      config.plugins.push(editObserver(tmp, config.model.split('/')[0]));
+      const agentEnv = { ...childEnv, OPENCODE_CONFIG_CONTENT: JSON.stringify(config) };
+      return (await runProcess(bin, args, agentEnv, json, controller.signal)) ?? 1;
+    },
+    record(record, target, worker, kind, provider, editFailures) {
+      const { picked, tokens, outcome, ms } = record;
+      const price = findModel(catalog, provider, record.model)?.price;
+      const estimate = tokens && price && !price.varies && outcome === 'ok'
+        ? Math.ceil(tokens.in * price.inputPerMillion + tokens.out * price.outputPerMillion) : null;
+      steps.push({ requestId: record.id, editFailures, worker, kind: kind ?? 'unknown', picked, target, model: shown(record.model), outcome, ms, tokens,
+        reason: record.reason === 'router:override' ? 'routing override' : whyInWords({ tier: picked, reason: record.reason }, 'routing policy'), listPriceMicroUsd: estimate });
+    },
+  };
+  process.on('SIGINT', interrupted);
+  process.on('SIGTERM', interrupted);
+  process.on('SIGHUP', interrupted);
+  try {
+    const agentExit = await launch({ ...input, task, argv: ['opencode', '--', 'run', goal], subcommand: undefined });
+    const after = workingChanges(env);
+    const files = before && after ? [...new Set([...before.keys(), ...after.keys()])].filter(key => before.get(key) !== after.get(key)) : null;
+    const checkExit = check.length && !controller.signal.aborted
+      ? await runProcess(check[0], check.slice(1), checkEnv(env), json, controller.signal) : null;
+    const report = summarize(steps, dispatches, checkExit, Boolean(check.length), agentExit, limit, Math.round(performance.now() - started), files);
+    io.stdout(json ? JSON.stringify(report) + '\n' : receiptText(report, files));
+    return report.verdict === 'unknown' ? 2 : report.verdict === 'failed' ? 1 : 0;
+  } finally {
+    clearTimeout(timer);
+    process.off('SIGINT', interrupted);
+    process.off('SIGTERM', interrupted);
+    process.off('SIGHUP', interrupted);
+  }
+}

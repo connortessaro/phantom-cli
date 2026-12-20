@@ -1,3 +1,4 @@
+import { classifierHistory, editHeader } from '../agents/opencode-edits.mts';
 import { randomBytes } from 'node:crypto';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -36,6 +37,7 @@ export type ProviderDispatch = {
 };
 
 export type LocalServerOptions = {
+  task?: import('../agents/task.mts').TaskSession;
   connected?: boolean;
   independent?: boolean;
   opencode?: boolean;
@@ -406,8 +408,12 @@ export async function startLocalServer(opts: LocalServerOptions): Promise<LocalS
     }
     const decideStart = performance.now();
     let pick: TierPick;
+    let failedEdits = 0;
+    const history = opts.task && kind === 'primary'
+      ? classifierHistory(body.messages, headers.get(editHeader), () => failedEdits++)
+      : null;
     try {
-      pick = await opts.picker(headers, body.messages, { worker, independent, sensitivity, ...(kind && { kind }) });
+      pick = await opts.picker(headers, history ?? body.messages, { worker, independent, sensitivity, ...(kind && { kind }) });
     } catch (error) {
       if (error instanceof CliError && error.code === 'routing_blocked') return refusePolicy(error.code, error.message);
       throw error;
@@ -460,6 +466,7 @@ export async function startLocalServer(opts: LocalServerOptions): Promise<LocalS
       activity?.finish(record, tier);
       learning?.completed(tier, record.outcome);
       opts.record?.(record, tier);
+      opts.task?.record(record, tier, worker, kind, account.provider, history ? failedEdits : null);
       opts.trace?.({ record, tiers: config.tiers, request: body, received: { sse: received.sse, text: received.parts.join('') } });
     };
     const noAnswer = (outcome: Outcome) => ({ status: null, outcome, firstByte: null, tokens: null });
@@ -495,6 +502,7 @@ export async function startLocalServer(opts: LocalServerOptions): Promise<LocalS
       if (abort.signal.aborted) return finish(noAnswer('client-closed'));
       const blocked = opts.blocked?.();
       if (blocked) return refusePolicy('routing_blocked', blocked);
+      if (opts.task && !opts.task.admit()) return refusePolicy('task_limit', 'PHANTOM reached your task limit.');
       activity?.selected(tier, target.model, target.account);
       const attempt = await inPlainWords(planSession
         ? await tryPlan(target, sentBody, abort.signal, planSession)
