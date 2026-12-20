@@ -18,12 +18,13 @@ const ANSWER_LIMIT_MS = 30_000;
  * The run's provider and models are read from the run's config in `env`. Returns the message to stop with, or null
  * when every folder is clean. Rejects with the spawn error when OpenCode can't be started (not installed).
  */
-export async function openCodeRoutingProblem(env: Env, args: string[], cwd: string, limitMs = ANSWER_LIMIT_MS, approvedFolder?: string): Promise<string | null> {
+export async function openCodeRoutingProblem(env: Env, args: string[], cwd: string, limitMs = ANSWER_LIMIT_MS,
+  approvedFolder?: string, signal?: AbortSignal): Promise<string | null> {
   const run = runProvider(env);
   const folders = foldersOpenCodeReads(args, cwd);
   const session = sessionNamed(args);
   if (session) {
-    const found = await sessionFolder(session, env, cwd, limitMs);
+    const found = await sessionFolder(session, env, cwd, limitMs, signal);
     if ('problem' in found) return found.problem;
     folders.push(found.folder);
   }
@@ -31,7 +32,7 @@ export async function openCodeRoutingProblem(env: Env, args: string[], cwd: stri
     return 'PHANTOM needs approval in the folder OpenCode opens. Start OpenCode from that folder or run command opencode to launch directly.';
   }
   for (const folder of new Set(folders)) {
-    const problem = await folderProblem(run, env, folder, limitMs);
+    const problem = await folderProblem(run, env, folder, limitMs, signal);
     if (problem) return problem;
   }
   return null;
@@ -66,8 +67,8 @@ function sessionNamed(args: string[]): string | null {
  * The folder a saved session was started in. OpenCode runs a session named with -s with that folder's config, even
  * from another folder, so that folder is checked too. `opencode session export` says where it is.
  */
-async function sessionFolder(id: string, env: Env, cwd: string, limitMs: number): Promise<{ folder: string } | { problem: string }> {
-  const exported = await askOpenCode(['session', 'export', '--standalone', id], env, cwd, limitMs);
+async function sessionFolder(id: string, env: Env, cwd: string, limitMs: number, signal?: AbortSignal): Promise<{ folder: string } | { problem: string }> {
+  const exported = await askOpenCode(['session', 'export', '--standalone', id], env, cwd, limitMs, signal);
   let folder: unknown;
   try {
     folder = (JSON.parse(exported.stdout) as { info?: { location?: { directory?: unknown } } }).info?.location?.directory;
@@ -81,8 +82,8 @@ async function sessionFolder(id: string, env: Env, cwd: string, limitMs: number)
   };
 }
 
-async function folderProblem(run: RunProvider, env: Env, folder: string, limitMs: number): Promise<string | null> {
-  const listed = await askOpenCode(['models', '--standalone'], env, folder, limitMs);
+async function folderProblem(run: RunProvider, env: Env, folder: string, limitMs: number, signal?: AbortSignal): Promise<string | null> {
+  const listed = await askOpenCode(['models', '--standalone'], env, folder, limitMs, signal);
   if (listed.code !== 0) {
     return `phantom opencode stopped before starting OpenCode: it first asks OpenCode which models it can use, and OpenCode answered with an error: ${lastLine(listed.stderr) || `exit code ${listed.code}`}. Fix that, then run phantom opencode again.`;
   }
@@ -91,7 +92,7 @@ async function folderProblem(run: RunProvider, env: Env, folder: string, limitMs
     .map((line) => line.trim())
     .filter((model) => model && !run.models.includes(model));
 
-  const answer = await askOpenCode(['debug', 'config', '--standalone'], env, folder, limitMs);
+  const answer = await askOpenCode(['debug', 'config', '--standalone'], env, folder, limitMs, signal);
   const others = otherConfigs(answer.stdout, run.id);
   if (!others) {
     return `phantom opencode stopped before starting OpenCode: it couldn't read OpenCode's list of config files (\`opencode debug config\`${answer.code === 0 ? '' : `: ${lastLine(answer.stderr) || `exit code ${answer.code}`}`}), so it can't tell whether one sends calls elsewhere. Fix that, then run phantom opencode again.`;
@@ -153,8 +154,9 @@ function fileList(sources: Source[]): string {
  * still holding its output open is stopped. If OpenCode hasn't exited after `limitMs`, the whole group is stopped.
  * Ctrl+C reaches only phantom's own group, so on SIGINT or SIGTERM phantom stops OpenCode's group before it exits.
  */
-function askOpenCode(args: string[], env: Env, folder: string, limitMs: number): Promise<{ code: number; stdout: string; stderr: string }> {
+function askOpenCode(args: string[], env: Env, folder: string, limitMs: number, signal?: AbortSignal): Promise<{ code: number; stdout: string; stderr: string }> {
   return new Promise((resolve, reject) => {
+    signal?.throwIfAborted();
     const child = spawn('opencode', args, { cwd: folder, env: env as NodeJS.ProcessEnv, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
     let stdout = '';
     let stderr = '';
@@ -172,15 +174,20 @@ function askOpenCode(args: string[], env: Env, folder: string, limitMs: number):
       process.kill(process.pid, signal);
     };
     const stopListening = () => {
+      signal?.removeEventListener('abort', stopGroup);
       process.off('SIGINT', onSignal);
       process.off('SIGTERM', onSignal);
     };
-    process.on('SIGINT', onSignal);
-    process.on('SIGTERM', onSignal);
+    if (signal) signal.addEventListener('abort', stopGroup, { once: true });
+    else {
+      process.on('SIGINT', onSignal);
+      process.on('SIGTERM', onSignal);
+    }
     const finish = (answer: { code: number; stdout: string; stderr: string }) => {
       clearTimeout(timer);
       stopListening();
-      resolve(answer);
+      if (signal?.aborted) reject(signal.reason);
+      else resolve(answer);
     };
     const timer = setTimeout(() => {
       stopGroup();

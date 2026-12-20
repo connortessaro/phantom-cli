@@ -6,7 +6,7 @@ import { shown } from '../local/redact.mts';
 import { watchFiles } from './task-check.mts';
 
 type AcceptanceCheck = { id: string; criterion: string; command: string[]; failExitCodes: number[] };
-type CheckResult = { id: string; grade: 'pass' | 'fail' | 'unknown'; exit: number | null; elapsedMs: number };
+export type CheckResult = { id: string; grade: 'pass' | 'fail' | 'unknown'; exit: number | null; elapsedMs: number };
 
 function invalid(): never {
   die('Use a trusted version 1 task contract with a goal, files, protect and named checks. See phantom task --help.', 'task_contract', 2);
@@ -54,7 +54,8 @@ export function loadContract(file: string) {
 }
 
 export async function verifyContract(contract: ReturnType<typeof loadContract>,
-  guard: Awaited<ReturnType<typeof watchFiles>>, stopped: () => boolean, run: (command: string[]) => Promise<number | null>) {
+  guard: Awaited<ReturnType<typeof watchFiles>>, stopped: () => boolean, run: (command: string[]) => Promise<number | null>,
+  prepareRetry?: (checks: readonly CheckResult[]) => Promise<void>) {
   const checks: CheckResult[] = contract.criteria.map(({ id }) => ({ id, grade: 'unknown', exit: null, elapsedMs: 0 }));
   const snapshot = stopped() ? undefined : await watchFiles(contract.files, stopped);
   async function uncertainty() {
@@ -70,6 +71,10 @@ export async function verifyContract(contract: ReturnType<typeof loadContract>,
     const exit = await run(item.command);
     const grade = exit === 0 ? 'pass' : exit !== null && item.failExitCodes.includes(exit) ? 'fail' : 'unknown';
     checks[index] = { id: item.id, grade, exit, elapsedMs: Math.round(performance.now() - started) };
+    issue = await uncertainty();
+  }
+  if (prepareRetry && !issue && checks.some(c => c.grade === 'fail') && checks.every(c => c.grade !== 'unknown')) {
+    await prepareRetry(checks);
     issue = await uncertainty();
   }
   if (issue) for (const result of checks) result.grade = 'unknown';

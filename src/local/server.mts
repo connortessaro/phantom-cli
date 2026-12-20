@@ -399,6 +399,10 @@ export async function startLocalServer(opts: LocalServerOptions): Promise<LocalS
     const worker = resolveWorker(headers);
     const independent = Boolean(opts.independent);
     const kind = opts.opencode ? openCodeRequestKind(headers) : undefined;
+    if (kind === 'primary' && worker === 'Main' && opts.task?.recovery &&
+        !opts.task.recovery.observe(headers.get('x-opencode-session-id'))) {
+      return refusePolicy('task_session', 'PHANTOM could not confirm the original OpenCode session.');
+    }
     const check = kind === 'primary' ? openCodeCheckExit(headers) : undefined;
     const convo = conversationId(headers, body.messages, worker, kind);
     const stopped = opts.blocked?.();

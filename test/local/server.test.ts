@@ -11,7 +11,7 @@ import { parseLocalConfig, type LocalConfig } from '../../src/local/config.mts';
 import type { Picker, TierPick } from '../../src/local/decide.mts';
 import { requestLog, requestLogPaths, type RequestLog, type RequestRecord } from '../../src/local/request-log.mts';
 import { stateDir, type Env } from '../../src/core/state.mts';
-import { tenv, cleanDirs } from '../helpers/env.ts';
+import { tenv, cleanDirs, tmp } from '../helpers/env.ts';
 import type { Session } from '../../src/chatgpt/session.mts';
 import { VERSION } from '../../src/core/version.mts';
 import { traceLog, tracesFolder, type TraceLog } from '../../src/local/traces.mts';
@@ -144,6 +144,43 @@ async function taskReceipt(responses: Response[], maxRequests = 10) {
   expect(out).not.toContain(PROMPT);
   return receipt;
 }
+
+it('rejects a different or absent main session before sending recovery work to the router', async () => {
+  const root = tmp();
+  const filename = path.join(root, 'task.json');
+  const checker = path.join(root, 'check.cjs');
+  const result = path.join(root, 'answer');
+  writeFileSync(result, 'partial');
+  writeFileSync(checker, 'process.exit(1)');
+  writeFileSync(filename, JSON.stringify({ version: 1, goal: PROMPT, files: [result], protect: [checker],
+    checks: [{ id: 'rates', criterion: 'Keep rates valid.', command: [process.execPath, checker] }] }));
+  let out = '';
+  const pick = vi.fn(async () => nextPick);
+  const send = vi.fn(async () => Response.json({ model: CONFIG.tiers.standard.model }));
+  const headers = { 'x-phantom-opencode-request-kind': 'primary', 'x-opencode-session-id': 'ses_original' };
+  const code = await taskCommand({
+    env, argv: ['task', '--contract', filename, '--retry-on-failure', '--json'], flags: {}, subcommand: undefined,
+    table: false, baseUrl: undefined, io: { stdout: s => { out += s; }, stderr: () => {} },
+  }, async ({ task }) => {
+    await start(CONFIG, { task, opencode: 'edit-signals', picker: pick, fetchChatCompletions: send });
+    await (await chat(simple, headers)).text();
+    const args = await task!.recovery!.next(0, async () => {});
+    expect(args?.slice(0, 3)).toEqual(['run', '--session', 'ses_original']);
+    for (const id of ['', 'ses_other']) {
+      const denied = await chat(simple, { ...headers, 'x-opencode-session-id': id });
+      expect(denied.status).toBe(403);
+      expect(await denied.text()).toContain('task_session');
+    }
+    expect(pick).toHaveBeenCalledTimes(1);
+    expect(send).toHaveBeenCalledTimes(1);
+    await (await chat(simple, headers)).text();
+    return 0;
+  });
+  expect(code).toBe(1);
+  expect(send).toHaveBeenCalledTimes(2);
+  expect(JSON.parse(out)).toMatchObject({ dispatches: 2, recovery: { status: 'retried', afterDispatches: 1 } });
+  expect(out + JSON.stringify(await saved())).not.toContain('ses_');
+});
 
 it('records a retry and credential fallback once each under the same decision', async () => {
   nextPick = { tier: 'standard', reason: 'router:auto', heldRequests: 2 };

@@ -45,7 +45,7 @@ type AgentSpec = {
   /** Its lines in phantom --help. */
   help: string;
   /** Checks before the agent starts, and stops with the reason when the run could go around phantom. */
-  preflight?(args: string[], env: Env, approvedFolder?: string): Promise<void>;
+  preflight?(args: string[], env: Env, approvedFolder?: string, signal?: AbortSignal): Promise<void>;
   launch(
     proxy: string,
     args: string[],
@@ -301,9 +301,10 @@ export const AGENTS: Record<Agent, AgentSpec> = {
                                     phantom, continues on your own default model.
                                     For one answer:
                                     phantom opencode -- run "<prompt>"`,
-    async preflight(args, env, approvedFolder) {
+    async preflight(args, env, approvedFolder, signal) {
       const run = AGENTS.opencode.launch('http://127.0.0.1:9', args, env, '', 'not-a-token');
-      const problem = await openCodeRoutingProblem(run.env, args, process.cwd(), undefined, approvedFolder).catch((err: NodeJS.ErrnoException) => {
+      const problem = await openCodeRoutingProblem(run.env, args, process.cwd(), undefined, approvedFolder, signal).catch((err: NodeJS.ErrnoException) => {
+        if (signal?.aborted) return null;
         throw err.code === 'ENOENT' ? new Error(notInstalled(AGENTS.opencode)) : err;
       });
       if (problem) die(problem, 'opencode_config');
@@ -341,10 +342,14 @@ export const AGENTS: Record<Agent, AgentSpec> = {
       // --standalone runs OpenCode on a server of its own for this run. Without it OpenCode talks to its
       // shared background server, which "owns sessions, configuration" (https://opencode.ai/docs/cli/) and
       // never sees this run's config or token.
-      return { args: args[0] === 'serve' ? args : ['--standalone', ...args], env: { ...withoutKeys(env), OPENCODE_CONFIG_CONTENT: JSON.stringify(config), PHANTOM_AGENT_TOKEN: token } };
+      return { args: openCodeArgs(args), env: { ...withoutKeys(env), OPENCODE_CONFIG_CONTENT: JSON.stringify(config), PHANTOM_AGENT_TOKEN: token } };
     },
   },
 };
+
+function openCodeArgs(args: string[]) {
+  return args[0] === 'serve' ? args : ['--standalone', ...args];
+}
 
 function openCodeRelayPlugin(tmp: string): string {
   const plugin = path.join(tmp, 'opencode-phantom');
@@ -489,7 +494,8 @@ function saveLastAgentRun(name: Agent, { env, io }: CommandInput, say: (line: st
 export async function routeOnThisComputer(name: Agent, agentArgs: string[], input: CommandInput, activity: ReturnType<typeof trackSession>, connected?: ConnectedSession): Promise<number> {
   const { env, io } = input;
   const spec = AGENTS[name];
-  await spec.preflight?.(agentArgs, env, connected?.project);
+  await spec.preflight?.(agentArgs, env, connected?.project, input.task?.signal);
+  if (input.task?.signal?.aborted) return 1;
   const p = paint(env, colorOn(env, io.isTTY));
   const warning = (line: string) => `  ${p.yellow('!')} ${paintCommands(p, line.replace(/^phantom: /, ''))}`;
   const token = runToken();
@@ -525,9 +531,19 @@ export async function routeOnThisComputer(name: Agent, agentArgs: string[], inpu
     if (launched.warning) io.stderr(warning(launched.warning) + '\n');
     saveLastAgentRun(name, input, warning);
     const startedAt = Date.now();
-    const code = input.task
+    let code = input.task
       ? await input.task.start(spec.bin, launched.args, launched.env)
       : await waitFor(spec, launched.args, launched.env);
+    if (input.task?.recovery) {
+      const resume = await input.task.recovery.next(code, async args => {
+        if (name !== 'opencode' || !spec.preflight) throw new Error('OpenCode required');
+        await spec.preflight(args, env, realpathSync(process.cwd()), input.task?.signal);
+      });
+      if (resume) {
+        io.stderr('  PHANTOM  ·  Retrying failed checks once in the same OpenCode session.\n');
+        code = await input.task.start(spec.bin, openCodeArgs(resume), launched.env);
+      }
+    }
     await router.close();
     const denied = activity.denials();
     const summary = connected && records.length === 0 && denied === 0

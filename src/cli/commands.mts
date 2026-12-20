@@ -60,10 +60,13 @@ export const COMMANDS: readonly CommandDefinition[] = [
     help: '  resume                            resume paused routing' },
   {
     name: 'task', handler: input => taskCommand(input, launchAgent), skipTelemetry: true,
-    flags: { kind: 'checked', names: ['max-requests', 'timeout-seconds', 'protect-check', 'contract'] },
+    flags: { kind: 'checked', names: ['max-requests', 'timeout-seconds', 'protect-check', 'contract', 'retry-on-failure'] },
     help: `  phantom task "<goal>" [--max-requests N] [--timeout-seconds N] [--json]
     [--protect-check FILE] [-- program args...]
-  phantom task --contract FILE [--max-requests N] [--timeout-seconds N] [--json]
+  phantom task --contract FILE [--retry-on-failure] [--max-requests N] [--timeout-seconds N] [--json]
+  Add --retry-on-failure to give OpenCode one more attempt in the same session.
+  PHANTOM sends the failed criteria and rechecks all results. Both attempts
+  share your limits. A retry can cost more. Unknown checks stop the retry.
   Supply a trusted JSON file to verify several criteria in this folder.
   {"version":1,"goal":"Fix rates","files":["rates.ts"],"protect":["rates.test.mjs"],
    "checks":[{"id":"rates","criterion":"Preserve other rates",
