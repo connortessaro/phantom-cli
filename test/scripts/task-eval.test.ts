@@ -26,13 +26,22 @@ it('grades the shipping behavior independently and rejects changes to unrelated 
   expect(gradeTask(folder)).toBe('fail');
 });
 
-it('keeps every reported model and distinguishes absent charges from free inference', () => {
+it('keeps every reported model and preserves token usage independently of charges', () => {
   expect(receiptOf({ status: 200, type: 'text/event-stream', body: [
     'data: {"model":"first"}', '', 'data: {"model":"second","usage":{"cost":0}}', '', 'data: [DONE]', '',
-  ].join('\n') })).toEqual({ status: 200, models: ['first', 'second'], charge: 0 });
-  expect(receiptOf({ status: 200, type: 'application/json', body: '{"model":"chosen","usage":{"prompt_tokens":10}}' }))
-    .toEqual({ status: 200, models: ['chosen'], charge: null });
-  expect(receiptOf({ status: 429, type: 'application/json', body: 'retry later' })).toEqual({ status: 429, models: [], charge: null });
+  ].join('\n') })).toEqual({ status: 200, models: ['first', 'second'], charge: 0, usage: null });
+  expect(receiptOf({ status: 200, type: 'application/json', body: JSON.stringify({
+    model: 'chosen',
+    usage: {
+      prompt_tokens: 10, completion_tokens: 3,
+      prompt_tokens_details: { cached_tokens: 4 }, completion_tokens_details: { reasoning_tokens: 5 },
+    },
+  }) })).toEqual({
+    status: 200, models: ['chosen'], charge: null,
+    usage: { inputTokens: 10, outputTokens: 3, cachedInputTokens: 4, reasoningTokens: null },
+  });
+  expect(receiptOf({ status: 429, type: 'application/json', body: 'retry later' }))
+    .toEqual({ status: 429, models: [], charge: null, usage: null });
 });
 
 it('rejects non-loopback plaintext, missing credentials, and identical controls before dispatch', () => {
@@ -43,6 +52,7 @@ it('rejects non-loopback plaintext, missing credentials, and identical controls 
   expect(() => providersFor(config, {})).toThrow('Set MODEL_KEY');
   expect(() => providersFor({ ...config, classifier: { url: 'http://example.com/tier' } }, {})).toThrow('Use HTTPS or loopback');
   expect(() => providersFor({ ...config, frontier: standard }, { MODEL_KEY: 'fixture-key' })).toThrow('Choose distinct');
+  expect(() => providersFor({ ...config, reasoningEffort: 'unknown' }, {})).toThrow('Set reasoningEffort');
 });
 
 it('grades three fresh workspaces, dispatches once to the classifier and pins the tier for each OpenCode run', async () => {
@@ -64,7 +74,10 @@ const fs = require('node:fs');
   assert.equal(rules[0].expedited, null);
   const answer = await fetch(provider.settings.baseURL + '/chat/completions', {
     method: 'POST', headers: { authorization: 'Bearer ' + process.env.PHANTOM_AGENT_TOKEN, 'content-type': 'application/json' },
-    body: JSON.stringify({ model: 'phantom', messages: [{ role: 'user', content: 'Fix the rules' }] }),
+    body: JSON.stringify({
+      model: 'phantom', reasoning_effort: 'xhigh', max_completion_tokens: 50_000,
+      messages: [{ role: 'user', content: 'Fix the rules' }],
+    }),
   });
   assert.equal(answer.status, 200);
   const reply = await answer.json();
@@ -94,6 +107,7 @@ const fs = require('node:fs');
     const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
     const config = path.join(folder, 'settings.json');
     writeFileSync(config, JSON.stringify({
+      reasoningEffort: 'low',
       classifier: { url: url + '/tier', keyEnv: 'FIXTURE_TIER_KEY' },
       standard: { url: url + '/v1/chat/completions', model: 'standard', keyEnv: 'FIXTURE_PROVIDER_KEY' },
       frontier: { url: url + '/v1/chat/completions', model: 'frontier', keyEnv: 'FIXTURE_PROVIDER_KEY' },
@@ -109,6 +123,16 @@ const fs = require('node:fs');
     ] });
     expect(report.arms.every(({ elapsedMs, providerAttempts }: { elapsedMs: number; providerAttempts: number }) =>
       Number.isSafeInteger(elapsedMs) && providerAttempts === 1)).toBe(true);
+    expect(report).toMatchObject({
+      reasoningEffort: 'low',
+      limits: { providerAttempts: 6, wallTimeMs: 60_000, outputTokensPerRequest: 2048 },
+    });
+    for (const arm of report.arms) {
+      expect(arm.attemptUsage).toEqual([{
+        servedModels: [arm.requestedModel + '-observed'],
+        tokens: { inputTokens: 10, outputTokens: 2, cachedInputTokens: null, reasoningTokens: null },
+      }]);
+    }
     expect(traffic.map(({ url, body, authorization }) => [url, body.model, authorization])).toEqual([
       ['/tier', undefined, 'Bearer test-tier'],
       ['/v1/chat/completions', 'standard', 'Bearer test-provider'],
@@ -116,6 +140,8 @@ const fs = require('node:fs');
       ['/v1/chat/completions', 'standard', 'Bearer test-provider'],
     ]);
     expect(traffic[0].body.messages).toEqual([{ role: 'user', content: expect.stringContaining(snapshot) }]);
+    expect(traffic.slice(1).every(({ body }) =>
+      body.reasoning_effort === 'low' && body.max_completion_tokens === 2048)).toBe(true);
     expect(result.stdout + result.stderr).not.toMatch(/test-tier|test-provider|all tests passed/);
   } finally {
     server.closeAllConnections();
