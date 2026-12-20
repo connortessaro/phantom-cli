@@ -191,6 +191,26 @@ it('counts verification time against the task deadline even when the agent alrea
   expect(JSON.parse(result.out)).toMatchObject({ dispatches: 1, grade: 'unknown', checkExit: null, limit: 'time' });
 });
 
+it.each([
+  ['glm-5.4', 'matched', 'glm-5.4'],
+  ['glm-4.6', 'different', 'requested glm-5.4 · served glm-4.6'],
+  ['private-fixture', 'different', 'requested glm-5.4 · provider reported a different model'],
+  [undefined, 'unknown', 'requested glm-5.4 · served model unknown'],
+  [null, 'conflicting', 'requested glm-5.4 · conflicting model IDs'],
+] as const)('shows model evidence in both receipt formats for %s', async (observed, evidence, label) => {
+  const launch = (task: TaskSession) => {
+    task.record(task.admit()!, requestRecord(), 'standard', 'Main', 'primary', 'zai', 0, observed);
+    return 0;
+  };
+  const check = ['--', process.execPath, '-e', 'process.exit(0)'];
+  const text = await execute(check, launch);
+  expect(text.code).toBe(0);
+  expect(text.out).toContain('Standard  ' + label + '  ·');
+  const report = JSON.parse((await execute(['--json', ...check], launch)).out);
+  expect(report).toMatchObject({ grade: 'pass', steps: [{ model: 'glm-5.4', modelEvidence: evidence }] });
+  if (evidence !== 'matched') expect(report.listPriceMicroUsd).toBeNull();
+});
+
 it('explains overrides and actual fallback without assuming the check was run', async () => {
   const result = await execute([], task => {
     task.record(task.admit()!, requestRecord({ reason: 'router:override', outcome: 'upstream-error' }), 'frontier', 'Main', 'primary', 'fixture', 2);

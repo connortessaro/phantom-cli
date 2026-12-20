@@ -107,12 +107,22 @@ type Step = {
   listPriceMicroUsd: number | null;
 };
 
+function modelLabel({ model, modelEvidence, servedModel }: Step): string {
+  const requested = 'requested ' + model + ' · ';
+  switch (modelEvidence) {
+    case 'matched': return model;
+    case 'different': return requested + (servedModel ? 'served ' + servedModel : 'provider reported a different model');
+    case 'unknown': return requested + 'served model unknown';
+    case 'conflicting': return requested + 'conflicting model IDs';
+  }
+}
+
 function receiptText(report: ReturnType<typeof summarize>, files: string[] | null) {
   const cost = report.listPriceMicroUsd === null ? 'cost unknown' : 'estimated list price $' + (report.listPriceMicroUsd / 1e6).toFixed(6);
   return [
     'PHANTOM  ·  ' + report.verdict.toUpperCase() + '  ·  ' + report.checkStatus,
     '  OpenCode ' + report.agentStatus + '  ·  ' + report.dispatches + ' provider attempts  ·  ' + report.elapsedMs + ' ms  ·  ' + cost,
-    ...report.steps.map(step => '  ' + (step.kind === 'primary' ? step.worker : step.kind) + '  ' + (step.target === 'standard' ? 'Standard' : 'Frontier') + '  ' + step.model + '  ·  ' + step.reason
+    ...report.steps.map(step => '  ' + (step.kind === 'primary' ? step.worker : step.kind) + '  ' + (step.target === 'standard' ? 'Standard' : 'Frontier') + '  ' + modelLabel(step) + '  ·  ' + step.reason
       + (step.editFailures ? ' · ' + step.editFailures + ' failed edit' + (step.editFailures === 1 ? '' : 's') + ' in context' : '')
       + (step.picked === step.target ? '' : ' (fallback from ' + step.picked + ')') + (step.outcome === 'ok' ? '' : '  ·  ' + step.outcome)),
     ...(report.tokens ? ['  Tokens  ' + report.tokens.in + ' in  ·  ' + report.tokens.out + ' out'] : ['  Token usage incomplete']),
