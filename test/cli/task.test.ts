@@ -14,12 +14,13 @@ it('offers a verified OpenCode task and rejects malformed options before launchi
   expect((await cli(['task', 'fix it', '--', 'node', '--test'], env)).error().code).toBe('no_key');
 });
 
-async function execute(args: string[], run: (task: TaskSession) => Promise<number> | number, path = process.env.PATH) {
+async function execute(args: string[], run: (task: TaskSession) => Promise<number> | number, path = process.env.PATH,
+  onTaskStart?: (taskId: string) => Promise<void>) {
   const env = tenv({ PATH: path, OPENAI_API_KEY: 'private-fixture', PHANTOM_AGENT_TOKEN: 'relay-token' });
   let out = '';
   const code = await taskCommand({
     env, argv: ['task', 'private goal', ...args], flags: {}, subcommand: undefined, table: false, baseUrl: undefined,
-    io: { stdout: line => { out += line; }, stderr: () => {} },
+    io: { stdout: line => { out += line; }, stderr: () => {}, onTaskStart },
   }, async command => {
     expect(command.argv).toEqual(['opencode', '--', 'run', 'private goal']);
     return run(command.task!);
@@ -29,9 +30,30 @@ async function execute(args: string[], run: (task: TaskSession) => Promise<numbe
   return { code, out };
 }
 
+it('commits the task identity before launch and never reuses it for an identical goal', async () => {
+  const identities = new Set<string>();
+  for (let n = 0; n < 2; n++) {
+    let started: string | undefined;
+    const result = await execute(['--json'], task => {
+      expect(started).toMatch(/^[0-9a-f-]{36}$/);
+      return success(task);
+    }, undefined, async id => {
+      await Promise.resolve();
+      started = id;
+    });
+    expect(JSON.parse(result.out).taskId).toBe(started);
+    identities.add(started!);
+  }
+  expect(identities.size).toBe(2);
+  await expect(execute(['--json'], () => { throw Error('dispatched'); }, undefined, async () => {
+    throw Error('evidence unavailable');
+  })).rejects.toThrow('evidence unavailable');
+});
+
 function success(task: TaskSession) {
-  expect(task.admit()).toBe(true);
-  task.record(requestRecord({ model: 'gpt-4o-mini', tokens: { in: 100, out: 10 } }), 'standard', 'Main', 'primary', 'openai', 0);
+  const attempt = task.admit();
+  expect(attempt).toBe(1);
+  task.record(attempt!, requestRecord({ model: 'gpt-4o-mini', tokens: { in: 100, out: 10 } }), 'standard', 'Main', 'primary', 'openai', 0, 'gpt-4o-mini');
   return 0;
 }
 
@@ -55,8 +77,7 @@ it('separates checker evidence from missing routing, failed agent and absent usa
   expect(JSON.parse(unobserved.out)).toMatchObject({ grade: 'pass', verdict: 'unknown', routed: false, listPriceMicroUsd: null });
   const failedAgent = await execute(ok, task => {
     success(task);
-    task.admit();
-    task.record(requestRecord({ tokens: null, reason: 'router:override' }), 'frontier', 'Agent 1', undefined, 'fixture', 2);
+    task.record(task.admit()!, requestRecord({ tokens: null, reason: 'router:override' }), 'frontier', 'Agent 1', undefined, 'fixture', 2);
     return 7;
   });
   expect(failedAgent.code).toBe(2);
@@ -66,8 +87,8 @@ it('separates checker evidence from missing routing, failed agent and absent usa
 it('stops at a shared attempt limit and cannot start verification or another dispatch', async () => {
   const result = await execute(['--max-requests=1', '--', process.execPath, '-e', 'process.exit(0)'], task => {
     success(task);
-    expect(task.admit()).toBe(false);
-    expect(task.admit()).toBe(false);
+    expect(task.admit()).toBeNull();
+    expect(task.admit()).toBeNull();
     return 1;
   });
   expect(result.code).toBe(2);
@@ -86,8 +107,7 @@ it('isolates the observer and kills an overlong agent before starting the verifi
 
 it('explains overrides and actual fallback without assuming the check was run', async () => {
   const result = await execute([], task => {
-    task.admit();
-    task.record(requestRecord({ reason: 'router:override', outcome: 'upstream-error' }), 'frontier', 'Main', 'primary', 'fixture', 2);
+    task.record(task.admit()!, requestRecord({ reason: 'router:override', outcome: 'upstream-error' }), 'frontier', 'Main', 'primary', 'fixture', 2);
     return 0;
   }, '/no-path');
   expect(result.out).toContain('2 failed edits');

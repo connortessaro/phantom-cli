@@ -90,6 +90,7 @@ export type CommandInput = {
     fromMenu?: boolean;
     input?: string;
     signal?: AbortSignal;
+    onTaskStart?: (taskId: string) => Promise<void>;
   };
   subcommand: string | undefined;
   flags: Record<string, string | true>;

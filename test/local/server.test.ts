@@ -16,6 +16,7 @@ import type { Session } from '../../src/chatgpt/session.mts';
 import { VERSION } from '../../src/core/version.mts';
 import { traceLog, tracesFolder, type TraceLog } from '../../src/local/traces.mts';
 import { endpointsFor } from '../helpers/endpoints.ts';
+import { taskCommand } from '../../src/agents/task.mts';
 
 const realFetch = globalThis.fetch;
 const GATEWAY_KEY = 'planted-gateway-placeholder';
@@ -124,6 +125,65 @@ async function hangUpWhilePicking(body: string) {
 }
 
 const simple = JSON.stringify({ model: 'phantom', messages: [{ role: 'user', content: PROMPT }] });
+
+async function taskReceipt(responses: Response[], maxRequests = 10) {
+  let out = '';
+  let calls = 0;
+  await taskCommand({
+    env, argv: ['task', PROMPT, '--json', '--max-requests', String(maxRequests)], flags: {}, subcommand: undefined, table: false, baseUrl: undefined,
+    io: { stdout: line => { out += line; }, stderr: () => {} },
+  }, async ({ task }) => {
+    await start(CONFIG, { task, opencode: true, wait: async () => {},
+      fetchChatCompletions: async () => responses[calls++]! });
+    await (await chat(simple, { 'x-phantom-opencode-request-kind': 'primary' })).text();
+    return 0;
+  });
+  const receipt = JSON.parse(out);
+  expect(receipt.dispatches).toBe(calls);
+  expect(receipt.steps).toHaveLength(calls);
+  expect(out).not.toContain(PROMPT);
+  return receipt;
+}
+
+it('records a retry and credential fallback once each under the same decision', async () => {
+  nextPick = { tier: 'standard', reason: 'router:auto', heldRequests: 2 };
+  const receipt = await taskReceipt([
+    new Response('', { status: 503, headers: { 'retry-after': '1' } }),
+    new Response('', { status: 401 }),
+    Response.json({ model: CONFIG.tiers.frontier.model, usage: { prompt_tokens: 3, completion_tokens: 1 } }),
+  ]);
+  const [retry, refusal, final] = receipt.steps;
+  expect(new Set([retry.attemptId, refusal.attemptId, final.attemptId]).size).toBe(3);
+  expect(receipt.steps).toMatchObject([
+    { target: 'standard', status: 503, outcome: 'upstream-error', servedModel: null },
+    { target: 'standard', status: 401, outcome: 'upstream-error', servedModel: null },
+    { target: 'frontier', status: 200, outcome: 'ok', servedModel: CONFIG.tiers.frontier.model },
+  ]);
+  for (const step of receipt.steps) expect(step).toMatchObject({ requestId: final.requestId, picked: 'standard', heldRequests: 2 });
+  expect(receipt.tokens).toBeNull();
+  expect(receipt.listPriceMicroUsd).toBeNull();
+  expect(await saved()).toHaveLength(1);
+});
+
+it('retains a failed call when a retry would exceed the task allowance', async () => {
+  const receipt = await taskReceipt([new Response('', { status: 429, headers: { 'retry-after': '1' } })], 1);
+  expect(receipt).toMatchObject({ dispatches: 1, limit: 'request', verdict: 'unknown', steps: [{ status: 429, outcome: 'upstream-error' }] });
+});
+
+it.each([
+  [[], 'unknown', null],
+  [[CONFIG.tiers.standard.model], 'matched', CONFIG.tiers.standard.model],
+  [[PROMPT], 'different', null],
+  [[CONFIG.tiers.standard.model, PROMPT], 'conflicting', null],
+] as const)('observes streamed model evidence without trusting arbitrary output %j', async (models, evidence, model) => {
+  const rows = models.map(name => ({ model: name, choices: [] }));
+  const chunks = [...rows, { usage: { prompt_tokens: -1, completion_tokens: 3 } }];
+  const body = chunks.map(chunk => 'data: ' + JSON.stringify(chunk) + '\n\n').join('') + 'data: [DONE]\n\n';
+  const receipt = await taskReceipt([new Response(body, { headers: { 'content-type': 'text/event-stream' } })]);
+  expect(receipt.steps).toMatchObject([{ modelEvidence: evidence, servedModel: model, tokens: null }]);
+  expect(receipt.listPriceMicroUsd).toBeNull();
+  expect(JSON.stringify(await saved())).not.toContain(PROMPT);
+});
 
 beforeEach(async () => {
   gateway = await startFake();

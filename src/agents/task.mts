@@ -13,9 +13,10 @@ import { whyInWords } from '../local/status-line.mts';
 import { editObserver } from './opencode-edits.mts';
 
 export type TaskSession = {
-  admit(): boolean;
+  admit(): number | null;
   start(bin: string, args: string[], env: Env, tmp: string): Promise<number>;
-  record(record: RequestRecord, actual: Tier, worker: WorkerName, kind: OpenCodeRequestKind | undefined, provider: string, editFailures: number | null): void;
+  record(sequence: number, record: RequestRecord, actual: Tier, worker: WorkerName, kind: OpenCodeRequestKind | undefined,
+    provider: string, editFailures: number | null, observedModel?: string | null): void;
 };
 
 function usage(): never {
@@ -88,6 +89,8 @@ function runProcess(bin: string, args: string[], env: Env, quiet: boolean, signa
 }
 
 type Step = {
+  sequence: number; attemptId: string; status: number | null; heldRequests: number | null; servedModel: string | null;
+  modelEvidence: 'matched' | 'different' | 'unknown' | 'conflicting';
   requestId: string; editFailures: number | null; worker: WorkerName; kind: string; picked: Tier; target: Tier; model: string; reason: string;
   outcome: RequestRecord['outcome']; tokens: RequestRecord['tokens']; ms: RequestRecord['ms'];
   listPriceMicroUsd: number | null;
@@ -109,7 +112,7 @@ function receiptText(report: ReturnType<typeof summarize>, files: string[] | nul
   ].join('\n') + '\n';
 }
 
-function summarize(steps: Step[], dispatches: number, checkExit: number | null, requested: boolean,
+function summarize(taskId: string, steps: Step[], dispatches: number, checkExit: number | null, requested: boolean,
   agentExit: number, limit: string | null, elapsedMs: number, files: string[] | null) {
   const verified = checkExit !== null;
   const routed = steps.some(s => s.worker === 'Main' && s.outcome === 'ok' && s.kind === 'primary');
@@ -117,20 +120,21 @@ function summarize(steps: Step[], dispatches: number, checkExit: number | null, 
   const verdict = grade === 'fail' ? 'failed' : !verified || agentExit !== 0 || limit || !routed ? 'unknown' : 'verified';
   const complete = dispatches > 0 && dispatches === steps.length;
   return {
-    version: 1, taskId: randomUUID(), agent: 'opencode', agentExit, agentStatus: agentExit ? 'interrupted or failed' : 'exited normally',
+    version: 2, taskId, agent: 'opencode', agentExit, agentStatus: agentExit ? 'interrupted or failed' : 'exited normally',
     checkExit, checkStatus: !requested ? 'no check supplied' : !verified ? 'check unavailable' : checkExit === 0 ? 'check passed' : 'check failed',
     grade, verdict, routed,
     changedPaths: files?.length ?? null, elapsedMs, limit, dispatches,
     tokens: complete && steps.every(s => s.tokens !== null)
       ? steps.reduce((total, s) => ({ in: total.in + s.tokens!.in, out: total.out + s.tokens!.out }), { in: 0, out: 0 }) : null,
     listPriceMicroUsd: complete && steps.every(s => s.listPriceMicroUsd !== null) ? steps.reduce((n, s) => n + s.listPriceMicroUsd!, 0) : null,
-    steps,
+    steps: steps.toSorted((a, b) => a.sequence - b.sequence),
   };
 }
 
 export async function taskCommand(input: CommandInput, launch: (command: CommandInput) => Promise<number>) {
   const { env, io } = input;
   const { goal, check, json, maxRequests, seconds } = options(input.argv);
+  const taskId = randomUUID();
   const catalog = loadCatalog(env);
   const steps: Step[] = [];
   const started = performance.now();
@@ -147,9 +151,8 @@ export async function taskCommand(input: CommandInput, launch: (command: Command
   const task: TaskSession = {
     admit() {
       if (maxRequests && dispatches >= maxRequests) stop('request');
-      if (controller.signal.aborted) return false;
-      dispatches++;
-      return true;
+      if (controller.signal.aborted) return null;
+      return ++dispatches;
     },
     async start(bin, args, childEnv, tmp) {
       const config = JSON.parse(childEnv.OPENCODE_CONFIG_CONTENT!);
@@ -157,12 +160,17 @@ export async function taskCommand(input: CommandInput, launch: (command: Command
       const agentEnv = { ...childEnv, OPENCODE_CONFIG_CONTENT: JSON.stringify(config) };
       return (await runProcess(bin, args, agentEnv, json, controller.signal)) ?? 1;
     },
-    record(record, target, worker, kind, provider, editFailures) {
+    record(sequence, record, target, worker, kind, provider, editFailures, observedModel) {
       const { picked, tokens, outcome, ms } = record;
+      const modelEvidence = observedModel === null ? 'conflicting' : observedModel === undefined ? 'unknown'
+        : observedModel === record.model ? 'matched' : 'different';
+      const servedModel = observedModel && (modelEvidence === 'matched' || findModel(catalog, provider, observedModel))
+        ? shown(observedModel) : null;
       const price = findModel(catalog, provider, record.model)?.price;
-      const estimate = tokens && price && !price.varies && outcome === 'ok'
+      const estimate = tokens && price && !price.varies && outcome === 'ok' && modelEvidence === 'matched'
         ? Math.ceil(tokens.in * price.inputPerMillion + tokens.out * price.outputPerMillion) : null;
-      steps.push({ requestId: record.id, editFailures, worker, kind: kind ?? 'unknown', picked, target, model: shown(record.model), outcome, ms, tokens,
+      steps.push({ sequence, attemptId: taskId + ':' + sequence, status: record.status, heldRequests: record.held_requests ?? null,
+        requestId: record.id, editFailures, worker, kind: kind ?? 'unknown', picked, target, model: shown(record.model), servedModel, modelEvidence, outcome, ms, tokens,
         reason: record.reason === 'router:override' ? 'routing override' : whyInWords({ tier: picked, reason: record.reason }, 'routing policy'), listPriceMicroUsd: estimate });
     },
   };
@@ -170,12 +178,13 @@ export async function taskCommand(input: CommandInput, launch: (command: Command
   process.on('SIGTERM', interrupted);
   process.on('SIGHUP', interrupted);
   try {
-    const agentExit = await launch({ ...input, task, argv: ['opencode', '--', 'run', goal], subcommand: undefined });
+    await io.onTaskStart?.(taskId);
+    const agentExit = controller.signal.aborted ? 1 : await launch({ ...input, task, argv: ['opencode', '--', 'run', goal], subcommand: undefined });
     const after = workingChanges(env);
     const files = before && after ? [...new Set([...before.keys(), ...after.keys()])].filter(key => before.get(key) !== after.get(key)) : null;
     const checkExit = check.length && !controller.signal.aborted
       ? await runProcess(check[0], check.slice(1), checkEnv(env), json, controller.signal) : null;
-    const report = summarize(steps, dispatches, checkExit, Boolean(check.length), agentExit, limit, Math.round(performance.now() - started), files);
+    const report = summarize(taskId, steps, dispatches, checkExit, Boolean(check.length), agentExit, limit, Math.round(performance.now() - started), files);
     io.stdout(json ? JSON.stringify(report) + '\n' : receiptText(report, files));
     return report.verdict === 'unknown' ? 2 : report.verdict === 'failed' ? 1 : 0;
   } finally {

@@ -80,12 +80,15 @@ class UsageReader {
   private whole: string[] = [];
   private wholeSize = 0;
   usage: { in: number; out: number } | null = null;
+  observedModel?: string | null;
   sawDone = false;
 
   private readonly stream: boolean;
+  private readonly observeModel: boolean;
 
-  constructor(stream: boolean) {
+  constructor(stream: boolean, observeModel: boolean) {
     this.stream = stream;
+    this.observeModel = observeModel;
   }
 
   feed(text: string): void {
@@ -108,10 +111,14 @@ class UsageReader {
 
   private read(json: string): void {
     if (json.trim() === '[DONE]') this.sawDone = true;
-    if (!json.includes('"usage"')) return;
+    if (!json.includes('"usage"') && !(this.observeModel && json.includes('"model"'))) return;
     try {
-      const usage = (JSON.parse(json) as { usage?: { prompt_tokens?: unknown; completion_tokens?: unknown } }).usage;
-      if (typeof usage?.prompt_tokens === 'number' && typeof usage.completion_tokens === 'number') {
+      const { model, usage } = JSON.parse(json) as { model?: unknown; usage?: { prompt_tokens?: unknown; completion_tokens?: unknown } };
+      if (this.observeModel && typeof model === 'string' && model.length > 0 && model.length <= 256) {
+        this.observedModel = this.observedModel === undefined || this.observedModel === model ? model : null;
+      }
+      if (typeof usage?.prompt_tokens === 'number' && Number.isSafeInteger(usage.prompt_tokens) && usage.prompt_tokens >= 0
+        && typeof usage.completion_tokens === 'number' && Number.isSafeInteger(usage.completion_tokens) && usage.completion_tokens >= 0) {
         this.usage = { in: usage.prompt_tokens, out: usage.completion_tokens };
       }
     } catch {
@@ -173,9 +180,10 @@ function networkCodeOf(err: unknown): string | undefined {
   return typeof code === 'string' && /^[A-Z][A-Z0-9_]*$/.test(code) ? code : undefined;
 }
 
-type Ended = { status: number | null; outcome: Outcome; firstByte: number | null; tokens: RequestRecord['tokens']; code?: string };
+type Ended = { status: number | null; outcome: Outcome; firstByte: number | null; tokens: RequestRecord['tokens']; code?: string; observedModel?: string | null };
 
 type RelayContext = {
+  observeModel: boolean;
   res: ServerResponse;
   target: Target;
   signal: AbortSignal;
@@ -242,7 +250,7 @@ async function relayAnswer(ctx: RelayContext, answer: Response): Promise<void> {
   });
   res.writeHead(answer.status, { ...back, ...ctx.headersFor(answer.status) });
   ctx.received.sse = (answer.headers.get('content-type') ?? '').includes('event-stream');
-  const usage = new UsageReader(ctx.received.sse);
+  const usage = new UsageReader(ctx.received.sse, ctx.observeModel);
   const decoder = new TextDecoder();
   let broke = false;
   try {
@@ -262,7 +270,7 @@ async function relayAnswer(ctx: RelayContext, answer: Response): Promise<void> {
   if (outcome === 'stream-failed') res.destroy();
   else res.end();
   usage.done();
-  ctx.finish({ status: answer.status, outcome, firstByte: ctx.firstByte, tokens: usage.usage });
+  ctx.finish({ status: answer.status, outcome, firstByte: ctx.firstByte, tokens: usage.usage, observedModel: usage.observedModel });
 }
 
 async function relayPlan(ctx: RelayContext, answer: Response, wantsUsage: boolean): Promise<void> {
@@ -439,8 +447,10 @@ export async function startLocalServer(opts: LocalServerOptions): Promise<LocalS
       if (opts.trace) received.parts.push(text);
     };
 
-    const finish = (end: Ended) => {
-      const record: RequestRecord = {
+    let dispatch: { sequence: number; started: number; decisionMs: number } | undefined;
+    let firstDispatch = true;
+    const requestRecord = (end: Ended): RequestRecord => {
+      return {
         v: 2,
         at,
         id,
@@ -463,10 +473,26 @@ export async function startLocalServer(opts: LocalServerOptions): Promise<LocalS
         tokens: end.tokens,
         signals: signalsOf(body.messages, body.tools),
       };
+    };
+    const finishAttempt = (end: Ended, record: RequestRecord) => {
+      if (!dispatch || !opts.task) return;
+      const { sequence, started, decisionMs } = dispatch;
+      dispatch = undefined;
+      const firstByte = end.firstByte === null ? null : Math.max(0, end.firstByte - Math.round(started - arrived));
+      const ms = { decide: decisionMs, first_byte: firstByte, total: msSince(started) };
+      opts.task.record(sequence, { ...record, ms }, tier, worker, kind, account.provider, history ? failedEdits : null, end.observedModel);
+    };
+    const finishIntermediate = (status: number) => {
+      if (!dispatch) return;
+      const end: Ended = { status, outcome: 'upstream-error', firstByte: msSince(arrived), tokens: null };
+      finishAttempt(end, requestRecord(end));
+    };
+    const finish = (end: Ended) => {
+      const record = requestRecord(end);
       activity?.finish(record, tier);
       learning?.completed(tier, record.outcome);
       opts.record?.(record, tier);
-      opts.task?.record(record, tier, worker, kind, account.provider, history ? failedEdits : null);
+      finishAttempt(end, record);
       opts.trace?.({ record, tiers: config.tiers, request: body, received: { sse: received.sse, text: received.parts.join('') } });
     };
     const noAnswer = (outcome: Outcome) => ({ status: null, outcome, firstByte: null, tokens: null });
@@ -478,6 +504,7 @@ export async function startLocalServer(opts: LocalServerOptions): Promise<LocalS
 
     function send(attempt: Attempt, imagesLeftOut: boolean) {
       const ctx: RelayContext = {
+        observeModel: Boolean(opts.task),
         res,
         target,
         signal: abort.signal,
@@ -502,7 +529,12 @@ export async function startLocalServer(opts: LocalServerOptions): Promise<LocalS
       if (abort.signal.aborted) return finish(noAnswer('client-closed'));
       const blocked = opts.blocked?.();
       if (blocked) return refusePolicy('routing_blocked', blocked);
-      if (opts.task && !opts.task.admit()) return refusePolicy('task_limit', 'PHANTOM reached your task limit.');
+      if (opts.task && (!planSession || planSession.kind === 'signed-in')) {
+        const sequence = opts.task.admit();
+        if (sequence === null) return refusePolicy('task_limit', 'PHANTOM reached your task limit.');
+        dispatch = { sequence, started: performance.now(), decisionMs: firstDispatch ? decide : 0 };
+        firstDispatch = false;
+      }
       activity?.selected(tier, target.model, target.account);
       const attempt = await inPlainWords(planSession
         ? await tryPlan(target, sentBody, abort.signal, planSession)
@@ -526,6 +558,7 @@ export async function startLocalServer(opts: LocalServerOptions): Promise<LocalS
           const reply = JSON.stringify(errorBody('keys_refused', message));
           return send({ kind: 'reply', status: refusedStatus, body: reply, outcome: 'upstream-error', logStatus: refusedStatus, advice: message }, imagesLeftOut);
         }
+        finishIntermediate(refusedStatus);
         keyRefusedBy = refusal;
         tier = otherTier;
         target = other;
@@ -536,6 +569,7 @@ export async function startLocalServer(opts: LocalServerOptions): Promise<LocalS
       const ms = retried ? null : waitFor(attempt);
       if (ms === null) return send(attempt, imagesLeftOut);
       retried = true;
+      finishIntermediate(attempt.kind === 'reply' ? attempt.status : attempt.answer.status);
       if (attempt.kind !== 'reply') await attempt.answer.body?.cancel().catch(() => {});
       await (opts.wait ?? pause)(ms, abort.signal);
       if (abort.signal.aborted) return finish(noAnswer('client-closed'));
