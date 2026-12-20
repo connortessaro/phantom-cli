@@ -107,3 +107,21 @@ it('learns structured OpenCode exits and ignores output text, mismatched calls a
   const dir = path.join(env.PHANTOM_STATE_DIR!, 'learning');
   expect(readdirSync(dir)).toHaveLength(1);
 });
+
+it('does not attribute a repeated check to Standard after Frontier handled an intervening tool result', () => {
+  const env = tenv();
+  const firstFailure = check('first', 1);
+  const readResult = check('read', 0, 'cat fixture.txt');
+  const rerunFailure = check('second', 1);
+  const subsequentRead = check('read-again', 0, 'cat fixture.txt');
+  const start = () => createProjectLearning(env, 'project', vi.fn(), 1);
+  for (let i = 0; i < 3; i++) {
+    const run = start();
+    run.observe('task', firstFailure)?.completed('standard', 'ok');
+    run.observe('task', [...firstFailure, ...readResult])?.completed('frontier', 'ok');
+    run.observe('task', [...firstFailure, ...readResult, ...subsequentRead])?.completed('standard', 'ok');
+    run.observe('task', [...firstFailure, ...readResult, ...subsequentRead, ...rerunFailure]);
+    run.save();
+  }
+  expect(start().observe('task', firstFailure)?.adjustment).toBeUndefined();
+});

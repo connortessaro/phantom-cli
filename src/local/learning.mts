@@ -66,9 +66,8 @@ export function createProjectLearning(env: Env, scope: string, warn: (line: stri
     observe(task: string | null, messages: unknown, shellExit?: { id: string; code: number }) {
       if (!task || disabled) return;
       const check = latestCheck(messages, shellExit);
-      if (!check) return;
       const previous = checks.get(task);
-      if (previous?.check.id !== check.id) {
+      if (check && previous?.check.id !== check.id) {
         const identity = JSON.stringify([task, check.id]);
         if (observed.has(identity)) return;
         if (observed.size >= 512) observed.delete(observed.values().next().value!);
@@ -78,16 +77,18 @@ export function createProjectLearning(env: Env, scope: string, warn: (line: stri
         if (check.failed) checks.set(task, { check, standard: false });
         if (checks.size > 128) checks.delete(checks.keys().next().value!);
       }
-      if (!check.failed) return;
-      const recent = history.filter((row) => row.category === check.category).slice(-8);
-      const misses = recent.filter((row) => row.failed).length;
       const pending = checks.get(task);
+      if (!pending) return;
+      const recent = check?.failed ? history.filter((row) => row.category === check.category).slice(-8) : [];
+      const misses = recent.filter((row) => row.failed).length;
       return {
-        adjustment: misses >= 3 && misses / recent.length >= 0.6
+        adjustment: check?.failed && misses >= 3 && misses / recent.length >= 0.6
           ? `More Frontier · ${check.category} failed again in ${misses}/${recent.length} Standard runs`
           : undefined,
         completed(tier: Tier, outcome: Outcome) {
-          if (pending && checks.get(task) === pending && outcome === 'ok') pending.standard = tier === 'standard';
+          if (checks.get(task) !== pending) return;
+          if (tier === 'standard' && outcome === 'ok') pending.standard = true;
+          else checks.delete(task);
         },
       };
     },

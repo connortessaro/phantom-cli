@@ -59,6 +59,8 @@ function approvalFor(env: Env, agent: Agent, project: string) {
   return { file, approval: readApproval(file) };
 }
 
+const OPENCODE_WORKER_APPROVAL = ':opencode-workers-v1:';
+
 export function folderConnections(env: Env) {
   const project = projectRoot(env);
   const approvedHere: Agent[] = [];
@@ -71,7 +73,8 @@ export function folderConnections(env: Env) {
     const settings = savedOrNothing(env);
     const fingerprint = hasTiers(settings) ? policy(env, projectConfig(env, project, settings)) + ':' : null;
     for (const { agent, approval } of saved) {
-      (fingerprint && approval.startsWith(fingerprint) ? approvedHere : needsReview).push(agent);
+      const workersReviewed = agent !== 'opencode' || approval.includes(OPENCODE_WORKER_APPROVAL);
+      (fingerprint && approval.startsWith(fingerprint) && workersReviewed ? approvedHere : needsReview).push(agent);
     }
   }
   return { approvedHere, needsReview, projectName: label(path.basename(project) || project), projectKey: folderKey(project) };
@@ -135,8 +138,8 @@ export function approveConnection(env: Env, reviewed: ConnectionReview): void {
   }
   for (const agent of current.shared ? ROUTES_HERE : [current.agent]) {
     const file = approvalFile(env, agent, current.project, current.shared);
-    const approval = current.fingerprint + (current.adaptiveChecks ? ':adaptive-v1:' : ':workers-v1:')
-      + (agent === 'opencode' ? 'opencode-workers-v1:' : '');
+    const approval = current.fingerprint + (current.adaptiveChecks ? ':adaptive-v1' : ':workers-v1')
+      + (agent === 'opencode' ? OPENCODE_WORKER_APPROVAL : ':');
     if (!readApproval(file)?.startsWith(approval)) writePrivate(env, file, approval + randomUUID());
     if (!current.shared) {
       const shared = approvalFile(env, agent, projectRoot(env), true);
@@ -323,7 +326,7 @@ export async function shellCommand(input: CommandInput): Promise<number> {
   try {
     if (io.isTTY) startMenu(env, io.stderr);
     const adaptive = approval.includes(':adaptive-v1:');
-    const workers = agent === 'opencode' ? approval.includes(':opencode-workers-v1:') : adaptive || approval.includes(':workers-v1:');
+    const workers = agent === 'opencode' ? approval.includes(OPENCODE_WORKER_APPROVAL) : adaptive || approval.includes(':workers-v1:');
     return await routeOnThisComputer(agent, args, input, session, {
       ...session, project: realpathSync(process.cwd()), verify,
       codexVersion: version,

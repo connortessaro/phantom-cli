@@ -136,10 +136,13 @@ it('records approval for OpenCode workers when a project is reviewed again', () 
   const codexApproval = readFileSync(codex, 'utf8');
   const previousFormat = readFileSync(file, 'utf8').replace(':opencode-workers-v1:', ':');
   writeFileSync(file, previousFormat);
+  expect(folderConnections(env).needsReview).toEqual(['opencode']);
+  expect(folderConnections(env).approvedHere).toEqual(['pi', 'claude', 'codex']);
   approveConnection(env, review);
   const updated = readFileSync(file, 'utf8');
   expect(updated).toContain(':opencode-workers-v1:');
   expect(updated).not.toBe(previousFormat);
+  expect(folderConnections(env).needsReview).toEqual([]);
   approveConnection(env, review);
   expect(readFileSync(file, 'utf8')).toBe(updated);
   expect(readFileSync(codex, 'utf8')).toBe(codexApproval);
