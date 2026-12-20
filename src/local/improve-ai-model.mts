@@ -1,12 +1,13 @@
 import path from 'node:path';
-import { existsSync, readFileSync, rmSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { readFileSync, rmSync } from 'node:fs';
 import { savedPhantomKey } from '../agents/phantom-key.mts';
 import { CLAIMS } from '../core/claims.mts';
 import { die } from '../core/errors.mts';
 import { out, type CommandInput } from '../core/helpers.mts';
 import { request } from '../core/request.mts';
 import { stateDir, writePrivate, type Env } from '../core/state.mts';
-import { localConfigPath, readLocalSettings } from './config.mts';
+import { localConfigPath, parseLocalSettings } from './config.mts';
 
 export const IMPROVE_AI_MODEL_TRACES_PATH = '/improve-ai-model/traces';
 
@@ -16,19 +17,25 @@ export function sharingStartedPath(env: Env): string {
   return path.join(stateDir(env), 'local', 'improve-ai-model.json');
 }
 
-export function readSharingStartedAt(env: Env): number | null {
+export function readSharingConsent(env: Env): { id: string; startedAt: number } | null {
   try {
-    const saved: unknown = JSON.parse(readFileSync(sharingStartedPath(env), 'utf8'));
-    const startedAt = (saved as { sharing_started_at?: unknown } | null)?.sharing_started_at;
-    const moment = typeof startedAt === 'string' ? Date.parse(startedAt) : Number.NaN;
-    return Number.isNaN(moment) ? null : moment;
+    const saved: { sharing_started_at?: unknown; consent_id?: unknown } = JSON.parse(readFileSync(sharingStartedPath(env), 'utf8'));
+    if (typeof saved.sharing_started_at !== 'string') return null;
+    const startedAt = Date.parse(saved.sharing_started_at);
+    const id = saved.consent_id === undefined ? saved.sharing_started_at : saved.consent_id;
+    if (!Number.isFinite(startedAt) || typeof id !== 'string' || !id) return null;
+    return { id, startedAt };
   } catch {
     return null;
   }
 }
 
+export function readSharingStartedAt(env: Env): number | null {
+  return readSharingConsent(env)?.startedAt ?? null;
+}
+
 export function recordSharingStarted(env: Env, now: Date = new Date()): void {
-  writePrivate(env, sharingStartedPath(env), JSON.stringify({ sharing_started_at: now.toISOString() }) + '\n');
+  writePrivate(env, sharingStartedPath(env), JSON.stringify({ sharing_started_at: now.toISOString(), consent_id: randomUUID() }) + '\n');
 }
 
 export function forgetSharingStarted(env: Env): void {
@@ -36,9 +43,9 @@ export function forgetSharingStarted(env: Env): void {
 }
 
 export function improveAiModelSaved(env: Env): boolean {
-  if (!existsSync(localConfigPath(env))) return false;
   try {
-    return readLocalSettings(env).improveAiModel;
+    const file = localConfigPath(env);
+    return parseLocalSettings(readFileSync(file, 'utf8'), file).improveAiModel;
   } catch {
     return false;
   }
@@ -83,6 +90,7 @@ export async function sharedTracesCommand(input: CommandInput): Promise<number> 
   const deletedTraceCount = answer.deleted_trace_count;
   if (typeof deletedTraceCount !== 'number') die('PHANTOM answered the delete in an unexpected format, so phantom cannot say what it deleted. Try again in a minute.', 'unexpected_answer');
   const stillOn = improveAiModelSaved(env);
+  if (stillOn && readSharingConsent(env)) recordSharingStarted(env);
   const lines = [
     `Deleted ${deletedTraceCount} shared ${deletedTraceCount === 1 ? 'trace' : 'traces'} from PHANTOM's servers.`,
     ...(stillOn ? ['Improve AI model is still on, so the next requests are shared again. Turn it off with phantom settings --improve-ai-model off.'] : []),
