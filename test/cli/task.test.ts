@@ -161,8 +161,7 @@ it('stops at a shared attempt limit and cannot start verification or another dis
 
 it('isolates the observer and kills an overlong agent before starting the verifier', async () => {
   const result = await execute(['--timeout-seconds', '1', '--json', '--', process.execPath, '--version'], async task => {
-    const env = { OPENCODE_CONFIG_CONTENT: JSON.stringify({ model: 'fixture/auto', plugins: [] }) };
-    return task.start(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], env, tmp());
+    return task.start(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], {});
   });
   expect(result.code).toBe(2);
   expect(JSON.parse(result.out)).toMatchObject({ limit: 'time', checkExit: null, grade: 'unknown' });

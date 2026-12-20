@@ -11,12 +11,11 @@ import type { Tier } from '../local/config.mts';
 import { shown } from '../local/redact.mts';
 import type { RequestRecord } from '../local/request-log.mts';
 import { whyInWords } from '../local/status-line.mts';
-import { editObserver } from './opencode-edits.mts';
 import { protectCheck, type ProtectedCheck } from './task-check.mts';
 
 export type TaskSession = {
   admit(): number | null;
-  start(bin: string, args: string[], env: Env, tmp: string): Promise<number>;
+  start(bin: string, args: string[], env: Env): Promise<number>;
   record(sequence: number, record: RequestRecord, actual: Tier, worker: WorkerName, kind: OpenCodeRequestKind | undefined,
     provider: string, editFailures: number | null, observedModel?: string | null): void;
 };
@@ -173,12 +172,9 @@ export async function taskCommand(input: CommandInput, launch: (command: Command
       if (controller.signal.aborted) return null;
       return ++dispatches;
     },
-    async start(bin, args, childEnv, tmp) {
+    async start(bin, args, childEnv) {
       if (stopped()) return 1;
-      const config = JSON.parse(childEnv.OPENCODE_CONFIG_CONTENT!);
-      config.plugins.push(editObserver(tmp, config.model.split('/')[0]));
-      const agentEnv = { ...childEnv, OPENCODE_CONFIG_CONTENT: JSON.stringify(config) };
-      return (await runProcess(bin, args, agentEnv, json, controller.signal)) ?? 1;
+      return (await runProcess(bin, args, childEnv, json, controller.signal)) ?? 1;
     },
     record(sequence, record, target, worker, kind, provider, editFailures, observedModel) {
       const { picked, tokens, outcome, ms } = record;

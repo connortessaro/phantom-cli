@@ -225,9 +225,10 @@ async function runArm(arm: Arm, evaluation: Evaluation, providers: Providers, bi
   });
   const picker: Picker = async (headers, messages, scope) => {
     if (fixed) return fixed;
-    const history = observeEdits ? classifierHistory(messages, headers.get(editHeader),
+    const observePrimary = observeEdits && (!scope?.kind || scope.kind === 'primary');
+    const history = observePrimary ? classifierHistory(messages, headers.get(editHeader),
       id => failedEdits.add(JSON.stringify([scope?.worker, id]))) : messages;
-    if (observeEdits && history === null) {
+    if (observePrimary && history === null) {
       classifierFailed = true;
       throw new CliError('The eval did not receive valid OpenCode edit signals.', 'routing_blocked');
     }
@@ -245,7 +246,7 @@ async function runArm(arm: Arm, evaluation: Evaluation, providers: Providers, bi
     proxy = await startLocalServer({
       config, endpoints: Object.fromEntries(TIERS.map((tier) => [formatTarget(config.tiers[tier]), providers.models[tier].url])),
       keys: Object.fromEntries(TIERS.map((tier) => [tier, providers.models[tier].key ?? 'fixture-key'])),
-      token, connected: true, opencode: true, independent: true, picker, warn: () => {},
+      token, connected: true, opencode: 'default', independent: true, picker, warn: () => {},
       record: (record) => { records.set(record.id, record); },
       fetchChatCompletions: async (input, init, { shellExit, ...dispatch }) => {
         if (receipts.length >= MAX_ATTEMPTS) {

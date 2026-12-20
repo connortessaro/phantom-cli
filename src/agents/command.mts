@@ -12,6 +12,7 @@ import { runToken } from '../core/loopback.mts';
 import { loadCatalog } from '../catalog/catalog.mts';
 import { startRouter, type ConnectedSession } from '../local/command.mts';
 import { openCodeRoutingProblem } from './opencode-check.mts';
+import { editObserver } from './opencode-edits.mts';
 import { TIERS, TIER_NAME, isPlanAccount, localConfigPath, readLocalSettings, tiersSaved, type LocalConfig } from '../local/config.mts';
 import { accountLabel } from '../local/accounts.mts';
 import { colorOn, cutMiddle, paint, paintCommands, type Paint } from '../core/style.mts';
@@ -51,6 +52,7 @@ type AgentSpec = {
     env: Env,
     tmp: string,
     token: string,
+    observeEdits?: boolean,
   ): {
     args: string[];
     env: Env;
@@ -306,7 +308,7 @@ export const AGENTS: Record<Agent, AgentSpec> = {
       });
       if (problem) die(problem, 'opencode_config');
     },
-    launch(proxy, args, env, tmp, token) {
+    launch(proxy, args, env, tmp, token, observeEdits) {
       // OpenCode 2.4.3 reads a whole config from OPENCODE_CONFIG_CONTENT and merges it over the user's
       // ~/.config/opencode/opencode.jsonc, winning where both set a value, so the user's file stays untouched.
       // The `providers` shape is OpenCode's v2 one (https://opencode.ai/docs/providers/): `package`,
@@ -321,7 +323,7 @@ export const AGENTS: Record<Agent, AgentSpec> = {
       // providers back on, so {@link openCodeRoutingProblem} checks before each run.
       const config = {
         model: `${OPENCODE_PROVIDER}/auto`,
-        ...(tmp && { plugins: [{ package: openCodeRelayPlugin(tmp) }] }),
+        ...(tmp && { plugins: [{ package: openCodeRelayPlugin(tmp) }, ...(observeEdits ? [editObserver(tmp, OPENCODE_PROVIDER)] : [])] }),
         policies: [
           { action: 'provider.use', resource: '*', effect: 'deny' },
           { action: 'provider.use', resource: OPENCODE_PROVIDER, effect: 'allow' },
@@ -495,12 +497,14 @@ export async function routeOnThisComputer(name: Agent, agentArgs: string[], inpu
   const notice = env.PHANTOM_SWITCHES === '1' ? switchNotices((line) => io.stderr(line)) : null;
   const atStart: string[] = [];
   const afterRun = new Set<string>();
+  const opencode = name !== 'opencode' ? undefined
+    : input.task || env.PHANTOM_OPENCODE_EDIT_SIGNALS === '1' ? 'edit-signals' : 'default';
   let router: Awaited<ReturnType<typeof startRouter>>;
   try {
     router = await startRouter({
       activity,
       connected,
-      opencode: name === 'opencode',
+      opencode,
       task: input.task,
       env,
       token,
@@ -517,12 +521,12 @@ export async function routeOnThisComputer(name: Agent, agentArgs: string[], inpu
   io.stderr([...startLines(p, name, router.config, labelOf, router.tracesFolder, io.isTTY ? io.columns : undefined, Boolean(connected)), ...atStart.map(warning)].join('\n') + '\n');
   const tmp = mkdtempSync(path.join(os.tmpdir(), 'phantom-agent-'));
   try {
-    const launched = spec.launch(router.url, agentArgs, env, tmp, token);
+    const launched = spec.launch(router.url, agentArgs, env, tmp, token, opencode === 'edit-signals');
     if (launched.warning) io.stderr(warning(launched.warning) + '\n');
     saveLastAgentRun(name, input, warning);
     const startedAt = Date.now();
     const code = input.task
-      ? await input.task.start(spec.bin, launched.args, launched.env, tmp)
+      ? await input.task.start(spec.bin, launched.args, launched.env)
       : await waitFor(spec, launched.args, launched.env);
     await router.close();
     const denied = activity.denials();

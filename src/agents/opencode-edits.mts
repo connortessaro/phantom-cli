@@ -22,6 +22,7 @@ export function editObserver(root: string, provider: string) {
         failures.set(event.sessionID, ids);
       });
       await session.hook("model.request", event => {
+        if (event.kind !== "primary") return;
         event.headers["${editHeader}"] = ["v1", ...(failures.get(event.sessionID) ?? [])].join(",");
       }, { providerID: ${JSON.stringify(provider)} });
     }
@@ -34,7 +35,9 @@ export function classifierHistory(messages: unknown, header: string | null, matc
   const failed = new Set(header.split(',').slice(1));
   if (!failed.size) return messages;
   const pending = new Set<string>();
-  return messages.map((message: unknown) => {
+  const latestUser = messages.findLastIndex(message => isObject(message) && message.role === 'user');
+  return messages.map((message: unknown, index) => {
+    if (index <= latestUser) return message;
     if (!isObject(message)) return message;
     if (message.role === 'assistant') {
       pending.clear();

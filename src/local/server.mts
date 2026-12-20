@@ -40,7 +40,7 @@ export type LocalServerOptions = {
   task?: import('../agents/task.mts').TaskSession;
   connected?: boolean;
   independent?: boolean;
-  opencode?: boolean;
+  opencode?: 'default' | 'edit-signals';
   codexVersion?: string;
   begin?: ReturnType<typeof trackSession>['begin'];
   learning?: ReturnType<typeof createProjectLearning>;
@@ -293,7 +293,7 @@ const wantsUsage = (options: unknown): boolean => typeof options === 'object' &&
 export async function startLocalServer(opts: LocalServerOptions): Promise<LocalServer> {
   const { config, keys, endpoints } = opts;
   const token = Buffer.from(opts.token);
-  const resolveWorker = createWorkerResolver(opts.codexVersion, opts.opencode);
+  const resolveWorker = createWorkerResolver(opts.codexVersion, Boolean(opts.opencode));
   const run = `run_${randomBytes(4).toString('hex')}`;
   let port = 0;
   const inFlight = new Set<Promise<void>>();
@@ -417,7 +417,7 @@ export async function startLocalServer(opts: LocalServerOptions): Promise<LocalS
     const decideStart = performance.now();
     let pick: TierPick;
     let failedEdits = 0;
-    const history = opts.task && kind === 'primary'
+    const history = opts.opencode === 'edit-signals' && kind === 'primary'
       ? classifierHistory(body.messages, headers.get(editHeader), () => failedEdits++)
       : null;
     try {

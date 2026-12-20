@@ -133,7 +133,7 @@ async function taskReceipt(responses: Response[], maxRequests = 10) {
     env, argv: ['task', PROMPT, '--json', '--max-requests', String(maxRequests)], flags: {}, subcommand: undefined, table: false, baseUrl: undefined,
     io: { stdout: line => { out += line; }, stderr: () => {} },
   }, async ({ task }) => {
-    await start(CONFIG, { task, opencode: true, wait: async () => {},
+    await start(CONFIG, { task, opencode: 'edit-signals', wait: async () => {},
       fetchChatCompletions: async () => responses[calls++]! });
     await (await chat(simple, { 'x-phantom-opencode-request-kind': 'primary' })).text();
     return 0;

@@ -136,7 +136,7 @@ async function trial(binary: string, branch?: Branch) {
         accounts: { fixture: { provider: 'fixture', host: null, signIn: null } },
         tiers: { standard: { account: 'fixture', model: 'fixture-standard' }, frontier: { account: 'fixture', model: 'fixture-frontier' } },
       },
-      keys: { fixture: 'synthetic' }, endpoints: {}, token, opencode: true, connected: true, warn: () => {},
+      keys: { fixture: 'synthetic' }, endpoints: {}, token, opencode: 'default', connected: true, warn: () => {},
       picker: async (headers, messages, scope) => {
         failures = [];
         observed = classifierHistory(messages, headers.get(editHeader), id => failures.push(id));

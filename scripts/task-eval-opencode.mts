@@ -4,7 +4,6 @@ import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { AGENTS } from '../src/agents/command.mts';
-import { editObserver } from '../src/agents/opencode-edits.mts';
 import { task } from './task-eval-fixture.mts';
 
 const exec = promisify(execFile);
@@ -39,9 +38,8 @@ export async function openCodeVersion(binary: string) {
 
 export async function runOpenCode(binary: string, root: string, folder: string, url: string, token: string, observeEdits: boolean, timeoutMs: number, signal?: AbortSignal) {
   const childEnv = agentEnv(root);
-  const launch = AGENTS.opencode.launch(url, ['run', '--agent', 'build', '--format', 'json', '--title', title, task.prompt], childEnv, root, token);
+  const launch = AGENTS.opencode.launch(url, ['run', '--agent', 'build', '--format', 'json', '--title', title, task.prompt], childEnv, root, token, observeEdits);
   const agentConfig = JSON.parse(launch.env.OPENCODE_CONFIG_CONTENT!);
-  if (observeEdits) agentConfig.plugins.push(editObserver(root, agentConfig.model.split('/')[0]));
   agentConfig.agents = { build: { permissions: [
     { action: '*', resource: '*', effect: 'deny' },
     { action: 'read', resource: task.filename, effect: 'allow' },

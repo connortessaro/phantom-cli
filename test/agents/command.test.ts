@@ -795,6 +795,50 @@ describe('agents/command', () => {
       expect(upstream.mock.calls.filter(([url]) => String(url).startsWith(BASE)).map(([url]) => String(url))).toEqual([`${BASE}/cli-keys`, `${BASE}/tier`]);
     });
 
+    it.each(['1', '0', 'false'])('limits OpenCode edit signals to an enabled primary request with value %s', async (flag) => {
+      const e = localEnv({ PHANTOM_OPENCODE_EDIT_SIGNALS: flag });
+      const routed: boolean[] = [];
+      const forwarded: boolean[] = [];
+      const statuses: number[] = [];
+      let pluginCount = 0;
+      const messages = [
+        { role: 'user', content: 'Edit the example' },
+        { role: 'assistant', tool_calls: [{ id: 'miss', type: 'function', function: { name: 'edit', arguments: '{}' } }] },
+        { role: 'tool', tool_call_id: 'miss', content: 'failed' },
+      ];
+      stubFetch((url, init) => {
+        const body = JSON.parse(String(init.body));
+        const marked = body.messages.some((m: { is_error?: boolean }) => m.is_error === true);
+        if (url === BASE + '/tier') {
+          routed.push(marked);
+          return json({ tier: 'standard', reason: 'router:dimensions' });
+        }
+        forwarded.push(marked);
+        return json({ id: 'test', choices: [{ message: { role: 'assistant', content: 'ok' } }] });
+      });
+      agent.behave = async ({ env }) => {
+        const config = JSON.parse(env.OPENCODE_CONFIG_CONTENT!);
+        pluginCount = config.plugins.length;
+        const base = config.providers[relayOf(env)].settings.baseURL;
+        for (const kind of ['primary', 'generate', 'compaction', 'title']) {
+          const answer = await realFetch(base + '/chat/completions', { method: 'POST',
+            headers: { authorization: 'Bearer ' + env.PHANTOM_AGENT_TOKEN,
+              'x-phantom-opencode-request-kind': kind, 'x-phantom-opencode-edit-errors': 'v1,miss' },
+            body: JSON.stringify({ model: 'phantom', messages }),
+          });
+          statuses.push(answer.status);
+          await answer.text();
+        }
+        return 0;
+      };
+      const result = await cli(['opencode'], e);
+      expect(result.code, result.err).toBe(0);
+      expect(pluginCount).toBe(flag === '1' ? 2 : 1);
+      expect(statuses).toEqual([200, 200, 200, 200]);
+      expect(routed).toEqual([flag === '1', false, false]);
+      expect(forwarded).toEqual([false, false, false, false]);
+    });
+
     it("phantom opencode: OpenCode gets a one-run provider at the router and no other, each request is routed and logged, and the user's OpenCode config is left as it was", async () => {
       const e = localEnv({ XDG_CONFIG_HOME: tmp('xdg-config-'), PHANTOM_KEY: 'sk-phantom-planted-for-opencode' });
       const userConfig = path.join(e.XDG_CONFIG_HOME!, 'opencode', 'opencode.jsonc');

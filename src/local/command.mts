@@ -182,7 +182,7 @@ export type ConnectedSession = {
 export async function startRouter(opts: {
   task?: LocalServerOptions['task'];
   connected?: ConnectedSession;
-  opencode?: boolean;
+  opencode?: LocalServerOptions['opencode'];
   activity?: ReturnType<typeof trackSession>;
   env: Env;
   token: string;
