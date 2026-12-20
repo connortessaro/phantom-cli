@@ -96,12 +96,12 @@ export async function sharedTracesCommand(input: CommandInput): Promise<number> 
   if (words.length !== 1 || words[0] !== 'delete') die('phantom settings shared-traces takes delete: phantom settings shared-traces delete.', 'config_usage');
   const phantomKey = savedPhantomKey(env);
   if (!phantomKey) die('This computer has no PHANTOM key, so it has shared nothing to delete.', 'phantom_key_missing');
+  const consent = readSharingConsent(env);
+  if (consent && improveAiModelSaved(env)) recordSharingStarted(env, new Date(), consent.optInId);
   const answer = await request<{ deleted_trace_count?: unknown }>('DELETE', IMPROVE_AI_MODEL_TRACES_PATH, phantomKey, undefined, env.PHANTOM_BASE_URL);
   const deletedTraceCount = answer.deleted_trace_count;
   if (typeof deletedTraceCount !== 'number') die('PHANTOM answered the delete in an unexpected format, so phantom cannot say what it deleted. Try again in a minute.', 'unexpected_answer');
   const stillOn = improveAiModelSaved(env);
-  const consent = readSharingConsent(env);
-  if (stillOn && consent) recordSharingStarted(env, new Date(), consent.optInId);
   const lines = [
     `Deleted ${deletedTraceCount} shared ${deletedTraceCount === 1 ? 'trace' : 'traces'} from PHANTOM's servers.`,
     ...(stillOn ? ['Improve AI model is still on, so the next requests are shared again. Turn it off with phantom settings --improve-ai-model off.'] : []),

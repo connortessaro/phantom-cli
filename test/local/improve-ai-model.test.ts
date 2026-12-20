@@ -310,6 +310,32 @@ describe('the trace uploader', () => {
     expect(mock).toHaveBeenCalledTimes(1);
   });
 
+  it.each([200, 503])('prevents a lost upload acknowledgement from restoring a trace during deletion (HTTP %i)', async status => {
+    const env = sharingEnv();
+    saveMadeKey(env, 'sk-phantom-planted-improve-ai-model');
+    const canSave = tracePermissionForRun(env);
+    const uploader = uploaderWith(env, [], { timing: { ...FAST, firstRetryMs: 60_000 } });
+    const stored = new Set<string>();
+    const mock = stubFetch(async (_url, init) => {
+      if (init.method === 'DELETE') {
+        const deleted = stored.size;
+        stored.clear();
+        await uploader.close();
+        return json({ deleted_trace_count: deleted }, status);
+      }
+      for (const trace of JSON.parse(String(init.body)).traces) stored.add(trace.id);
+      throw new TypeError('Lost upload acknowledgement');
+    });
+    uploader.add(traceWith());
+    await vi.waitFor(() => expect(stored.has('trace-1')).toBe(true));
+    const result = await cli(['settings', 'shared-traces', 'delete', '--json'], { ...env, DO_NOT_TRACK: '1' });
+    if (status === 200) expect(result.json()).toMatchObject({ deleted_trace_count: 1, improve_ai_model: true });
+    else expect(result.code).not.toBe(0);
+    expect([...stored]).toEqual([]);
+    expect(calls(mock).map(call => call.method)).toEqual(['POST', 'DELETE']);
+    expect(canSave()).toBe(true);
+  });
+
   it('drops a waiting trace after repeated confirmed deletion and still shares new requests', async () => {
     const env = sharingEnv();
     const canSave = tracePermissionForRun(env);
