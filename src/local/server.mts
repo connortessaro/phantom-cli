@@ -41,6 +41,7 @@ export type LocalServerOptions = {
   config: LocalConfig;
   keys: Record<string, string>;
   endpoints: Record<string, string>;
+  fetchChatCompletions?: typeof fetch;
   picker: Picker;
   record?: (record: RequestRecord, actualTier: Tier) => void;
   warn: (line: string) => void;
@@ -284,7 +285,7 @@ export async function startLocalServer(opts: LocalServerOptions): Promise<LocalS
   async function tryKeyAccount(target: Target, raw: string, accept: string | undefined, signal: AbortSignal): Promise<Attempt> {
     let answer: Response;
     try {
-      answer = await fetch(endpoints[formatTarget(target)], {
+      answer = await (opts.fetchChatCompletions ?? fetch)(endpoints[formatTarget(target)], {
         method: 'POST',
         headers: { 'content-type': 'application/json', accept: accept ?? 'application/json', 'user-agent': `phantom-local/${VERSION}`, authorization: `Bearer ${keys[target.account]}` },
         body: withModel(raw, target.model),
