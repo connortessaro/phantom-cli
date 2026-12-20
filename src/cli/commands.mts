@@ -60,11 +60,15 @@ export const COMMANDS: readonly CommandDefinition[] = [
     help: '  resume                            resume paused routing' },
   {
     name: 'task', handler: input => taskCommand(input, launchAgent), skipTelemetry: true,
-    flags: { kind: 'checked', names: ['max-requests', 'timeout-seconds'] },
-    help: `  phantom task "<goal>" [--max-requests N] [--timeout-seconds N] [--json] [-- program args...]
+    flags: { kind: 'checked', names: ['max-requests', 'timeout-seconds', 'protect-check'] },
+    help: `  phantom task "<goal>" [--max-requests N] [--timeout-seconds N] [--json]
+    [--protect-check FILE] [-- program args...]
   Run one OpenCode task in this folder, then run your optional trusted check.
   The check runs directly with your permissions on the edited files.
-  Example   phantom task "Fix shipping rates" -- node --test
+  Add --protect-check FILE before -- for each file you expect to stay unchanged.
+  PHANTOM compares those files before and after the check. A change or missing
+  file leaves the result unknown. Review any other code the check runs.
+  Example   phantom task "Fix rates" --protect-check rates.test.mjs -- node --test rates.test.mjs
   The request limit includes workers and retries. Provider charges still apply.
   The timeout covers agent work and verification. Without a check, the result
   is unknown. Exit 0 means verified work, 1 a failure, 2 unverified.

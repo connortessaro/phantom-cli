@@ -1,6 +1,7 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { lstatSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { findModel, loadCatalog } from '../catalog/catalog.mts';
 import { die } from '../core/errors.mts';
 import type { CommandInput } from '../core/helpers.mts';
@@ -11,6 +12,7 @@ import { shown } from '../local/redact.mts';
 import type { RequestRecord } from '../local/request-log.mts';
 import { whyInWords } from '../local/status-line.mts';
 import { editObserver } from './opencode-edits.mts';
+import { protectCheck, type ProtectedCheck } from './task-check.mts';
 
 export type TaskSession = {
   admit(): number | null;
@@ -20,7 +22,7 @@ export type TaskSession = {
 };
 
 function usage(): never {
-  die('Use phantom task "<goal>" [--max-requests N] [--timeout-seconds N] [--json] [-- program args...].', 'task_usage');
+  die('Use phantom task "<goal>" [--max-requests N] [--timeout-seconds N] [--protect-check FILE] [--json] [-- program args...].', 'task_usage');
 }
 
 function options(argv: string[]) {
@@ -30,7 +32,15 @@ function options(argv: string[]) {
   const check = split < 0 ? [] : argv.slice(split + 1);
   if (split >= 0 && !check[0]?.trim()) usage();
   const flags = new Map<string, number>();
+  const protectedFiles = new Set<string>();
   for (let i = 2; i < (split < 0 ? argv.length : split); i++) {
+    const guard = /^--protect-check(?:=(.*))?$/.exec(argv[i]);
+    if (guard) {
+      const file = guard[1] ?? argv[++i];
+      if (!check.length || !file?.trim() || file.startsWith('-') || protectedFiles.has(resolve(file))) usage();
+      protectedFiles.add(resolve(file));
+      continue;
+    }
     const match = /^(--json|--table|--max-requests|--timeout-seconds)(?:=(.*))?$/.exec(argv[i]);
     if (!match || flags.has(match[1])) usage();
     const [, key, inline] = match;
@@ -41,18 +51,20 @@ function options(argv: string[]) {
     flags.set(key, Number(value));
   }
   if (flags.has('--json') && flags.has('--table')) usage();
-  return { goal, check, json: flags.has('--json'), maxRequests: flags.get('--max-requests'), seconds: flags.get('--timeout-seconds') };
+  return { goal, check, protectedFiles: [...protectedFiles], json: flags.has('--json'), maxRequests: flags.get('--max-requests'), seconds: flags.get('--timeout-seconds') };
 }
 
 function checkEnv(env: Env): Env {
   return { PATH: env.PATH, HOME: env.HOME, TMPDIR: env.TMPDIR, LANG: env.LANG, SystemRoot: env.SystemRoot };
 }
 
-function workingChanges(env: Env) {
+function workingChanges(env: Env, deadline: number) {
   const entries = new Map<string, string>();
   for (const args of [['ls-files', '-mo', '--exclude-standard'], ['diff', '--cached', '--name-only', '--relative']]) {
+    const timeout = Math.min(3000, Math.ceil(deadline - performance.now()));
+    if (timeout <= 0) return null;
     const git = spawnSync('git', ['-c', 'core.fsmonitor=false', ...args, '-z', '--', '.'],
-      { env: checkEnv(env), encoding: 'utf8', timeout: 3000, maxBuffer: 2_000_000 });
+      { env: checkEnv(env), encoding: 'utf8', timeout, maxBuffer: 2_000_000 });
     if (git.status !== 0) return null;
     for (const file of git.stdout.split('\0')) {
       if (!file) continue;
@@ -113,7 +125,7 @@ function receiptText(report: ReturnType<typeof summarize>, files: string[] | nul
 }
 
 function summarize(taskId: string, steps: Step[], dispatches: number, checkExit: number | null, requested: boolean,
-  agentExit: number, limit: string | null, elapsedMs: number, files: string[] | null) {
+  agentExit: number, limit: string | null, elapsedMs: number, files: string[] | null, protectedCheck?: ProtectedCheck) {
   const verified = checkExit !== null;
   const routed = steps.some(s => s.worker === 'Main' && s.outcome === 'ok' && s.kind === 'primary');
   const grade = !verified ? 'unknown' : checkExit === 0 ? 'pass' : 'fail';
@@ -121,7 +133,9 @@ function summarize(taskId: string, steps: Step[], dispatches: number, checkExit:
   const complete = dispatches > 0 && dispatches === steps.length;
   return {
     version: 2, taskId, agent: 'opencode', agentExit, agentStatus: agentExit ? 'interrupted or failed' : 'exited normally',
-    checkExit, checkStatus: !requested ? 'no check supplied' : !verified ? 'check unavailable' : checkExit === 0 ? 'check passed' : 'check failed',
+    checkExit, checkStatus: protectedCheck?.status === 'changed' ? 'check files changed or unavailable' :
+      !requested ? 'no check supplied' : !verified ? 'check unavailable' : checkExit === 0 ? 'check passed' : 'check failed',
+    ...(protectedCheck && { protectedCheck }),
     grade, verdict, routed,
     changedPaths: files?.length ?? null, elapsedMs, limit, dispatches,
     tokens: complete && steps.every(s => s.tokens !== null)
@@ -133,12 +147,12 @@ function summarize(taskId: string, steps: Step[], dispatches: number, checkExit:
 
 export async function taskCommand(input: CommandInput, launch: (command: CommandInput) => Promise<number>) {
   const { env, io } = input;
-  const { goal, check, json, maxRequests, seconds } = options(input.argv);
+  const { goal, check, protectedFiles, json, maxRequests, seconds } = options(input.argv);
+  const started = performance.now();
+  const deadline = seconds ? started + seconds * 1000 : Infinity;
   const taskId = randomUUID();
   const catalog = loadCatalog(env);
   const steps: Step[] = [];
-  const started = performance.now();
-  const before = workingChanges(env);
   const controller = new AbortController();
   let dispatches = 0;
   let limit: string | null = null;
@@ -147,14 +161,20 @@ export async function taskCommand(input: CommandInput, launch: (command: Command
     controller.abort();
   };
   const interrupted = () => stop('interrupt');
-  const timer = seconds ? setTimeout(() => stop('time'), seconds * 1000) : undefined;
+  const stopped = () => {
+    if (performance.now() >= deadline) stop('time');
+    return controller.signal.aborted;
+  };
+  const timer = seconds ? setTimeout(() => stop('time'), Math.max(0, Math.ceil(deadline - performance.now()))) : undefined;
   const task: TaskSession = {
     admit() {
+      if (stopped()) return null;
       if (maxRequests && dispatches >= maxRequests) stop('request');
       if (controller.signal.aborted) return null;
       return ++dispatches;
     },
     async start(bin, args, childEnv, tmp) {
+      if (stopped()) return 1;
       const config = JSON.parse(childEnv.OPENCODE_CONFIG_CONTENT!);
       config.plugins.push(editObserver(tmp, config.model.split('/')[0]));
       const agentEnv = { ...childEnv, OPENCODE_CONFIG_CONTENT: JSON.stringify(config) };
@@ -178,13 +198,19 @@ export async function taskCommand(input: CommandInput, launch: (command: Command
   process.on('SIGTERM', interrupted);
   process.on('SIGHUP', interrupted);
   try {
-    await io.onTaskStart?.(taskId);
-    const agentExit = controller.signal.aborted ? 1 : await launch({ ...input, task, argv: ['opencode', '--', 'run', goal], subcommand: undefined });
-    const after = workingChanges(env);
+    const guard = await protectCheck(protectedFiles, stopped);
+    const before = stopped() ? null : workingChanges(env, deadline);
+    if (!stopped()) await io.onTaskStart?.(taskId);
+    const agentExit = stopped() ? 1 : await launch({ ...input, task, argv: ['opencode', '--', 'run', goal], subcommand: undefined });
+    const after = workingChanges(env, deadline);
     const files = before && after ? [...new Set([...before.keys(), ...after.keys()])].filter(key => before.get(key) !== after.get(key)) : null;
-    const checkExit = check.length && !controller.signal.aborted
-      ? await runProcess(check[0], check.slice(1), checkEnv(env), json, controller.signal) : null;
-    const report = summarize(taskId, steps, dispatches, checkExit, Boolean(check.length), agentExit, limit, Math.round(performance.now() - started), files);
+    let checkExit = null;
+    if (check.length && !stopped() && (!guard || await guard.matches())) {
+      checkExit = await runProcess(check[0], check.slice(1), checkEnv(env), json, controller.signal);
+      if (guard && !(await guard.matches())) checkExit = null;
+    }
+    if (stopped()) checkExit = null;
+    const report = summarize(taskId, steps, dispatches, checkExit, Boolean(check.length), agentExit, limit, Math.round(performance.now() - started), files, guard?.result);
     io.stdout(json ? JSON.stringify(report) + '\n' : receiptText(report, files));
     return report.verdict === 'unknown' ? 2 : report.verdict === 'failed' ? 1 : 0;
   } finally {

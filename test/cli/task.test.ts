@@ -1,4 +1,6 @@
-import { afterEach, expect, it } from 'vitest';
+import { existsSync, renameSync, symlinkSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { afterEach, expect, it, vi } from 'vitest';
 import { taskCommand, type TaskSession } from '../../src/agents/task.mts';
 import { requestRecord } from '../helpers/request-record.ts';
 import { cli, cleanDirs, tenv, tmp } from '../helpers/env.ts';
@@ -70,6 +72,67 @@ it('runs a trusted program with literal arguments, isolated keys and no command 
   expect(JSON.parse(missing.out)).toMatchObject({ grade: 'unknown', checkExit: null });
 });
 
+it('does not start a changed checker or accept an edit to any protected input', async () => {
+  const dir = tmp();
+  const checker = join(dir, 'private-check.mjs');
+  const expected = join(dir, 'private-baseline.json');
+  const marker = join(dir, 'ran');
+  const args = ['--json', '--protect-check', checker, '--protect-check=' + expected, '--', process.execPath, checker];
+  const replacement = 'import {writeFileSync} from "node:fs"; writeFileSync(' + JSON.stringify(marker) + ', "ran");';
+  for (const mutation of ['checker', 'input', 'removed']) {
+    writeFileSync(checker, mutation === 'checker' ? 'process.exit(1)' : replacement);
+    writeFileSync(expected, 'private-fixture');
+    const result = await execute(args, task => {
+      if (mutation === 'checker') writeFileSync(checker, replacement);
+      if (mutation === 'input') writeFileSync(expected, 'changed-fixture');
+      if (mutation === 'removed') renameSync(expected, join(dir, 'previous'));
+      return success(task);
+    });
+    expect(existsSync(marker)).toBe(false);
+    expect(result.code).toBe(2);
+    expect(result.out).not.toContain(dir);
+    expect(result.out).not.toContain('private-baseline');
+    expect(JSON.parse(result.out)).toMatchObject({ verdict: 'unknown', grade: 'unknown', checkExit: null,
+      protectedCheck: { status: 'changed', files: 2, revision: expect.stringMatching(/^[a-f0-9]{64}$/) } });
+  }
+});
+
+it('rechecks the files on exit and keeps stable revisions across runs', async () => {
+  const checker = join(tmp(), 'trusted test.mjs');
+  const args = ['--json', '--protect-check', checker, '--', process.execPath, checker];
+  writeFileSync(checker, 'process.exit(0)');
+  const first = JSON.parse((await execute(args, success)).out);
+  expect(first).toMatchObject({ grade: 'pass', verdict: 'verified', protectedCheck: { files: 1, status: 'unchanged' } });
+  expect(JSON.parse((await execute(args, success)).out).protectedCheck).toEqual(first.protectedCheck);
+  writeFileSync(checker, 'process.exit(1)');
+  const failed = JSON.parse((await execute(args, success)).out);
+  expect(failed.grade).toBe('fail');
+  expect(failed.protectedCheck.revision).not.toBe(first.protectedCheck.revision);
+  writeFileSync(checker, 'import {writeFileSync} from "node:fs"; writeFileSync(new URL(import.meta.url), "");');
+  const changed = JSON.parse((await execute(args, success)).out);
+  expect(changed).toMatchObject({ grade: 'unknown', verdict: 'unknown', checkExit: null, protectedCheck: { status: 'changed' } });
+});
+
+it('rejects unreadable or malformed protected checks before launching or exposing private file names', async () => {
+  const dir = tmp();
+  const checker = join(dir, 'private-check.mjs');
+  const link = join(dir, 'private-link');
+  symlinkSync(checker, link);
+  const env = tenv();
+  for (const file of [checker, dir, link]) {
+    const result = await cli(['task', 'fix it', '--json', '--protect-check', file, '--', 'node', '--test'], env);
+    expect(result.code).toBe(2);
+    expect(result.error().code).toBe('task_check_unavailable');
+    expect(result.err).not.toContain(file);
+  }
+  writeFileSync(checker, 'process.exit(0)');
+  expect((await cli(['task', 'fix it', '--protect-check', link, '--', 'node', '--test'], env)).error().code).toBe('task_check_unavailable');
+  for (const args of [['--protect-check', checker], ['--protect-check=', '--', 'node'],
+    ['--protect-check', '--', 'node'], ['--protect-check', checker, '--protect-check', checker, '--', 'node']]) {
+    expect((await cli(['task', 'fix it', ...args], env)).error().code).toBe('task_usage');
+  }
+});
+
 it('separates checker evidence from missing routing, failed agent and absent usage', async () => {
   const ok = ['--json', '--', process.execPath, '-e', 'process.exit(0)'];
   const unobserved = await execute(ok, () => 0);
@@ -103,6 +166,30 @@ it('isolates the observer and kills an overlong agent before starting the verifi
   });
   expect(result.code).toBe(2);
   expect(JSON.parse(result.out)).toMatchObject({ limit: 'time', checkExit: null, grade: 'unknown' });
+});
+
+it('checks elapsed time before a new attempt even when the timer callback has not run', async () => {
+  const result = await execute(['--timeout-seconds=1', '--json'], task => {
+    success(task);
+    const now = performance.now() + 1100;
+    const delayed = vi.spyOn(performance, 'now').mockReturnValue(now);
+    try {
+      expect(task.admit()).toBeNull();
+    } finally {
+      delayed.mockRestore();
+    }
+    return 0;
+  });
+  expect(result.code).toBe(2);
+  expect(JSON.parse(result.out)).toMatchObject({ dispatches: 1, grade: 'unknown', limit: 'time' });
+});
+
+it('counts verification time against the task deadline even when the agent already succeeded', async () => {
+  const checker = join(tmp(), 'slow.mjs');
+  writeFileSync(checker, 'setTimeout(() => process.exit(0), 8000)');
+  const result = await execute(['--json', '--timeout-seconds', '1', '--protect-check', checker, '--', process.execPath, checker], success);
+  expect(result.code).toBe(2);
+  expect(JSON.parse(result.out)).toMatchObject({ dispatches: 1, grade: 'unknown', checkExit: null, limit: 'time' });
 });
 
 it('explains overrides and actual fallback without assuming the check was run', async () => {
