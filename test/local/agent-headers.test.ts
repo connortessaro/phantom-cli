@@ -89,8 +89,8 @@ describe('agent headers', () => {
       expect(session({ 'x-phantom-session': ' ', 'x-claude-code-session-id': 'claude-1' })).toBe('claude-1');
     });
 
-    it("uses OpenCode's x-opencode-session, the session the person started, which its subagents send too", () => {
-      expect(session({ 'x-opencode-session': 'ses_1', 'x-opencode-session-id': 'ses_2' })).toBe('ses_1');
+    it('uses the OpenCode session ID with the shared affinity as a legacy fallback', () => {
+      expect(session({ 'x-opencode-session': 'ses_1', 'x-opencode-session-id': 'ses_2' })).toBe('ses_2');
       expect(session({ 'x-phantom-session': 'refund-bug', 'x-opencode-session': 'ses_1' })).toBe('refund-bug');
       expect(session({ 'x-opencode-session': ' ' })).toBeNull();
     });

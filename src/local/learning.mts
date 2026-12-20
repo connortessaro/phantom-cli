@@ -11,15 +11,19 @@ type Sample = { time: number; category: Category; failed: boolean };
 type Check = { category: Category; key: string; id: string; failed: boolean };
 const digest = (value: string) => createHash('sha256').update(value).digest('hex');
 
-function latestCheck(messages: unknown): Check | undefined {
+function latestCheck(messages: unknown, shellExit?: { id: string; code: number }): Check | undefined {
   if (!Array.isArray(messages)) return;
   const result = messages.at(-1);
   const assistant = messages.at(-2);
-  if (result?.role !== 'tool' || typeof result.content !== 'string' || assistant?.role !== 'assistant' || assistant.tool_calls?.length !== 1) return;
+  if (result?.role !== 'tool' || assistant?.role !== 'assistant' || assistant.tool_calls?.length !== 1) return;
   const call = assistant.tool_calls[0];
   if (!call?.id || call.id !== result.tool_call_id || typeof call.function?.arguments !== 'string') return;
-  const exit = /^(?:Chunk ID: [\w-]+\n)?(?:Wall time: [\d.]+ seconds\n)?(?:Process exited with code |Exit code: )(\d+)\b/i.exec(result.content);
-  if (!exit || !['exec_command', 'bash', 'Bash', 'shell_command'].includes(call.function.name)) return;
+  const tool = call.function.name;
+  const exit = tool === 'shell' && shellExit?.id === call.id ? shellExit?.code
+    : ['exec_command', 'bash', 'Bash', 'shell_command'].includes(tool) && typeof result.content === 'string'
+      ? /^(?:Chunk ID: [\w-]+\n)?(?:Wall time: [\d.]+ seconds\n)?(?:Process exited with code |Exit code: )(\d+)\b/i.exec(result.content)?.[1]
+      : undefined;
+  if (exit === undefined) return;
   try {
     const args = JSON.parse(call.function.arguments);
     const command = args.cmd ?? args.command;
@@ -30,7 +34,7 @@ function latestCheck(messages: unknown): Check | undefined {
       : /^(typecheck|tsc|check)$/.test(name) ? 'types'
       : /^(lint|eslint|clippy)$/.test(name) ? 'lint' : null;
     if (!category) return;
-    return { category, key: digest(JSON.stringify([command, args.workdir ?? args.cwd ?? null])), id: call.id, failed: Number(exit[1]) !== 0 };
+    return { category, key: digest(JSON.stringify([command, args.workdir ?? args.cwd ?? null])), id: call.id, failed: Number(exit) !== 0 };
   } catch {
     return;
   }
@@ -56,14 +60,19 @@ export function createProjectLearning(env: Env, scope: string, warn: (line: stri
     warn('Project learning is unavailable. Using the saved preset.');
   }
   const checks = new Map<string, { check: Check; standard: boolean }>();
+  const observed = new Set<string>();
   const results = new Map<Category, boolean>();
   return {
-    observe(task: string | null, messages: unknown) {
+    observe(task: string | null, messages: unknown, shellExit?: { id: string; code: number }) {
       if (!task || disabled) return;
-      const check = latestCheck(messages);
+      const check = latestCheck(messages, shellExit);
       if (!check) return;
       const previous = checks.get(task);
       if (previous?.check.id !== check.id) {
+        const identity = JSON.stringify([task, check.id]);
+        if (observed.has(identity)) return;
+        if (observed.size >= 512) observed.delete(observed.values().next().value!);
+        observed.add(identity);
         if (previous?.standard && previous.check.key === check.key && !results.has(check.category)) results.set(check.category, check.failed);
         checks.delete(task);
         if (check.failed) checks.set(task, { check, standard: false });
@@ -72,13 +81,15 @@ export function createProjectLearning(env: Env, scope: string, warn: (line: stri
       if (!check.failed) return;
       const recent = history.filter((row) => row.category === check.category).slice(-8);
       const misses = recent.filter((row) => row.failed).length;
-      if (misses >= 3 && misses / recent.length >= 0.6) return `More Frontier · ${check.category} failed again in ${misses}/${recent.length} Standard runs`;
-    },
-    completed(task: string | null, tier: Tier, outcome: Outcome) {
-      if (!task) return;
       const pending = checks.get(task);
-      if (tier !== 'standard' || outcome !== 'ok') checks.delete(task);
-      else if (pending) pending.standard = true;
+      return {
+        adjustment: misses >= 3 && misses / recent.length >= 0.6
+          ? `More Frontier · ${check.category} failed again in ${misses}/${recent.length} Standard runs`
+          : undefined,
+        completed(tier: Tier, outcome: Outcome) {
+          if (pending && checks.get(task) === pending && outcome === 'ok') pending.standard = tier === 'standard';
+        },
+      };
     },
     save() {
       if (disabled || !results.size) return;

@@ -120,7 +120,7 @@ export function reviewLayout(review: ConnectionReview, size: Size) {
       originLines.push(review.routingOrigin.slice(offset, offset + width));
     }
   }
-  const needed = 8 + Number(review.adaptiveChecks) + Number(review.recommended) + originLines.length + Number(review.improveAiModel);
+  const needed = 9 + Number(review.adaptiveChecks) + Number(review.recommended) + originLines.length + Number(review.improveAiModel);
   const rows = size.rows - SCREEN_CHROME_ROWS;
   return { width, originLines, fits: rows >= needed, gap: rows >= needed + 3 ? 1 : 0 };
 }

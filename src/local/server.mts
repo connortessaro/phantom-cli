@@ -18,7 +18,7 @@ import type { Outcome, RequestRecord } from './request-log.mts';
 import { MAX_WAIT_MS, pause, retryAfterMs } from './retry-after.mts';
 import { isUsageLimit, limitReply } from './limits.mts';
 import { KEY_FIX, keyRefusedNote, problemNotice, statusLine, type KeyRefusal } from './status-line.mts';
-import { createWorkerResolver } from './agent-headers.mts';
+import { createWorkerResolver, openCodeCheckExit, openCodeRequestKind } from './agent-headers.mts';
 import type { createProjectLearning } from './learning.mts';
 import type { trackSession } from '../bridge/live.mts';
 import type { TraceInput } from './traces.mts';
@@ -31,6 +31,7 @@ export type LocalServer = {
 export type LocalServerOptions = {
   connected?: boolean;
   independent?: boolean;
+  opencode?: boolean;
   codexVersion?: string;
   begin?: ReturnType<typeof trackSession>['begin'];
   learning?: ReturnType<typeof createProjectLearning>;
@@ -274,7 +275,7 @@ const wantsUsage = (options: unknown): boolean => typeof options === 'object' &&
 export async function startLocalServer(opts: LocalServerOptions): Promise<LocalServer> {
   const { config, keys, endpoints } = opts;
   const token = Buffer.from(opts.token);
-  const resolveWorker = createWorkerResolver(opts.codexVersion);
+  const resolveWorker = createWorkerResolver(opts.codexVersion, opts.opencode);
   const run = `run_${randomBytes(4).toString('hex')}`;
   let port = 0;
   const inFlight = new Set<Promise<void>>();
@@ -376,10 +377,14 @@ export async function startLocalServer(opts: LocalServerOptions): Promise<LocalS
     const headers = headersOf(req);
     const worker = resolveWorker(headers);
     const independent = Boolean(opts.independent);
-    const convo = conversationId(headers, body.messages, worker);
+    const kind = opts.opencode ? openCodeRequestKind(headers) : undefined;
+    const convo = conversationId(headers, body.messages, worker, kind);
     const stopped = opts.blocked?.();
     if (stopped) return refusePolicy('routing_blocked', stopped);
-    const adjustment = opts.learning?.observe(convo, body.messages);
+    const learning = (!kind || kind === 'primary') && (worker === 'Main' || independent)
+      ? opts.learning?.observe(convo, body.messages, kind === 'primary' ? openCodeCheckExit(headers) : undefined)
+      : undefined;
+    const adjustment = learning?.adjustment;
     const sensitivity = adjustment ? 'conservative' : config.sensitivity;
     const activity = opts.begin?.(worker, adjustment);
     if (activity) res.once('close', () => activity.cancel());
@@ -391,7 +396,7 @@ export async function startLocalServer(opts: LocalServerOptions): Promise<LocalS
     const decideStart = performance.now();
     let pick: TierPick;
     try {
-      pick = await opts.picker(headers, body.messages, { worker, independent, sensitivity });
+      pick = await opts.picker(headers, body.messages, { worker, independent, sensitivity, ...(kind && { kind }) });
     } catch (error) {
       if (error instanceof CliError && error.code === 'routing_blocked') return refusePolicy(error.code, error.message);
       throw error;
@@ -442,7 +447,7 @@ export async function startLocalServer(opts: LocalServerOptions): Promise<LocalS
         signals: signalsOf(body.messages, body.tools),
       };
       activity?.finish(record, tier);
-      opts.learning?.completed(convo, tier, record.outcome);
+      learning?.completed(tier, record.outcome);
       opts.record?.(record, tier);
       opts.trace?.({ record, tiers: config.tiers, request: body, received: { sse: received.sse, text: received.parts.join('') } });
     };

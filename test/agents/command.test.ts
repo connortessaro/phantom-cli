@@ -31,7 +31,7 @@ const agent = vi.hoisted(() => ({
 const relayOf = (env: Record<string, string | undefined>) => Object.keys(JSON.parse(env.OPENCODE_CONFIG_CONTENT!).providers)[0];
 const runSource = (env: Record<string, string | undefined>) => ({ type: 'document', info: JSON.parse(env.OPENCODE_CONFIG_CONTENT!) });
 const cleanAnswer = (q: { args: string[]; env: Record<string, string | undefined> }) => {
-  if (q.args[0] === 'models') return { stdout: `${relayOf(q.env)}/phantom\n` };
+  if (q.args[0] === 'models') return { stdout: `${relayOf(q.env)}/auto\n` };
   if (q.args[0] === 'debug') return { stdout: JSON.stringify([runSource(q.env)]) };
   return { code: 1, stderr: `Session not found: ${q.args.at(-1)}\n` };
 };
@@ -807,10 +807,15 @@ describe('agents/command', () => {
       const upstream = accounts();
       let config: { providers: Record<string, { settings: { baseURL: string } }> } & Record<string, unknown> = { providers: {} };
       let relay = '';
+      let plugin = '';
       const statuses: number[] = [];
       agent.behave = async ({ env }) => {
         config = JSON.parse(env.OPENCODE_CONFIG_CONTENT!);
         relay = relayOf(env);
+        plugin = (config.plugins as { package: string }[])[0].package;
+        const pluginText = readFileSync(path.join(plugin, 'index.ts'), 'utf8');
+        expect(pluginText).toContain('model.request');
+        expect(pluginText).not.toContain(env.PHANTOM_AGENT_TOKEN!);
         const base = config.providers[relay].settings.baseURL;
         // OpenCode 2.4.3 names the parent session only on a subagent's requests (seen with its explore agent).
         const subagentThenMain: Record<string, string>[] = [{ 'x-opencode-session': 'ses_1', 'x-opencode-parent-session-id': 'ses_1' }, { 'x-opencode-session': 'ses_1' }];
@@ -829,7 +834,8 @@ describe('agents/command', () => {
       expect(call.args).toEqual(['--standalone', 'run', 'hello']);
       expect(relay).toMatch(/^phantom-relay-[0-9a-f]{4}$/);
       expect(config).toEqual({
-        model: `${relay}/phantom`,
+        model: `${relay}/auto`,
+        plugins: [{ package: plugin }],
         policies: [
           { action: 'provider.use', resource: '*', effect: 'deny' },
           { action: 'provider.use', resource: relay, effect: 'allow' },
@@ -840,7 +846,7 @@ describe('agents/command', () => {
             package: '@opencode/ai/providers/openai-compatible',
             env: ['PHANTOM_AGENT_TOKEN'],
             settings: { baseURL: expect.stringMatching(/^http:\/\/127\.0\.0\.1:\d+\/v1$/) },
-            models: { 'phantom': { name: 'phantom' } },
+            models: { auto: { name: 'PHANTOM', modelID: 'phantom' } },
           },
         },
       });
@@ -862,12 +868,14 @@ describe('agents/command', () => {
       }
       expect(JSON.stringify(upstream.mock.calls)).not.toContain(token);
       expect(readFileSync(userConfig).equals(before)).toBe(true);
+      expect(existsSync(plugin)).toBe(false);
 
       expect(agent.asked.map((q) => [q.args, q.cwd])).toEqual([
         [['models', '--standalone'], process.cwd()],
         [['debug', 'config', '--standalone'], process.cwd()],
       ]);
-      expect(JSON.parse(agent.asked[0].env.OPENCODE_CONFIG_CONTENT!)).toEqual({ ...config, providers: { [relay]: { ...config.providers[relay], settings: { baseURL: expect.any(String) } } } });
+      const { plugins: _plugins, ...preflightConfig } = config;
+      expect(JSON.parse(agent.asked[0].env.OPENCODE_CONFIG_CONTENT!)).toEqual({ ...preflightConfig, providers: { [relay]: { ...config.providers[relay], settings: { baseURL: expect.any(String) } } } });
     });
 
     it("phantom claude: Claude Code gets the router as its Anthropic server with tool search on, each Messages request is routed and logged, and Claude Code holds only the run's token", async () => {
@@ -993,7 +1001,7 @@ describe('agents/command', () => {
     });
 
     describe('phantom opencode stops before it starts when OpenCode could call a model outside phantom', () => {
-      const CANARY_MODELS = 'canary/m1\ncanary/small\n{relay}/phantom\n';
+      const CANARY_MODELS = 'canary/m1\ncanary/small\n{relay}/auto\n';
       const source = (file: string, policies: unknown[]) => ({ type: 'document', path: file, info: { policies } });
       const allow = (resource: string) => ({ action: 'provider.use', resource, effect: 'allow' });
       const deny = (resource: string) => ({ action: 'provider.use', resource, effect: 'deny' });
@@ -1034,7 +1042,7 @@ describe('agents/command', () => {
         // in the TUI then adds one and the allow rule lets OpenCode call it.
         const e = localEnv({ XDG_CONFIG_HOME: tmp('xdg-config-') });
         const where = path.join(e.XDG_CONFIG_HOME!, 'opencode', 'opencode.jsonc');
-        const message = await refused(e, answers('{relay}/phantom\n', () => [source(where, [deny('*'), allow('anthropic')])]));
+        const message = await refused(e, answers('{relay}/auto\n', () => [source(where, [deny('*'), allow('anthropic')])]));
         expect(message).toContain(`\n  ${where}\n`);
         expect(message).toContain('/connect');
       });
@@ -1043,7 +1051,7 @@ describe('agents/command', () => {
         const e = localEnv();
         accounts();
         agent.behave = async () => 0;
-        agent.answer = answers('{relay}/phantom\n', () => [source('/home/opencode.jsonc', [{ action: 'bash', resource: 'ls *', effect: 'allow' }, deny('canary')])]);
+        agent.answer = answers('{relay}/auto\n', () => [source('/home/opencode.jsonc', [{ action: 'bash', resource: 'ls *', effect: 'allow' }, deny('canary')])]);
         const r = await cli(['opencode', '--', 'run', 'hello'], e);
         expect(r.code, r.err).toBe(0);
         expect(agent.calls).toHaveLength(1);
@@ -1055,13 +1063,13 @@ describe('agents/command', () => {
         ['a new package for it', (relay: string) => ({ providers: { [relay]: { package: '@opencode/ai/providers/anthropic' } } })],
       ])("another config sets %s on the run's provider: stops and names the file", async (_name, info) => {
         const where = path.join(process.cwd(), 'opencode.json');
-        const message = await refused(localEnv(), answers('{relay}/phantom\n', (q) => [{ type: 'document', path: where, info: info(relayOf(q.env)) }]));
+        const message = await refused(localEnv(), answers('{relay}/auto\n', (q) => [{ type: 'document', path: where, info: info(relayOf(q.env)) }]));
         expect(message).toContain(`\n  ${where}\n`);
         expect(message).toContain("phantom's provider for this run");
       });
 
       it("a model of the run's provider that phantom didn't add: stops", async () => {
-        const message = await refused(localEnv(), answers('{relay}/phantom\n{relay}/titles\n', () => []));
+        const message = await refused(localEnv(), answers('{relay}/auto\n{relay}/titles\n', () => []));
         expect(message).toMatch(/phantom-relay-[0-9a-f]{4}\/titles/);
       });
 
@@ -1073,13 +1081,13 @@ describe('agents/command', () => {
       it('OPENCODE_CONFIG names an extra config file: it is kept for OpenCode, so the check sees it and names it', async () => {
         const extra = path.join(tmp('extra-'), 'extra.json');
         const e = localEnv({ OPENCODE_CONFIG: extra, OPENCODE_CONFIG_DIR: tmp('extra-dir-') });
-        const message = await refused(e, (q) => answers(q.env.OPENCODE_CONFIG ? CANARY_MODELS : '{relay}/phantom\n', () => (q.env.OPENCODE_CONFIG ? [source(q.env.OPENCODE_CONFIG, [allow('canary')])] : []))(q));
+        const message = await refused(e, (q) => answers(q.env.OPENCODE_CONFIG ? CANARY_MODELS : '{relay}/auto\n', () => (q.env.OPENCODE_CONFIG ? [source(q.env.OPENCODE_CONFIG, [allow('canary')])] : []))(q));
         expect(message).toContain(`\n  ${extra}\n`);
         expect(agent.asked[0].env.OPENCODE_CONFIG_DIR).toBe(e.OPENCODE_CONFIG_DIR);
       });
 
       it('models outside phantom that no config file explains: still stops, and says where to look', async () => {
-        const message = await refused(localEnv(), answers('opencode/big-pickle\n{relay}/phantom\n', () => [source('/somewhere/opencode.json', [deny('canary')])]));
+        const message = await refused(localEnv(), answers('opencode/big-pickle\n{relay}/auto\n', () => [source('/somewhere/opencode.json', [deny('canary')])]));
         expect(message).toContain('opencode/big-pickle');
         expect(message).toContain('opencode debug config');
         expect(message).not.toContain('/somewhere/opencode.json');
@@ -1111,7 +1119,7 @@ describe('agents/command', () => {
         const project = tmp('project-');
         const message = await refused(
           localEnv(),
-          (q) => answers(q.cwd === project ? CANARY_MODELS : '{relay}/phantom\n', () => (q.cwd === project ? [source(path.join(project, 'opencode.json'), [allow('canary')])] : []))(q),
+          (q) => answers(q.cwd === project ? CANARY_MODELS : '{relay}/auto\n', () => (q.cwd === project ? [source(path.join(project, 'opencode.json'), [allow('canary')])] : []))(q),
           [project],
         );
         expect(agent.asked.map((q) => [q.args[0], q.cwd])).toEqual([['models', process.cwd()], ['debug', process.cwd()], ['models', project], ['debug', project]]);
@@ -1125,7 +1133,7 @@ describe('agents/command', () => {
           if (q.args[0] === 'session') {
             return q.args.at(-1) === 'ses_other' ? { stdout: JSON.stringify({ info: { id: 'ses_other', location: { directory: project } }, messages: [] }) } : cleanAnswer(q);
           }
-          return answers(q.cwd === project ? CANARY_MODELS : '{relay}/phantom\n', () => (q.cwd === project ? [source(path.join(project, 'opencode.json'), [allow('canary')])] : []))(q);
+          return answers(q.cwd === project ? CANARY_MODELS : '{relay}/auto\n', () => (q.cwd === project ? [source(path.join(project, 'opencode.json'), [allow('canary')])] : []))(q);
         };
 
         it.each([
@@ -1167,7 +1175,7 @@ describe('agents/command', () => {
         const e = localEnv();
         accounts();
         agent.behave = async () => 0;
-        agent.answer = answers('{relay}/phantom\n', () => [{ type: 'document', path: '/home/opencode.jsonc', info: { agents: { title: { model: { providerID: 'phantom', model: 'titles' } } } } }]);
+        agent.answer = answers('{relay}/auto\n', () => [{ type: 'document', path: '/home/opencode.jsonc', info: { agents: { title: { model: { providerID: 'phantom', model: 'titles' } } } } }]);
         const r = await cli(['opencode', '--', 'run', 'hello'], e);
         expect(r.code, r.err).toBe(0);
         expect(agent.calls.map((c) => c.args)).toEqual([['--standalone', 'run', 'hello']]);

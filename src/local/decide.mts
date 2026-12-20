@@ -2,7 +2,7 @@ import { createHmac, randomBytes } from 'node:crypto';
 import type { PhantomKeySource } from '../agents/phantom-key.mts';
 import { CliError, PhantomApiError } from '../core/errors.mts';
 import { answerError, apiBase, fetchAnswer } from '../core/request.mts';
-import { agentSession, isHelperAgent, type WorkerName } from './agent-headers.mts';
+import { agentSession, isHelperAgent, type OpenCodeRequestKind, type WorkerName } from './agent-headers.mts';
 import type { Sensitivity, Tier } from './config.mts';
 import { retryAfterMs } from './retry-after.mts';
 
@@ -20,7 +20,7 @@ export type ReadsImages = boolean | 'unknown';
 
 export type ImageReaders = Record<Tier, ReadsImages>;
 
-export type RoutingScope = { worker: WorkerName; independent: boolean; sensitivity?: Sensitivity };
+export type RoutingScope = { worker: WorkerName; independent: boolean; sensitivity?: Sensitivity; kind?: OpenCodeRequestKind };
 export type Picker = (headers: Headers, messages: unknown, scope?: RoutingScope) => Promise<TierPick>;
 
 export const MAX_MOVE_UP_TOKENS = 40_000;
@@ -155,7 +155,7 @@ export function phantomPicker(opts: {
     if (tierCallsPaused && Date.now() < tierCallsPaused.until) return keptOrStandard(tierCallsPaused.noTier);
     try {
       const history = Array.isArray(messages) ? messages : [];
-      const session = scope && scope.worker !== 'Main' ? null : agentSession(headers);
+      const session = scope && (scope.worker !== 'Main' || (scope.kind && scope.kind !== 'primary')) ? null : agentSession(headers);
       if (!convo) return await opts.askForTier(history, session, sensitivity);
       const previous = holds.get(convo);
       const before = previous && previous.expires > Date.now() ? previous.remaining : 0;
@@ -190,8 +190,9 @@ export function phantomPicker(opts: {
   const pending = new Map<string, Promise<TierPick>>();
   const tails = new Map<string, Promise<TierPick>>();
   return (headers, messages, scope) => {
-    const convo = conversationId(headers, messages, scope?.worker);
-    if (scope ? scope.worker === 'Helpers' || (scope.worker !== 'Main' && !scope.independent) : isHelperAgent(headers)) {
+    const convo = conversationId(headers, messages, scope?.worker, scope?.kind);
+    const helper = scope ? scope.worker === 'Helpers' || (scope.worker !== 'Main' && !scope.independent) : isHelperAgent(headers);
+    if (helper || scope?.kind === 'title') {
       return decide(headers, messages, convo, scope, undefined, { tier: 'standard', reason: 'helper' });
     }
     if (!convo) return decide(headers, messages, convo, scope);
@@ -254,7 +255,7 @@ const SALT = randomBytes(32);
 
 type Message = { role?: unknown; content?: unknown };
 
-export function conversationId(headers: Headers, messages: unknown, worker: WorkerName = 'Main'): string | null {
+export function conversationId(headers: Headers, messages: unknown, worker: WorkerName = 'Main', kind: OpenCodeRequestKind = 'primary'): string | null {
   if (worker === 'Helpers') return null;
   if (!Array.isArray(messages)) return null;
   const all = messages as Message[];
@@ -267,6 +268,7 @@ export function conversationId(headers: Headers, messages: unknown, worker: Work
   const session = agentSession(headers);
   const scope = worker !== 'Main' ? ['worker-task', worker] : session ? ['session-task', session.slice(0, 200)] : ['prompt-task', JSON.stringify(system)];
   const h = createHmac('sha256', SALT);
+  if (kind !== 'primary') h.update(kind).update('\0');
   for (const part of [...scope, JSON.stringify(list.slice(0, lastUserIndex + 1))]) h.update(part).update('\0');
   return 'c:' + h.digest('hex');
 }

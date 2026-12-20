@@ -168,7 +168,8 @@ function ReviewConnection({ review, size, highlighted }: { review: ConnectionRev
       </Box>
       <Box flexDirection="column" marginTop={gap}>
         {originLines.map((line, index) => <Text key={index} color="command">{line}</Text>)}
-        <Text color="muted">Codex workers use both tiers. Parallel calls cost more.</Text>
+        <Text color="muted">Codex and OpenCode workers can use either tier.</Text>
+        <Text color="muted">Parallel calls can cost more.</Text>
         {review.adaptiveChecks ? <Text color="muted">Learns locally. Repeated failed checks favor Frontier.</Text> : null}
         {review.improveAiModel ? <Text color="warn">Improve AI model can share prompts and answers.</Text> : null}
       </Box>

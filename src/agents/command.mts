@@ -3,7 +3,7 @@ import os from 'node:os';
 import { randomBytes } from 'node:crypto';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { die } from '../core/errors.mts';
 import type { CommandInput } from '../core/helpers.mts';
 import type { Env } from '../core/state.mts';
@@ -306,8 +306,7 @@ export const AGENTS: Record<Agent, AgentSpec> = {
       });
       if (problem) die(problem, 'opencode_config');
     },
-    launch(proxy, args, env, _tmp, token) {
-      const start = LOCAL_MODEL;
+    launch(proxy, args, env, tmp, token) {
       // OpenCode 2.4.3 reads a whole config from OPENCODE_CONFIG_CONTENT and merges it over the user's
       // ~/.config/opencode/opencode.jsonc, winning where both set a value, so the user's file stays untouched.
       // The `providers` shape is OpenCode's v2 one (https://opencode.ai/docs/providers/): `package`,
@@ -321,7 +320,8 @@ export const AGENTS: Record<Agent, AgentSpec> = {
       // another provider is not offered, so titles run on phantom too. A user's own rules can still turn
       // providers back on, so {@link openCodeRoutingProblem} checks before each run.
       const config = {
-        model: `${OPENCODE_PROVIDER}/${start}`,
+        model: `${OPENCODE_PROVIDER}/auto`,
+        ...(tmp && { plugins: [{ package: openCodeRelayPlugin(tmp) }] }),
         policies: [
           { action: 'provider.use', resource: '*', effect: 'deny' },
           { action: 'provider.use', resource: OPENCODE_PROVIDER, effect: 'allow' },
@@ -332,17 +332,43 @@ export const AGENTS: Record<Agent, AgentSpec> = {
             package: '@opencode/ai/providers/openai-compatible',
             env: ['PHANTOM_AGENT_TOKEN'],
             settings: { baseURL: `${proxy}/v1` },
-            models: { [start]: { name: start } },
+            models: { auto: { name: 'PHANTOM', modelID: LOCAL_MODEL } },
           },
         },
       };
       // --standalone runs OpenCode on a server of its own for this run. Without it OpenCode talks to its
       // shared background server, which "owns sessions, configuration" (https://opencode.ai/docs/cli/) and
       // never sees this run's config or token.
-      return { args: ['--standalone', ...args], env: { ...withoutKeys(env), OPENCODE_CONFIG_CONTENT: JSON.stringify(config), PHANTOM_AGENT_TOKEN: token } };
+      return { args: args[0] === 'serve' ? args : ['--standalone', ...args], env: { ...withoutKeys(env), OPENCODE_CONFIG_CONTENT: JSON.stringify(config), PHANTOM_AGENT_TOKEN: token } };
     },
   },
 };
+
+function openCodeRelayPlugin(tmp: string): string {
+  const plugin = path.join(tmp, 'opencode-phantom');
+  mkdirSync(plugin, { mode: 0o700 });
+  writeFileSync(path.join(plugin, 'index.ts'), `export default {
+  id: "phantom-relay",
+  async setup({ session, tool }) {
+    const latestChecks = new Map();
+    await tool.hook("execute.after", (event) => {
+      if (event.tool !== "shell" || event.codemode) return;
+      latestChecks.delete(event.sessionID);
+      const exitCode = event.status === "completed" ? event.result.output?.exitCode : undefined;
+      if (!Number.isInteger(exitCode) || exitCode < 0 || exitCode > 255 || !/^[\\w-]{1,128}$/.test(event.id)) return;
+      if (latestChecks.size >= 128) latestChecks.delete(latestChecks.keys().next().value);
+      latestChecks.set(event.sessionID, event.id + ":" + exitCode);
+    });
+    await session.hook("model.request", (event) => {
+      event.headers["x-phantom-opencode-request-kind"] = event.kind;
+      const check = latestChecks.get(event.sessionID);
+      if (event.kind === "primary" && check) event.headers["x-phantom-opencode-check-exit"] = check;
+    }, { providerID: ${JSON.stringify(OPENCODE_PROVIDER)} });
+  },
+};
+`, { mode: 0o600 });
+  return plugin;
+}
 
 // pi 1.7.0 docs/extensions.md: "after_provider_response" (each HTTP response's status and lowercased headers),
 // "model_select", "ctx.hasUI", and ctx.ui.setStatus (footer) and ctx.ui.notify.
@@ -474,6 +500,7 @@ export async function routeOnThisComputer(name: Agent, agentArgs: string[], inpu
     router = await startRouter({
       activity,
       connected,
+      opencode: name === 'opencode',
       env,
       token,
       notify: (line) => atStart.push(line),

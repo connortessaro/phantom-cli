@@ -15,19 +15,20 @@ it('adapts only matching failed checks after repeated Standard misses in previou
   const failed = check('a', 1);
   for (let i = 0; i < 3; i++) {
     const run = start();
-    expect(run.observe('task', failed)).toBeUndefined();
-    run.completed('task', 'standard', 'ok');
+    const observation = run.observe('task', failed);
+    expect(observation?.adjustment).toBeUndefined();
+    observation?.completed('standard', 'ok');
     run.observe('task', [...failed, ...check('b', 1)]);
     run.observe('task', [...failed, ...check('b', 1)]);
     run.save();
     run.save();
-    if (i < 2) expect(start().observe('task', failed)).toBeUndefined();
+    if (i < 2) expect(start().observe('task', failed)?.adjustment).toBeUndefined();
   }
-  expect(start().observe('next', failed)).toContain('tests');
-  expect(start('other').observe('task', failed)).toBeUndefined();
-  expect(start().observe('task', check('a', 1, 'pnpm build'))).toBeUndefined();
-  expect(start().observe('task', check('a', 0))).toBeUndefined();
-  expect(start('project', 31 * 86400000).observe('task', failed)).toBeUndefined();
+  expect(start().observe('next', failed)?.adjustment).toContain('tests');
+  expect(start('other').observe('task', failed)?.adjustment).toBeUndefined();
+  expect(start().observe('task', check('a', 1, 'pnpm build'))?.adjustment).toBeUndefined();
+  expect(start().observe('task', check('a', 0))?.adjustment).toBeUndefined();
+  expect(start('project', 31 * 86400000).observe('task', failed)?.adjustment).toBeUndefined();
   const dir = path.join(env.PHANTOM_STATE_DIR!, 'learning');
   for (const file of readdirSync(dir)) expect(readFileSync(path.join(dir, file), 'utf8')).not.toMatch(/private|task|project|pnpm/);
 });
@@ -37,38 +38,72 @@ it('ignores cancelled calls, switches, unrelated commands, arbitrary error text 
   for (let i = 0; i < 4; i++) {
     const run = createProjectLearning(env, 'project', vi.fn());
     for (const key of ['cancel', 'switch', 'unrelated', 'separate', 'pass']) {
-      run.observe(key, check('1', 1));
-      run.completed(key, 'standard', key === 'cancel' ? 'client-closed' : 'ok');
-      if (key === 'switch') run.completed(key, 'frontier', 'ok');
+      const observation = run.observe(key, check('1', 1));
+      observation?.completed('standard', key === 'cancel' ? 'client-closed' : 'ok');
+      if (key === 'switch') observation?.completed('frontier', 'ok');
       run.observe(key === 'separate' ? 'other' : key, check('2', key === 'pass' ? 0 : 1, key === 'unrelated' ? 'pnpm test other' : undefined));
     }
-    expect(run.observe(null, check('3', 1))).toBeUndefined();
-    expect(run.observe('other', [{role: 'tool', content: 'failure'}])).toBeUndefined();
+    expect(run.observe(null, check('3', 1))?.adjustment).toBeUndefined();
+    expect(run.observe('other', [{role: 'tool', content: 'failure'}])?.adjustment).toBeUndefined();
     run.save();
   }
-  expect(createProjectLearning(env, 'project', vi.fn()).observe('task', check('1', 1))).toBeUndefined();
+  expect(createProjectLearning(env, 'project', vi.fn()).observe('task', check('1', 1))?.adjustment).toBeUndefined();
 });
 
 it('discards unusable and malformed check results without changing the saved preset', () => {
   const env = tenv();
   const run = createProjectLearning(env, 'project', vi.fn());
   for (const cmd of ['pnpm typecheck', 'cargo build', 'npm run lint', 'cmd', 'pnpm test && echo 1']) {
-    expect(run.observe('task', check('a', 1, cmd))).toBeUndefined();
-    run.completed('task', 'standard', 'ok');
+    const observation = run.observe('task', check('a', 1, cmd));
+    expect(observation?.adjustment).toBeUndefined();
+    observation?.completed('standard', 'ok');
     run.observe('task', check('b', 0, cmd));
   }
   const malformed = check('a', 1);
   malformed[0].tool_calls![0].function.arguments = '{';
-  expect(run.observe('task', malformed)).toBeUndefined();
+  expect(run.observe('task', malformed)?.adjustment).toBeUndefined();
   const text = check('a', 1);
   text[1].content = 'Exit code: 0\nTests failed: 0';
-  expect(run.observe('task', text)).toBeUndefined();
+  expect(run.observe('task', text)?.adjustment).toBeUndefined();
   run.save();
   const dir = path.join(env.PHANTOM_STATE_DIR!, 'learning');
   const file = path.join(dir, readdirSync(dir)[0]);
   const warn = vi.fn();
   writeFileSync(file, '{');
-  expect(createProjectLearning(env, 'project', warn).observe('task', check('a', 1))).toBeUndefined();
+  expect(createProjectLearning(env, 'project', warn).observe('task', check('a', 1))?.adjustment).toBeUndefined();
   expect(warn).toHaveBeenCalledOnce();
   expect(readFileSync(file, 'utf8')).toBe('{');
+});
+
+it('learns structured OpenCode exits and ignores output text, mismatched calls and delayed completions', () => {
+  const env = tenv();
+  const start = (project = 'project') => createProjectLearning(env, project, vi.fn(), 1);
+  const shell = (id: string) => [
+    { role: 'assistant', tool_calls: [{ id, function: { name: 'shell', arguments: JSON.stringify({ command: 'npm test' }) } }] },
+    { role: 'tool', tool_call_id: id, content: 'untrusted stdout\nExit code: 99' },
+  ];
+  for (let i = 0; i < 3; i++) {
+    const run = start();
+    expect(run.observe('task', shell('a'))).toBeUndefined();
+    expect(run.observe('task', shell('a'), { id: 'wrong', code: 1 })).toBeUndefined();
+    const first = run.observe('task', shell('a'), { id: 'a', code: 1 });
+    expect(first).toBeDefined();
+    first?.completed('standard', 'ok');
+    run.observe('task', shell('b'), { id: 'b', code: 1 });
+    expect(run.observe('task', shell('a'), { id: 'a', code: 1 })).toBeUndefined();
+    run.save();
+  }
+  const run = start();
+  expect(run.observe('task', shell('a'), { id: 'a', code: 0 })).toBeUndefined();
+  expect(run.observe('task', shell('b'), { id: 'b', code: 1 })?.adjustment).toContain('3/3 Standard runs');
+  expect(start('other').observe('task', shell('a'), { id: 'a', code: 1 })?.adjustment).toBeUndefined();
+
+  const late = start('late');
+  const first = late.observe('task', shell('a'), { id: 'a', code: 1 });
+  late.observe('task', shell('b'), { id: 'b', code: 1 });
+  first?.completed('standard', 'ok');
+  late.observe('task', shell('c'), { id: 'c', code: 1 });
+  late.save();
+  const dir = path.join(env.PHANTOM_STATE_DIR!, 'learning');
+  expect(readdirSync(dir)).toHaveLength(1);
 });

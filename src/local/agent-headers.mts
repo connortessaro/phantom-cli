@@ -25,7 +25,28 @@ export function isHelperAgent(headers: Headers): boolean {
 }
 
 export function agentSession(headers: Headers): string | null {
-  return text(headers.get('x-phantom-session')) ?? text(headers.get('x-claude-code-session-id')) ?? text(headers.get('x-opencode-session'));
+  return text(headers.get('x-phantom-session')) ?? text(headers.get('x-claude-code-session-id'))
+    ?? openCodeSession(headers) ?? text(headers.get('x-opencode-session'));
+}
+
+function openCodeSession(headers: Headers): string | null {
+  return identifier(headers.get('x-opencode-session-id'));
+}
+
+function identifier(value: string | null): string | null {
+  return value && /^[\w-]{1,128}$/.test(value) ? value : null;
+}
+
+export type OpenCodeRequestKind = 'primary' | 'title' | 'compaction' | 'generate';
+
+export function openCodeRequestKind(headers: Headers): OpenCodeRequestKind | undefined {
+  const kind = headers.get('x-phantom-opencode-request-kind');
+  if (kind === 'primary' || kind === 'title' || kind === 'compaction' || kind === 'generate') return kind;
+}
+
+export function openCodeCheckExit(headers: Headers) {
+  const match = /^([\w-]{1,128}):(0|[1-9]\d{0,2})$/.exec(headers.get('x-phantom-opencode-check-exit') ?? '');
+  if (match && Number(match[2]) <= 255) return { id: match[1], code: Number(match[2]) };
 }
 
 function codexTurn(headers: Headers): Record<string, unknown> {
@@ -43,19 +64,30 @@ function text(value: unknown): string | null {
 
 export type WorkerName = 'Main' | 'Helpers' | `Agent ${number}`;
 
-export function createWorkerResolver(codexVersion?: string) {
+function codexWorker(headers: Headers, version?: string): string | null {
+  if (version !== '0.179.0') return null;
+  const turn = codexTurn(headers);
+  const thread = identifier(text(turn.thread_id));
+  const parent = identifier(text(turn.parent_thread_id));
+  if (turn.thread_source !== 'subagent' || turn.subagent_kind !== 'thread_spawn'
+    || headers.get('x-openai-subagent') !== 'collab_spawn' || !thread || !parent || thread === parent
+    || headers.get('thread-id') !== thread || headers.get('x-codex-parent-thread-id') !== parent
+    || !text(turn.session_id) || headers.get('session-id') !== turn.session_id) return null;
+  return thread;
+}
+
+function openCodeWorker(headers: Headers): string | null {
+  const session = openCodeSession(headers);
+  const parent = identifier(headers.get('x-opencode-parent-session-id'));
+  return session && parent && session !== parent ? session : null;
+}
+
+export function createWorkerResolver(codexVersion?: string, opencode = false) {
   const workers = new Map<string, WorkerName>();
   return (headers: Headers): WorkerName => {
     if (!isHelperAgent(headers)) return 'Main';
-    if (codexVersion !== '0.179.0') return 'Helpers';
-    const turn = codexTurn(headers);
-    const thread = text(turn.thread_id);
-    const parent = text(turn.parent_thread_id);
-    if (turn.thread_source !== 'subagent' || turn.subagent_kind !== 'thread_spawn'
-      || headers.get('x-openai-subagent') !== 'collab_spawn' || !thread || !parent || thread === parent
-      || !/^[\w-]{1,128}$/.test(thread) || !/^[\w-]{1,128}$/.test(parent)
-      || headers.get('thread-id') !== thread || headers.get('x-codex-parent-thread-id') !== parent
-      || !text(turn.session_id) || headers.get('session-id') !== turn.session_id) return 'Helpers';
+    const thread = opencode ? openCodeWorker(headers) : codexWorker(headers, codexVersion);
+    if (!thread) return 'Helpers';
     const known = workers.get(thread);
     if (known) return known;
     if (workers.size >= 64) return 'Helpers';

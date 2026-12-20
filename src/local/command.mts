@@ -181,6 +181,7 @@ export type ConnectedSession = {
 
 export async function startRouter(opts: {
   connected?: ConnectedSession;
+  opencode?: boolean;
   activity?: ReturnType<typeof trackSession>;
   env: Env;
   token: string;
@@ -242,6 +243,7 @@ export async function startRouter(opts: {
     server = await startLocalServer({
       connected: Boolean(opts.connected),
       codexVersion: opts.connected?.codexVersion,
+      opencode: opts.opencode,
       independent: opts.connected?.independent,
       begin: opts.activity?.begin,
       learning,

@@ -135,7 +135,8 @@ export function approveConnection(env: Env, reviewed: ConnectionReview): void {
   }
   for (const agent of current.shared ? ROUTES_HERE : [current.agent]) {
     const file = approvalFile(env, agent, current.project, current.shared);
-    const approval = current.fingerprint + (current.adaptiveChecks ? ':adaptive-v1:' : ':workers-v1:');
+    const approval = current.fingerprint + (current.adaptiveChecks ? ':adaptive-v1:' : ':workers-v1:')
+      + (agent === 'opencode' ? 'opencode-workers-v1:' : '');
     if (!readApproval(file)?.startsWith(approval)) writePrivate(env, file, approval + randomUUID());
     if (!current.shared) {
       const shared = approvalFile(env, agent, projectRoot(env), true);
@@ -207,9 +208,11 @@ export async function connectionCommand(input: CommandInput): Promise<number> {
     '',
     shared ? '  All agents in this project and its subfolders. Nested projects stay separate.' : '  Only launches from this folder use this connection.',
     ...(connection.recommended ? ['  Save these models as your defaults.'] : []),
-    '  PHANTOM sends message history and tool results, including Codex workers, to',
+    '  PHANTOM sends message history and tool results, including workers, to',
     '  ' + connection.routingOrigin + ' for routing. Both tiers may incur charges.',
-    '  Codex workers can use either model. Parallel calls can cost more.',
+    ...(shared || agent === 'opencode' || agent === 'codex' ? [
+      '  ' + (shared ? 'Codex and OpenCode' : subject) + ' workers can use either tier. Parallel calls can cost more.',
+    ] : []),
     ...(connection.adaptiveChecks ? ['  Balanced learns locally from failed checks and may use Frontier sooner.'] : []),
     '  ' + (connection.improveAiModel ? p.yellow('Improve AI model is on. Check trace sharing in phantom settings.') : 'Improve AI model is off.'),
     '',
@@ -230,6 +233,7 @@ export async function connectionCommand(input: CommandInput): Promise<number> {
       frontier: connection.frontier,
       routing_origin: connection.routingOrigin,
       route_codex_workers: true,
+      route_opencode_workers: shared || agent === 'opencode',
       adaptive_checks: connection.adaptiveChecks,
       sensitivity: connection.sensitivity,
       improve_ai_model: connection.improveAiModel,
@@ -319,7 +323,7 @@ export async function shellCommand(input: CommandInput): Promise<number> {
   try {
     if (io.isTTY) startMenu(env, io.stderr);
     const adaptive = approval.includes(':adaptive-v1:');
-    const workers = adaptive || approval.includes(':workers-v1:');
+    const workers = agent === 'opencode' ? approval.includes(':opencode-workers-v1:') : adaptive || approval.includes(':workers-v1:');
     return await routeOnThisComputer(agent, args, input, session, {
       ...session, project: realpathSync(process.cwd()), verify,
       codexVersion: version,

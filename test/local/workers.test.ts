@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { createWorkerResolver } from '../../src/local/agent-headers.mts';
+import { agentSession, createWorkerResolver, openCodeRequestKind, type OpenCodeRequestKind } from '../../src/local/agent-headers.mts';
 import { conversationId, phantomPicker } from '../../src/local/decide.mts';
 import { localActivity, trackSession } from '../../src/bridge/live.mts';
 import { cleanDirs, tenv } from '../helpers/env.ts';
@@ -47,6 +47,41 @@ it('isolates holds across identical prompts and coalesces simultaneous decisions
   expect(askForTier.mock.calls.map((args: unknown[]) => args[3])).toEqual([0, 0, 2, 0]);
   expect(await pick(one, messages, { ...a, independent: false })).toEqual({ tier: 'standard', reason: 'helper' });
   expect(await pick(two, messages, { worker: 'Helpers', independent: true })).toEqual({ tier: 'standard', reason: 'helper' });
+});
+
+it('separates OpenCode roles and uses the session ID rather than the shared affinity', async () => {
+  const headers = (session: string, kind: OpenCodeRequestKind, parent?: string) => new Headers({
+    'x-opencode-session': 'parent',
+    'x-opencode-session-id': session,
+    'x-phantom-opencode-request-kind': kind,
+    ...(parent && { 'x-opencode-parent-session-id': parent }),
+  });
+  const askForTier = vi.fn(async () => ({ tier: 'frontier' as const, reason: 'fixture', heldRequests: 2 }));
+  const identify = createWorkerResolver(undefined, true);
+  const pick = phantomPicker({ askForTier, warn: vi.fn() });
+  const main = headers('parent', 'primary');
+  const worker = headers('child', 'primary', 'parent');
+  const second = headers('other-child', 'primary', 'parent');
+  expect(agentSession(worker)).toBe('child');
+  expect(identify(worker)).toBe('Agent 1');
+  expect(identify(second)).toBe('Agent 2');
+  expect(identify(headers('parent', 'primary', 'parent'))).toBe('Helpers');
+  expect(identify(headers('child', 'primary', 'invalid/parent'))).toBe('Helpers');
+  expect(createWorkerResolver()(worker)).toBe('Helpers');
+  expect(openCodeRequestKind(new Headers({ 'x-phantom-opencode-request-kind': 'unknown' }))).toBeUndefined();
+  const route = (request: Headers, history = messages, independent = true) =>
+    pick(request, history, { worker: identify(request), independent, kind: openCodeRequestKind(request) });
+  await route(main);
+  expect(await route(headers('parent', 'title'))).toEqual({ tier: 'standard', reason: 'helper' });
+  await route(headers('parent', 'generate'));
+  await route(headers('parent', 'compaction'));
+  expect(await route(worker, messages, false)).toEqual({ tier: 'standard', reason: 'helper' });
+  await route(worker);
+  await route(second);
+  await route(main, [...messages, { role: 'assistant', content: 'next step' }]);
+  expect(askForTier.mock.calls.map((args: unknown[]) => [args[1], args[3]])).toEqual([
+    ['parent', 0], [null, 0], [null, 0], [null, 0], [null, 0], ['parent', 2],
+  ]);
 });
 
 it('tracks concurrent requests by worker with stable latest activity and no duplicate completions', () => {
