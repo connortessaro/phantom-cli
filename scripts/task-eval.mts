@@ -227,7 +227,7 @@ async function runArm(arm: Arm, evaluation: Evaluation, providers: Providers, bi
     if (fixed) return fixed;
     const observePrimary = observeEdits && (!scope?.kind || scope.kind === 'primary');
     const history = observePrimary ? classifierHistory(messages, headers.get(editHeader),
-      id => failedEdits.add(JSON.stringify([scope?.worker, id]))) : messages;
+      (id, sequence) => failedEdits.add(JSON.stringify([scope?.worker, id, sequence]))) : messages;
     if (observePrimary && history === null) {
       classifierFailed = true;
       throw new CliError('The eval did not receive valid OpenCode edit signals.', 'routing_blocked');
