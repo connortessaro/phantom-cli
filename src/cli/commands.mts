@@ -60,9 +60,19 @@ export const COMMANDS: readonly CommandDefinition[] = [
     help: '  resume                            resume paused routing' },
   {
     name: 'task', handler: input => taskCommand(input, launchAgent), skipTelemetry: true,
-    flags: { kind: 'checked', names: ['max-requests', 'timeout-seconds', 'protect-check'] },
+    flags: { kind: 'checked', names: ['max-requests', 'timeout-seconds', 'protect-check', 'contract'] },
     help: `  phantom task "<goal>" [--max-requests N] [--timeout-seconds N] [--json]
     [--protect-check FILE] [-- program args...]
+  phantom task --contract FILE [--max-requests N] [--timeout-seconds N] [--json]
+  Supply a trusted JSON file to verify several criteria in this folder.
+  {"version":1,"goal":"Fix rates","files":["rates.ts"],"protect":["rates.test.mjs"],
+   "checks":[{"id":"rates","criterion":"Preserve other rates",
+   "command":["node","--test","rates.test.mjs"]}]}
+  The agent receives the goal and criteria. Commands run from this folder.
+  Protect every trusted checker and input. PHANTOM checks the named result
+  files for changes during verification. This does not sandbox the commands.
+  Exit 0 passes a check. Exit 1 fails it unless you specify failExitCodes.
+  Other exits are unknown. Use short, non-sensitive check IDs in receipts.
   Run one OpenCode task in this folder, then run your optional trusted check.
   The check runs directly with your permissions on the edited files.
   Add --protect-check FILE before -- for each file you expect to stay unchanged.

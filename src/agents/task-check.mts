@@ -43,15 +43,15 @@ async function capture(files: string[], stopped: () => boolean) {
 
 export type ProtectedCheck = { files: number; revision: string; status: 'changed' | 'unchanged' | 'not-run' };
 
-export async function protectCheck(files: string[], stopped: () => boolean) {
+export async function watchFiles(files: string[], stopped: () => boolean) {
   if (!files.length) return undefined;
   const start = await capture(files, stopped);
-  if (stopped()) return undefined;
-  if (!start) die('Check each --protect-check path. Choose a readable, regular file before starting.', 'task_check_unavailable', 2);
+  if (!start || stopped()) return undefined;
   const result: ProtectedCheck = { files: files.length, revision: start.revision, status: 'not-run' };
   return {
     result,
     async matches() {
+      if (result.status === 'changed') return false;
       const current = await capture(files, stopped);
       if (stopped()) return false;
       const same = isDeepStrictEqual(start, current);
@@ -59,4 +59,10 @@ export async function protectCheck(files: string[], stopped: () => boolean) {
       return same;
     },
   };
+}
+
+export async function protectCheck(files: string[], stopped: () => boolean) {
+  const guard = await watchFiles(files, stopped);
+  if (files.length && !guard && !stopped()) die('Check each protected path. Choose a readable, regular file before starting.', 'task_check_unavailable', 2);
+  return guard;
 }

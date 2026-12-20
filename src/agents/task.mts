@@ -12,24 +12,31 @@ import { shown } from '../local/redact.mts';
 import type { RequestRecord } from '../local/request-log.mts';
 import { whyInWords } from '../local/status-line.mts';
 import { protectCheck, type ProtectedCheck } from './task-check.mts';
+import { loadContract, verifyContract } from './task-contract.mts';
+import type { TypeCheck } from './type-checks.mts';
 
 export type TaskSession = {
+  contract?: boolean;
   admit(): number | null;
   start(bin: string, args: string[], env: Env): Promise<number>;
   record(sequence: number, record: RequestRecord, actual: Tier, worker: WorkerName, kind: OpenCodeRequestKind | undefined,
-    provider: string, editFailures: number | null, observedModel?: string | null): void;
+    provider: string, editFailures: number | null, observedModel?: string | null, typeCheck?: TypeCheck): void;
 };
 
 function usage(): never {
   die('Use phantom task "<goal>" [--max-requests N] [--timeout-seconds N] [--protect-check FILE] [--json] [-- program args...].', 'task_usage');
 }
 
-function options(argv: string[]) {
+function options(input: string[]) {
+  const path = input[1] === '--contract' ? input[2] : input[1]?.match(/^--contract=(.*)$/)?.[1];
+  if (path !== undefined && (!path.trim() || path.startsWith('-'))) usage();
+  const contract = path ? loadContract(path) : undefined;
+  const argv = contract ? ['task', contract.prompt, ...input.slice(input[1] === '--contract' ? 3 : 2)] : input;
   const [, goal] = argv;
   if (!goal?.trim() || goal.startsWith('-')) usage();
   const split = argv.indexOf('--');
   const check = split < 0 ? [] : argv.slice(split + 1);
-  if (split >= 0 && !check[0]?.trim()) usage();
+  if (split >= 0 && (contract || !check[0]?.trim())) usage();
   const flags = new Map<string, number>();
   const protectedFiles = new Set<string>();
   for (let i = 2; i < (split < 0 ? argv.length : split); i++) {
@@ -50,7 +57,7 @@ function options(argv: string[]) {
     flags.set(key, Number(value));
   }
   if (flags.has('--json') && flags.has('--table')) usage();
-  return { goal, check, protectedFiles: [...protectedFiles], json: flags.has('--json'), maxRequests: flags.get('--max-requests'), seconds: flags.get('--timeout-seconds') };
+  return { goal, contract, check, protectedFiles: contract?.protectedFiles ?? [...protectedFiles], json: flags.has('--json'), maxRequests: flags.get('--max-requests'), seconds: flags.get('--timeout-seconds') };
 }
 
 function checkEnv(env: Env): Env {
@@ -100,6 +107,7 @@ function runProcess(bin: string, args: string[], env: Env, quiet: boolean, signa
 }
 
 type Step = {
+  typeCheck?: TypeCheck;
   sequence: number; attemptId: string; status: number | null; heldRequests: number | null; servedModel: string | null;
   modelEvidence: 'matched' | 'different' | 'unknown' | 'conflicting';
   requestId: string; editFailures: number | null; worker: WorkerName; kind: string; picked: Tier; target: Tier; model: string; reason: string;
@@ -121,9 +129,14 @@ function receiptText(report: ReturnType<typeof summarize>, files: string[] | nul
   const cost = report.listPriceMicroUsd === null ? 'cost unknown' : 'estimated list price $' + (report.listPriceMicroUsd / 1e6).toFixed(6);
   return [
     'PHANTOM  ·  ' + report.verdict.toUpperCase() + '  ·  ' + report.checkStatus,
+    ...(report.checks ?? []).map(c => '  ' + c.grade.toUpperCase() + '  ' + c.id + '  ·  ' + c.elapsedMs + ' ms'
+      + (c.grade === 'pass' ? '' : c.exit !== null ? '  ·  exit ' + c.exit : '  ·  no exit status')),
+    ...(report.unresolved?.length ? ['  Unresolved  ' + report.unresolved.join(', ')] : []),
     '  OpenCode ' + report.agentStatus + '  ·  ' + report.dispatches + ' provider attempts  ·  ' + report.elapsedMs + ' ms  ·  ' + cost,
     ...report.steps.map(step => '  ' + (step.kind === 'primary' ? step.worker : step.kind) + '  ' + (step.target === 'standard' ? 'Standard' : 'Frontier') + '  ' + modelLabel(step) + '  ·  ' + step.reason
       + (step.editFailures ? ' · ' + step.editFailures + ' failed edit' + (step.editFailures === 1 ? '' : 's') + ' in context' : '')
+      + (step.typeCheck ? ' · TypeScript ' + step.typeCheck.state + ' · errors ' +
+        (step.typeCheck.previousErrors === undefined ? '' : step.typeCheck.previousErrors + ' → ') + step.typeCheck.errors : '')
       + (step.picked === step.target ? '' : ' (fallback from ' + step.picked + ')') + (step.outcome === 'ok' ? '' : '  ·  ' + step.outcome)),
     ...(report.tokens ? ['  Tokens  ' + report.tokens.in + ' in  ·  ' + report.tokens.out + ' out'] : ['  Token usage incomplete']),
     ...(files ? ['  Working tree changes  ' + files.length, ...files.slice(0, 12).map(file => '    ' + shown(JSON.stringify(file)))] : ['  Working tree comparison unavailable']),
@@ -134,17 +147,19 @@ function receiptText(report: ReturnType<typeof summarize>, files: string[] | nul
 }
 
 function summarize(taskId: string, steps: Step[], dispatches: number, checkExit: number | null, requested: boolean,
-  agentExit: number, limit: string | null, elapsedMs: number, files: string[] | null, protectedCheck?: ProtectedCheck) {
-  const verified = checkExit !== null;
+  agentExit: number, limit: string | null, elapsedMs: number, files: string[] | null, protectedCheck?: ProtectedCheck,
+  evidence?: Awaited<ReturnType<typeof verifyContract>>) {
+  const grade = evidence?.grade ?? (checkExit === null ? 'unknown' : checkExit === 0 ? 'pass' : 'fail');
+  const verified = grade !== 'unknown';
   const routed = steps.some(s => s.worker === 'Main' && s.outcome === 'ok' && s.kind === 'primary');
-  const grade = !verified ? 'unknown' : checkExit === 0 ? 'pass' : 'fail';
   const verdict = grade === 'fail' ? 'failed' : !verified || agentExit !== 0 || limit || !routed ? 'unknown' : 'verified';
   const complete = dispatches > 0 && dispatches === steps.length;
   return {
-    version: 2, taskId, agent: 'opencode', agentExit, agentStatus: agentExit ? 'interrupted or failed' : 'exited normally',
+    version: evidence ? 3 : 2, taskId, agent: 'opencode', agentExit, agentStatus: agentExit ? 'interrupted or failed' : 'exited normally',
     checkExit, checkStatus: protectedCheck?.status === 'changed' ? 'check files changed or unavailable' :
       !requested ? 'no check supplied' : !verified ? 'check unavailable' : checkExit === 0 ? 'check passed' : 'check failed',
     ...(protectedCheck && { protectedCheck }),
+    ...evidence,
     grade, verdict, routed,
     changedPaths: files?.length ?? null, elapsedMs, limit, dispatches,
     tokens: complete && steps.every(s => s.tokens !== null)
@@ -156,7 +171,7 @@ function summarize(taskId: string, steps: Step[], dispatches: number, checkExit:
 
 export async function taskCommand(input: CommandInput, launch: (command: CommandInput) => Promise<number>) {
   const { env, io } = input;
-  const { goal, check, protectedFiles, json, maxRequests, seconds } = options(input.argv);
+  const { goal, contract, check, protectedFiles, json, maxRequests, seconds } = options(input.argv);
   const started = performance.now();
   const deadline = seconds ? started + seconds * 1000 : Infinity;
   const taskId = randomUUID();
@@ -176,6 +191,7 @@ export async function taskCommand(input: CommandInput, launch: (command: Command
   };
   const timer = seconds ? setTimeout(() => stop('time'), Math.max(0, Math.ceil(deadline - performance.now()))) : undefined;
   const task: TaskSession = {
+    contract: Boolean(contract),
     admit() {
       if (stopped()) return null;
       if (maxRequests && dispatches >= maxRequests) stop('request');
@@ -186,7 +202,7 @@ export async function taskCommand(input: CommandInput, launch: (command: Command
       if (stopped()) return 1;
       return (await runProcess(bin, args, childEnv, json, controller.signal)) ?? 1;
     },
-    record(sequence, record, target, worker, kind, provider, editFailures, observedModel) {
+    record(sequence, record, target, worker, kind, provider, editFailures, observedModel, typeCheck) {
       const { picked, tokens, outcome, ms } = record;
       const modelEvidence = observedModel === null ? 'conflicting' : observedModel === undefined ? 'unknown'
         : observedModel === record.model ? 'matched' : 'different';
@@ -196,6 +212,7 @@ export async function taskCommand(input: CommandInput, launch: (command: Command
       const estimate = tokens && price && !price.varies && outcome === 'ok' && modelEvidence === 'matched'
         ? Math.ceil(tokens.in * price.inputPerMillion + tokens.out * price.outputPerMillion) : null;
       steps.push({ sequence, attemptId: taskId + ':' + sequence, status: record.status, heldRequests: record.held_requests ?? null,
+        ...(typeCheck && { typeCheck }),
         requestId: record.id, editFailures, worker, kind: kind ?? 'unknown', picked, target, model: shown(record.model), servedModel, modelEvidence, outcome, ms, tokens,
         reason: record.reason === 'router:override' ? 'routing override' : whyInWords({ tier: picked, reason: record.reason }, 'routing policy'), listPriceMicroUsd: estimate });
     },
@@ -205,6 +222,7 @@ export async function taskCommand(input: CommandInput, launch: (command: Command
   process.on('SIGHUP', interrupted);
   try {
     const guard = await protectCheck(protectedFiles, stopped);
+    contract?.confirm();
     const before = stopped() ? null : workingChanges(env, deadline);
     if (!stopped()) await io.onTaskStart?.(taskId);
     const agentExit = stopped() ? 1 : await launch({ ...input, task, argv: ['opencode', '--', 'run', goal], subcommand: undefined });
@@ -216,7 +234,9 @@ export async function taskCommand(input: CommandInput, launch: (command: Command
       if (guard && !(await guard.matches())) checkExit = null;
     }
     if (stopped()) checkExit = null;
-    const report = summarize(taskId, steps, dispatches, checkExit, Boolean(check.length), agentExit, limit, Math.round(performance.now() - started), files, guard?.result);
+    const evidence = contract ? await verifyContract(contract, guard, stopped,
+      ([program, ...args]) => runProcess(program, args, checkEnv(env), true, controller.signal)) : undefined;
+    const report = summarize(taskId, steps, dispatches, checkExit, Boolean(check.length), agentExit, limit, Math.round(performance.now() - started), files, guard?.result, evidence);
     io.stdout(json ? JSON.stringify(report) + '\n' : receiptText(report, files));
     return report.verdict === 'unknown' ? 2 : report.verdict === 'failed' ? 1 : 0;
   } finally {

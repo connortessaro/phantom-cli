@@ -1,4 +1,5 @@
 import { classifierHistory, editHeader } from '../agents/opencode-edits.mts';
+import { typeCheckHistory } from '../agents/type-checks.mts';
 import { randomBytes } from 'node:crypto';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -420,8 +421,10 @@ export async function startLocalServer(opts: LocalServerOptions): Promise<LocalS
     const history = opts.opencode === 'edit-signals' && kind === 'primary'
       ? classifierHistory(body.messages, headers.get(editHeader), () => failedEdits++)
       : null;
+    const types = opts.task?.contract && kind === 'primary' && Array.isArray(body.messages)
+      ? typeCheckHistory(history ?? body.messages, check) : undefined;
     try {
-      pick = await opts.picker(headers, history ?? body.messages, { worker, independent, sensitivity, ...(kind && { kind }) });
+      pick = await opts.picker(headers, types?.messages ?? history ?? body.messages, { worker, independent, sensitivity, ...(kind && { kind }) });
     } catch (error) {
       if (error instanceof CliError && error.code === 'routing_blocked') return refusePolicy(error.code, error.message);
       throw error;
@@ -480,7 +483,7 @@ export async function startLocalServer(opts: LocalServerOptions): Promise<LocalS
       dispatch = undefined;
       const firstByte = end.firstByte === null ? null : Math.max(0, end.firstByte - Math.round(started - arrived));
       const ms = { decide: decisionMs, first_byte: firstByte, total: msSince(started) };
-      opts.task.record(sequence, { ...record, ms }, tier, worker, kind, account.provider, history ? failedEdits : null, end.observedModel);
+      opts.task.record(sequence, { ...record, ms }, tier, worker, kind, account.provider, history ? failedEdits : null, end.observedModel, types?.typeCheck);
     };
     const finishIntermediate = (status: number) => {
       if (!dispatch) return;
