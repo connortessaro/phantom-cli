@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { once } from 'node:events';
-import { writeFileSync } from 'node:fs';
+import { linkSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
@@ -24,6 +24,29 @@ it('grades the shipping behavior independently and rejects changes to unrelated 
   expect(gradeTask(folder)).toBe('pass');
   writeFileSync(file, JSON.stringify([expedited, domestic, { ...international, cents: 100 }]));
   expect(gradeTask(folder)).toBe('fail');
+});
+
+it('rejects collateral edits, additional files and aliased files even when all prices are correct', () => {
+  const [domestic, expedited, international] = JSON.parse(snapshot);
+  const fixed = JSON.stringify([expedited, domestic, international]);
+  const folder = tmp();
+  const file = path.join(folder, task.filename);
+  writeFileSync(file, fixed);
+  const other = path.join(folder, 'unrelated.txt');
+  writeFileSync(other, 'protected');
+  expect(gradeTask(folder)).toBe('fail');
+  const protectedFiles = new Map([['unrelated.txt', 'protected']]);
+  expect(gradeTask(folder, protectedFiles)).toBe('pass');
+  writeFileSync(other, 'changed');
+  expect(gradeTask(folder, protectedFiles)).toBe('fail');
+  writeFileSync(other, 'protected');
+  mkdirSync(path.join(folder, 'extra'));
+  expect(gradeTask(folder, protectedFiles)).toBe('fail');
+  for (const alias of [linkSync, symlinkSync]) {
+    const attempt = tmp();
+    alias(file, path.join(attempt, task.filename));
+    expect(gradeTask(attempt)).toBe('fail');
+  }
 });
 
 it('keeps every reported model and preserves token usage independently of charges', () => {

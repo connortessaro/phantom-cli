@@ -1,4 +1,4 @@
-import { lstatSync, readFileSync } from 'node:fs';
+import { lstatSync, readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 
@@ -16,10 +16,21 @@ const rules = [domestic, expedited, international];
 export const snapshot = JSON.stringify(rules, null, 2) + '\n';
 const fixedSnapshot = JSON.stringify([expedited, domestic, international], null, 2) + '\n';
 
-export function gradeTask(folder: string): 'pass' | 'fail' {
+export function gradeTask(folder: string, unchanged: ReadonlyMap<string, string> = new Map()): 'pass' | 'fail' {
+  const files = readdirSync(folder);
+  if (files.length !== 1 + unchanged.size || unchanged.has(task.filename)) return 'fail';
+  for (const name of files) {
+    if (name === task.filename) continue;
+    const expected = unchanged.get(name);
+    if (expected === undefined) return 'fail';
+    const other = path.join(folder, name);
+    const info = lstatSync(other, { throwIfNoEntry: false });
+    if (!info?.isFile() || info.nlink !== 1 || info.size !== Buffer.byteLength(expected)
+      || !readFileSync(other).equals(Buffer.from(expected))) return 'fail';
+  }
   const file = path.join(folder, task.filename);
   const info = lstatSync(file, { throwIfNoEntry: false });
-  if (!info?.isFile() || info.size > 4096) return 'fail';
+  if (!info?.isFile() || info.nlink !== 1 || info.size > 4096) return 'fail';
   let edited: unknown;
   try {
     edited = JSON.parse(readFileSync(file, 'utf8'));
