@@ -40,11 +40,11 @@ it('isolates holds across identical prompts and coalesces simultaneous decisions
   expect(conversationId(one, messages, a.worker)).not.toBe(conversationId(two, messages, b.worker));
   expect(conversationId(one, messages, a.worker)).not.toBe(conversationId(new Headers(), messages));
   const next = [...messages, { role: 'assistant', content: 'after' }];
-  await Promise.all([pick(one, messages, a), pick(one, messages, a), pick(one, next, a), pick(two, messages, b)]);
+  await Promise.all([pick(one, messages, a), pick(one, next, a), pick(one, messages, a), pick(two, messages, b)]);
   expect(askForTier.mock.calls).toHaveLength(3);
   await pick(one, next, a);
   await pick(new Headers(), messages);
-  expect(askForTier.mock.calls.map((args: unknown[]) => args[3])).toEqual([0, 0, 2, 2, 0]);
+  expect(askForTier.mock.calls.map((args: unknown[]) => args[3])).toEqual([0, 0, 2, 0]);
   expect(await pick(one, messages, { ...a, independent: false })).toEqual({ tier: 'standard', reason: 'helper' });
   expect(await pick(two, messages, { worker: 'Helpers', independent: true })).toEqual({ tier: 'standard', reason: 'helper' });
 });

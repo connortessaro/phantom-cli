@@ -37,6 +37,7 @@ const MOVES_UP_AT_ANY_SIZE = new Set(['router:override', 'said-failed', 'agent-f
 const UNAVAILABLE = 'router:unavailable';
 
 const MAX_REMEMBERED = 1_000;
+const ROUTING_MEMORY_MS = 60 * 60_000;
 
 class TierCallRefused extends PhantomApiError {
   readonly retryAfterMs: number | null;
@@ -137,8 +138,8 @@ export function phantomPicker(opts: {
 }): Picker {
   const maxMoveUpTokens = opts.maxMoveUpTokens ?? MAX_MOVE_UP_TOKENS;
   const lastTier = new Map<string, Tier>();
-  // Only the next distinct request in the same task consumes a hold.
-  const holds = new Map<string, { digest: string; before: number; after: number; expires: number }>();
+  const holds = new Map<string, { remaining: number; expires: number }>();
+  const completed = new Map<string, { pick: TierPick; expires: number }>();
   const warned = new Set<string>();
   const warnOnce = (line: string) => {
     if (warned.has(line)) return;
@@ -150,19 +151,17 @@ export function phantomPicker(opts: {
 
   async function firstPick(headers: Headers, messages: unknown, convo: string | null, scope?: RoutingScope): Promise<TierPick> {
     const sensitivity = scope?.sensitivity ?? opts.sensitivity ?? 'balanced';
-    if (scope ? scope.worker === 'Helpers' || (scope.worker !== 'Main' && !scope.independent) : isHelperAgent(headers)) return { tier: 'standard', reason: 'helper' };
     const keptOrStandard = (noTier: NoTier): TierPick => ({ tier: (convo && lastTier.get(convo)) || 'standard', reason: UNAVAILABLE, noTier });
     if (tierCallsPaused && Date.now() < tierCallsPaused.until) return keptOrStandard(tierCallsPaused.noTier);
     try {
       const history = Array.isArray(messages) ? messages : [];
       const session = scope && scope.worker !== 'Main' ? null : agentSession(headers);
       if (!convo) return await opts.askForTier(history, session, sensitivity);
-      const digest = createHmac('sha256', SALT).update(JSON.stringify(history)).digest('hex');
       const previous = holds.get(convo);
-      const before = previous && previous.expires > Date.now() ? (previous.digest === digest ? previous.before : previous.after) : 0;
+      const before = previous && previous.expires > Date.now() ? previous.remaining : 0;
       const answer = await opts.askForTier(history, session, sensitivity, before);
       if (answer.heldRequests !== undefined) {
-        remember(holds, convo, {digest, before, after: answer.heldRequests, expires: Date.now() + 3_600_000});
+        remember(holds, convo, { remaining: answer.heldRequests, expires: Date.now() + ROUTING_MEMORY_MS });
       }
       return answer;
     } catch (err) {
@@ -175,29 +174,40 @@ export function phantomPicker(opts: {
     }
   }
 
-  async function decide(headers: Headers, messages: unknown, convo: string | null, scope?: RoutingScope) {
+  async function decide(headers: Headers, messages: unknown, convo: string | null, scope?: RoutingScope, step?: string, fixedPick?: TierPick) {
     const hasImages = taskHasImages(messages);
-    let pick = await firstPick(headers, messages, convo, scope);
+    let pick = fixedPick ?? await firstPick(headers, messages, convo, scope);
+    const carryHold = pick.heldRequests !== undefined;
     if (opts.imageReaders && hasImages) pick = pickForImages(pick, await opts.imageReaders());
     const onFrontier = convo !== null && lastTier.get(convo) === 'frontier';
     const waitsOnSize = pick.tier === 'frontier' && !onFrontier && !MOVES_UP_AT_ANY_SIZE.has(pick.reason);
     if (waitsOnSize && conversationTokens(messages) > maxMoveUpTokens) pick = { tier: 'standard', reason: 'too-large' };
     if (convo) remember(lastTier, convo, pick.tier);
+    if (step && carryHold) remember(completed, step, { pick, expires: Date.now() + ROUTING_MEMORY_MS });
     return pick;
   }
 
-  const pending = new Map<string, { step: string; result: Promise<TierPick> }>();
+  const pending = new Map<string, Promise<TierPick>>();
+  const tails = new Map<string, Promise<TierPick>>();
   return (headers, messages, scope) => {
     const convo = conversationId(headers, messages, scope?.worker);
-    if (!convo || !scope) return decide(headers, messages, convo, scope);
-    const step = createHmac('sha256', SALT).update(JSON.stringify(messages)).digest('hex');
-    const previous = pending.get(convo);
-    if (previous?.step === step) return previous.result;
-    const start = () => decide(headers, messages, convo, scope);
-    const result = (previous ? previous.result.then(start, start) : start()).finally(() => {
-      if (pending.get(convo)?.result === result) pending.delete(convo);
+    if (scope ? scope.worker === 'Helpers' || (scope.worker !== 'Main' && !scope.independent) : isHelperAgent(headers)) {
+      return decide(headers, messages, convo, scope, undefined, { tier: 'standard', reason: 'helper' });
+    }
+    if (!convo) return decide(headers, messages, convo, scope);
+    const step = convo + createHmac('sha256', SALT).update(JSON.stringify(messages)).digest('hex');
+    const alreadyCompleted = completed.get(step);
+    if (alreadyCompleted && alreadyCompleted.expires > Date.now()) return Promise.resolve(alreadyCompleted.pick);
+    const alreadyPending = pending.get(step);
+    if (alreadyPending) return alreadyPending;
+    const previous = tails.get(convo);
+    const start = () => decide(headers, messages, convo, scope, step);
+    const result = (previous ? previous.then(start, start) : start()).finally(() => {
+      pending.delete(step);
+      if (tails.get(convo) === result) tails.delete(convo);
     });
-    pending.set(convo, { step, result });
+    pending.set(step, result);
+    tails.set(convo, result);
     return result;
   };
 }

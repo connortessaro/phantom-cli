@@ -538,7 +538,30 @@ it('carries holds across servers, retries the same step and isolates tasks', asy
     return {tier:'frontier',reason:'router:override',heldRequests: remaining ? remaining-1 : 2};
   }});
   for(const step of [toolError,[...toolError,agent('a')],[...toolError,agent('a')],[user('other')],[...toolError,agent('b')]]) await pick(new Headers(),step);
-  expect(sent).toEqual([0,2,2,0,1]);
+  expect(sent).toEqual([0,2,0,1]);
+});
+
+it('reuses a delayed retry without restoring a hold already consumed by later steps', async () => {
+  const sent: number[] = [];
+  const pick = phantomPicker({
+    warn: vi.fn(),
+    askForTier: async (_messages, _session, _preset, remaining = 0) => {
+      sent.push(remaining);
+      if (sent.length === 1) return { tier: 'frontier', reason: 'router:override', heldRequests: 2 };
+      return remaining > 0
+        ? { tier: 'frontier', reason: 'router:capable_hold', heldRequests: remaining - 1 }
+        : { tier: 'standard', reason: 'router:fall_open', heldRequests: 0 };
+    },
+  });
+  const first = [user('Fix the test')];
+  const held = [...first, agent('Read settings')];
+  const lastHold = [...held, agent('Read the test')];
+  await pick(none, first);
+  const original = await pick(none, held);
+  await pick(none, lastHold);
+  expect(await pick(none, held)).toEqual(original);
+  expect(await pick(none, [...lastHold, agent('Run the test')])).toMatchObject({ tier: 'standard', heldRequests: 0 });
+  expect(sent).toEqual([0, 2, 1, 0]);
 });
 
 it('round trips the optional remaining count and ignores invalid responses', async () => {
