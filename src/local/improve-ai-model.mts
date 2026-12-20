@@ -17,14 +17,16 @@ export function sharingStartedPath(env: Env): string {
   return path.join(stateDir(env), 'local', 'improve-ai-model.json');
 }
 
-export function readSharingConsent(env: Env): { id: string; startedAt: number } | null {
+export function readSharingConsent(env: Env): { id: string; optInId: string; startedAt: number } | null {
   try {
-    const saved: { sharing_started_at?: unknown; consent_id?: unknown } = JSON.parse(readFileSync(sharingStartedPath(env), 'utf8'));
+    const saved: { sharing_started_at?: unknown; consent_id?: unknown; opt_in_id?: unknown } = JSON.parse(readFileSync(sharingStartedPath(env), 'utf8'));
     if (typeof saved.sharing_started_at !== 'string') return null;
     const startedAt = Date.parse(saved.sharing_started_at);
     const id = saved.consent_id === undefined ? saved.sharing_started_at : saved.consent_id;
+    const optInId = saved.opt_in_id === undefined ? id : saved.opt_in_id;
     if (!Number.isFinite(startedAt) || typeof id !== 'string' || !id) return null;
-    return { id, startedAt };
+    if (typeof optInId !== 'string' || !optInId) return null;
+    return { id, optInId, startedAt };
   } catch {
     return null;
   }
@@ -34,8 +36,16 @@ export function readSharingStartedAt(env: Env): number | null {
   return readSharingConsent(env)?.startedAt ?? null;
 }
 
-export function recordSharingStarted(env: Env, now: Date = new Date()): void {
-  writePrivate(env, sharingStartedPath(env), JSON.stringify({ sharing_started_at: now.toISOString(), consent_id: randomUUID() }) + '\n');
+export function recordSharingStarted(env: Env, now: Date = new Date(), optInId?: string): void {
+  const marker = { sharing_started_at: now.toISOString(), consent_id: randomUUID(), opt_in_id: optInId };
+  writePrivate(env, sharingStartedPath(env), JSON.stringify(marker) + '\n');
+}
+
+export function tracePermissionForRun(env: Env): () => boolean {
+  if (!improveAiModelSaved(env)) return () => false;
+  if (!readSharingConsent(env)) recordSharingStarted(env);
+  const optInId = readSharingConsent(env)?.optInId;
+  return () => Boolean(optInId) && improveAiModelSaved(env) && readSharingConsent(env)?.optInId === optInId;
 }
 
 export function forgetSharingStarted(env: Env): void {
@@ -90,7 +100,8 @@ export async function sharedTracesCommand(input: CommandInput): Promise<number> 
   const deletedTraceCount = answer.deleted_trace_count;
   if (typeof deletedTraceCount !== 'number') die('PHANTOM answered the delete in an unexpected format, so phantom cannot say what it deleted. Try again in a minute.', 'unexpected_answer');
   const stillOn = improveAiModelSaved(env);
-  if (stillOn && readSharingConsent(env)) recordSharingStarted(env);
+  const consent = readSharingConsent(env);
+  if (stillOn && consent) recordSharingStarted(env, new Date(), consent.optInId);
   const lines = [
     `Deleted ${deletedTraceCount} shared ${deletedTraceCount === 1 ? 'trace' : 'traces'} from PHANTOM's servers.`,
     ...(stillOn ? ['Improve AI model is still on, so the next requests are shared again. Turn it off with phantom settings --improve-ai-model off.'] : []),

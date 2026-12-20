@@ -17,6 +17,7 @@ import {
   readSharingStartedAt,
   recordSharingStarted,
   sharingStartedPath,
+  tracePermissionForRun,
 } from '../../src/local/improve-ai-model.mts';
 import {
   MOST_TRACES_PER_UPLOAD,
@@ -311,6 +312,8 @@ describe('the trace uploader', () => {
 
   it('drops a waiting trace after repeated confirmed deletion and still shares new requests', async () => {
     const env = sharingEnv();
+    const canSave = tracePermissionForRun(env);
+    expect(canSave()).toBe(true);
     saveMadeKey(env, 'sk-phantom-planted-improve-ai-model');
     const mock = stubFetch((_url, init) => init.method === 'DELETE' ? json({ deleted_trace_count: 0 }) : json({ stored_trace_count: 1 }));
     const uploader = uploaderWith(env, [], { timing: UPLOAD_TIMING });
@@ -318,11 +321,16 @@ describe('the trace uploader', () => {
     for (let index = 0; index < 2; index++) {
       const result = await cli(['settings', 'shared-traces', 'delete', '--json'], env);
       expect(result.json()).toMatchObject({ deleted_trace_count: 0, improve_ai_model: true });
+      expect(canSave()).toBe(true);
     }
     uploader.add(traceWith({ id: 'new', at: new Date().toISOString() }));
     await uploader.close();
     const sent = calls(mock).flatMap((call) => call.body?.traces ?? []);
     expect(sent.map((trace) => trace.id)).toEqual(['new']);
+    forgetSharingStarted(env);
+    recordSharingStarted(env, SHARING_STARTED);
+    expect(canSave()).toBe(false);
+    expect(tracePermissionForRun(env)()).toBe(true);
   });
 
   it('uploads saved traces in the background with secrets removed, and never mutates them', async () => {
