@@ -1,10 +1,9 @@
-import { execFile } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { parseArgs, promisify } from 'node:util';
-import { AGENTS } from '../src/agents/command.mts';
+import { parseArgs } from 'node:util';
+import { openCodeVersion, runOpenCode } from './task-eval-opencode.mts';
 import { CliError } from '../src/core/errors.mts';
 import { runToken } from '../src/core/loopback.mts';
 import { isObject } from '../src/local/chat-answer.mts';
@@ -15,16 +14,14 @@ import { redactSecrets } from '../src/local/redact.mts';
 import type { RequestRecord } from '../src/local/request-log.mts';
 import { startLocalServer, type ProviderDispatch } from '../src/local/server.mts';
 import { fixtureProvider, gradeTask, snapshot, task } from './task-eval-fixture.mts';
-import { classifierHistory, editHeader, editObserver } from './task-eval-edits.mts';
+import { classifierHistory, editHeader } from './task-eval-edits.mts';
 
-const exec = promisify(execFile);
 const MAX_ATTEMPTS = 6;
 const TIME_LIMIT_MS = 60_000;
 const MAX_OUTPUT_TOKENS = 2048;
 const USAGE_SOURCE = 'provider-reported';
 const MODEL_ID = /^[\w@][\w@.\/:+-]{0,199}$/;
 const REASONING_EFFORTS = new Set(['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']);
-const title = 'PHANTOM task evaluation';
 
 const help = `Usage
   pnpm eval:task [--dynamic] [--opencode <binary>]
@@ -242,7 +239,6 @@ async function runArm(arm: Arm, evaluation: Evaluation, providers: Providers, bi
     return pick;
   };
   let proxy: Awaited<ReturnType<typeof startLocalServer>> | undefined;
-  let agentExit: 'completed' | 'timeout' | 'error' = 'error';
   try {
     mkdirSync(folder);
     writeFileSync(path.join(folder, task.filename), snapshot, { mode: 0o600 });
@@ -281,36 +277,7 @@ async function runArm(arm: Arm, evaluation: Evaluation, providers: Providers, bi
         return sent;
       },
     });
-    const childEnv = {
-      PATH: process.env.PATH,
-      HOME: root,
-      XDG_CONFIG_HOME: path.join(root, 'config'),
-      XDG_DATA_HOME: path.join(root, 'data'),
-      XDG_STATE_HOME: path.join(root, 'state'),
-      XDG_CACHE_HOME: path.join(root, 'cache'),
-      DO_NOT_TRACK: '1',
-      PHANTOM_CATALOG_URL: 'off',
-      PHANTOM_KEYCHAIN: '0',
-      PHANTOM_STATE_DIR: path.join(root, 'phantom'),
-      OPENCODE_DISABLE_MODELS_FETCH: '1',
-      OPENCODE_DISABLE_AUTOUPDATE: '1',
-    };
-    const launch = AGENTS.opencode.launch(proxy.url, ['run', '--agent', 'build', '--format', 'json', '--title', title, task.prompt], childEnv, root, token);
-    const agentConfig = JSON.parse(launch.env.OPENCODE_CONFIG_CONTENT!);
-    if (observeEdits) agentConfig.plugins.push(editObserver(root, agentConfig.model.split('/')[0]));
-    agentConfig.agents = { build: { permissions: [
-      { action: '*', resource: '*', effect: 'deny' },
-      { action: 'read', resource: task.filename, effect: 'allow' },
-      { action: 'edit', resource: task.filename, effect: 'allow' },
-    ] } };
-    launch.env.OPENCODE_CONFIG_CONTENT = JSON.stringify(agentConfig);
-    try {
-      await exec(binary, launch.args, { cwd: folder, env: launch.env, timeout: TIME_LIMIT_MS, killSignal: 'SIGKILL', maxBuffer: 1024 * 1024 });
-      agentExit = 'completed';
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') throw new Error('Install OpenCode or pass its executable with --opencode.');
-      if ((error as { killed?: boolean }).killed) agentExit = 'timeout';
-    }
+    const agentExit = await runOpenCode(binary, root, folder, proxy.url, token, observeEdits, TIME_LIMIT_MS);
     await proxy.close();
     proxy = undefined;
     const dispatches = await Promise.all(receipts);
@@ -359,8 +326,7 @@ async function main() {
   if (values['edit-signals'] && !values.dynamic) throw new Error('--edit-signals requires --dynamic.');
   const providers = values.config ? providersFor(JSON.parse(readFileSync(values.config, 'utf8')), process.env) : fixtureProviders(Boolean(values.dynamic));
   const binary = values.opencode ?? 'opencode';
-  const { stdout } = await exec(binary, ['--version'], { cwd: os.tmpdir(), env: { PATH: process.env.PATH }, timeout: 5000 });
-  const version = /\bv?(\d+\.\d+\.\d+(?:[-\w.]*)?)/.exec(stdout)?.[1] ?? null;
+  const version = await openCodeVersion(binary);
   const choiceStarted = performance.now();
   const evaluation: Evaluation = values.dynamic ? { mode: 'dynamic', editSignals: Boolean(values['edit-signals']) }
     : { mode: 'once', choice: await chooseTier(providers.ask), decisionMs: Math.round(performance.now() - choiceStarted) };

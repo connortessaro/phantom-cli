@@ -48,11 +48,19 @@ export async function fixtureProvider(_url: URL | RequestInfo, init?: RequestIni
     index: 0, id: 'call_shipping_edit', type: 'function',
     function: { name: 'edit', arguments: JSON.stringify({ path: task.filename, oldString: snapshot.trim(), newString: fixedSnapshot.trim() }) },
   } : null;
-  const response = { id: 'eval-fixture', object: 'chat.completion.chunk', created: 1, model: body.model };
+  return fixtureResponse(body.model, tool);
+}
+
+export const fixtureCharge = (model: string) => model === 'fixture-frontier' ? 40 : 10;
+
+export function fixtureResponse(model: string, tool: { index: number; id: string; type: string; function: { name: string; arguments: string } } | null, maxOutputTokens = Infinity) {
+  const completionTokens = 5;
+  if (completionTokens > maxOutputTokens) throw new Error('The scripted response exceeds the token limit.');
+  const response = { id: 'eval-fixture', object: 'chat.completion.chunk', created: 1, model };
   const chunks = [
     { ...response, choices: [{ index: 0, delta: { role: 'assistant', ...(tool ? { tool_calls: [tool] } : { content: 'Finished.' }) }, finish_reason: null }] },
     { ...response, choices: [{ index: 0, delta: {}, finish_reason: tool ? 'tool_calls' : 'stop' }], usage: {
-      prompt_tokens: 20, completion_tokens: 5, total_tokens: 25, cost: body.model === 'fixture-frontier' ? 0.000040 : 0.000010,
+      prompt_tokens: 20, completion_tokens: completionTokens, total_tokens: 20 + completionTokens, cost: fixtureCharge(model) / 1_000_000,
     } },
   ];
   return new Response(chunks.map((chunk) => `data: ${JSON.stringify(chunk)}\n\n`).join('') + 'data: [DONE]\n\n', {
