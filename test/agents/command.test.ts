@@ -1282,6 +1282,31 @@ describe('agents/command', () => {
       expect(r.err).toMatch(/pi made 1 request in \d+s, 1 cancelled by pi\n/);
     });
 
+    it.each(['off', 'renew', 'do not track'])('stops recording full traces for the current run after an opt-out with %s', async (mode) => {
+      const e = localEnv(mode === 'do not track' ? { DO_NOT_TRACK: '1' } : {});
+      accounts();
+      expect((await cli(['settings', '--improve-ai-model', 'on'], e)).code).toBe(0);
+      agent.behave = async ({ args, env }) => {
+        const provider = providerIn(args[1]);
+        expect((await cli(['settings', '--improve-ai-model', 'off'], e)).code).toBe(0);
+        if (mode === 'renew') expect((await cli(['settings', '--improve-ai-model', 'on'], e)).code).toBe(0);
+        const response = await realFetch(`${provider.baseUrl}/chat/completions`, {
+          method: 'POST', headers: { authorization: `Bearer ${env.PHANTOM_AGENT_TOKEN}`, 'x-claude-code-agent-id': 'helper-1' },
+          body: JSON.stringify(BODY),
+        });
+        await response.text();
+        expect(response.status).toBe(200);
+        return 0;
+      };
+      const r = await cli(['pi', '-p', 'hello'], e);
+      expect(r.code, r.err).toBe(0);
+      const folder = tracesFolder(e);
+      expect(existsSync(folder) ? readdirSync(folder) : []).toEqual([]);
+      const log = readFileSync(requestLogPaths(e).current, 'utf8');
+      expect(log).not.toContain('list the files');
+      expect(JSON.parse(log)).toMatchObject({ outcome: 'ok' });
+    });
+
     it('with Improve AI model on: says so before pi starts and in the summary, and saves the request pi sent', async () => {
       const e = localEnv();
       writeFileSync(localConfigPath(e), JSON.stringify({ ...LOCAL, improveAiModel: true }));

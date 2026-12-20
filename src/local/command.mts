@@ -22,7 +22,7 @@ import { SETTING_FLAGS, configFromFlags } from './tiers.mts';
 import { parseSince, readRequestLog, reportText, summarize } from './report.mts';
 import { requestLog, requestLogPaths, type RequestRecord } from './request-log.mts';
 import { startLocalServer, type LocalServerOptions } from './server.mts';
-import { doNotTrack, readSharingStartedAt, recordSharingStarted, sharedTracesCommand } from './improve-ai-model.mts';
+import { doNotTrack, sharedTracesCommand, tracePermissionForRun } from './improve-ai-model.mts';
 import { secretValuesToScrub, traceUploader, type TraceUploader } from './trace-upload.mts';
 import { traceLog, tracesFolder, tracesSize } from './traces.mts';
 
@@ -233,7 +233,8 @@ export async function startRouter(opts: {
     ? createProjectLearning(env, opts.connected.adaptiveScope, warnSave) : undefined;
   const requests = config.log ? requestLog({ env, warn: warnSave }) : null;
   const uploader = sharingUploader(env, config, { phantomKey, accountKeys: keys, relayToken: opts.token, notify, warn: opts.warnAfterRun });
-  const traces = config.improveAiModel ? traceLog({ env, warn: warnSave, onWritten: uploader?.add }) : null;
+  const traces = config.improveAiModel
+    ? traceLog({ env, warn: warnSave, onWritten: uploader?.add, canSave: tracePermissionForRun(env) }) : null;
   const record: NonNullable<LocalServerOptions['record']> = (r) => {
     requests?.write(r);
     opts.onRequest?.(r);
@@ -291,7 +292,6 @@ function sharingUploader(env: Env, config: LocalConfig, opts: { phantomKey: Phan
     opts.notify('DO_NOT_TRACK is set, so Improve AI model shares nothing this run. Traces are still saved on this computer.');
     return null;
   }
-  if (readSharingStartedAt(env) === null) recordSharingStarted(env);
   return traceUploader({
     env,
     phantomKey: opts.phantomKey,
