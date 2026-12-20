@@ -15,6 +15,7 @@ import { redactSecrets } from '../src/local/redact.mts';
 import type { RequestRecord } from '../src/local/request-log.mts';
 import { startLocalServer, type ProviderDispatch } from '../src/local/server.mts';
 import { fixtureProvider, gradeTask, snapshot, task } from './task-eval-fixture.mts';
+import { classifierHistory, editHeader, editObserver } from './task-eval-edits.mts';
 
 const exec = promisify(execFile);
 const MAX_ATTEMPTS = 6;
@@ -31,6 +32,7 @@ const help = `Usage
 
 The default runs OpenCode with synthetic inference and one tier choice for the task.
 Use --dynamic to route each step and report each provider attempt alongside the fixed controls.
+Add --edit-signals to mark edits that OpenCode reports as failed in the classifier input only.
 This can make more classifier calls. The classifier must return x-phantom-held-requests (0–8).
 A config uses your endpoints and may make paid requests. It expects this JSON shape.
 
@@ -53,7 +55,7 @@ type TokenUsage = { inputTokens: number; outputTokens: number; cachedInputTokens
 type Receipt = { models: string[]; charge: number | null; status: number | null; usage: TokenUsage | null };
 type Providers = { models: Models; send: typeof fetch; ask: AskForTier; secrets: string[]; reasoningEffort?: string };
 type Arm = Tier | 'phantom';
-type Evaluation = { mode: 'dynamic' } | { mode: 'once'; choice: TierPick; decisionMs: number };
+type Evaluation = { mode: 'dynamic'; editSignals: boolean } | { mode: 'once'; choice: TierPick; decisionMs: number };
 type Attempt = Omit<ProviderDispatch, 'shellExit'> & {
   messagesDigest: string;
   receipt: Receipt;
@@ -214,6 +216,8 @@ async function runArm(arm: Arm, evaluation: Evaluation, providers: Providers, bi
   const records = new Map<string, RequestRecord>();
   let capped = false;
   let classifierFailed = false;
+  const observeEdits = arm === 'phantom' && evaluation.mode === 'dynamic' && evaluation.editSignals;
+  const failedEdits = new Set<string>();
   const dynamic = phantomPicker({
     askForTier: async (...args) => {
       const answer = await providers.ask(...args);
@@ -224,7 +228,13 @@ async function runArm(arm: Arm, evaluation: Evaluation, providers: Providers, bi
   });
   const picker: Picker = async (headers, messages, scope) => {
     if (fixed) return fixed;
-    const pick = await dynamic(headers, messages, scope);
+    const history = observeEdits ? classifierHistory(messages, headers.get(editHeader),
+      id => failedEdits.add(JSON.stringify([scope?.worker, id]))) : messages;
+    if (observeEdits && history === null) {
+      classifierFailed = true;
+      throw new CliError('The eval did not receive valid OpenCode edit signals.', 'routing_blocked');
+    }
+    const pick = await dynamic(headers, history, scope);
     if (pick.noTier) {
       classifierFailed = true;
       throw new CliError('The eval classifier returned no usable tier or hold count.', 'routing_blocked');
@@ -287,6 +297,7 @@ async function runArm(arm: Arm, evaluation: Evaluation, providers: Providers, bi
     };
     const launch = AGENTS.opencode.launch(proxy.url, ['run', '--agent', 'build', '--format', 'json', '--title', title, task.prompt], childEnv, root, token);
     const agentConfig = JSON.parse(launch.env.OPENCODE_CONFIG_CONTENT!);
+    if (observeEdits) agentConfig.plugins.push(editObserver(root, agentConfig.model.split('/')[0]));
     agentConfig.agents = { build: { permissions: [
       { action: '*', resource: '*', effect: 'deny' },
       { action: 'read', resource: task.filename, effect: 'allow' },
@@ -313,6 +324,7 @@ async function runArm(arm: Arm, evaluation: Evaluation, providers: Providers, bi
     const failedResponse = [...records.values()].some(({ outcome }) => outcome !== 'ok');
     if (evaluation.mode === 'dynamic') return {
       ...result, failedResponse, classifierFailed, attempts: attemptTrace(arm, dispatches, records),
+      matchedEditFailures: observeEdits && !classifierFailed ? failedEdits.size : null,
       grade: attempts.length ? gradeTask(folder) : 'unknown',
     };
     const pick = fixed ?? evaluation.choice;
@@ -336,24 +348,29 @@ async function runArm(arm: Arm, evaluation: Evaluation, providers: Providers, bi
 }
 
 async function main() {
-  const { values } = parseArgs({ options: { config: { type: 'string' }, opencode: { type: 'string' }, help: { type: 'boolean' }, dynamic: { type: 'boolean' } } });
+  const { values } = parseArgs({ options: {
+    config: { type: 'string' }, opencode: { type: 'string' }, help: { type: 'boolean' },
+    dynamic: { type: 'boolean' }, 'edit-signals': { type: 'boolean' },
+  } });
   if (values.help) {
     process.stdout.write(help);
     return;
   }
+  if (values['edit-signals'] && !values.dynamic) throw new Error('--edit-signals requires --dynamic.');
   const providers = values.config ? providersFor(JSON.parse(readFileSync(values.config, 'utf8')), process.env) : fixtureProviders(Boolean(values.dynamic));
   const binary = values.opencode ?? 'opencode';
   const { stdout } = await exec(binary, ['--version'], { cwd: os.tmpdir(), env: { PATH: process.env.PATH }, timeout: 5000 });
   const version = /\bv?(\d+\.\d+\.\d+(?:[-\w.]*)?)/.exec(stdout)?.[1] ?? null;
   const choiceStarted = performance.now();
-  const evaluation: Evaluation = values.dynamic ? { mode: 'dynamic' }
+  const evaluation: Evaluation = values.dynamic ? { mode: 'dynamic', editSignals: Boolean(values['edit-signals']) }
     : { mode: 'once', choice: await chooseTier(providers.ask), decisionMs: Math.round(performance.now() - choiceStarted) };
   const rows = [];
   for (const tier of TIERS) rows.push(await runArm(tier, evaluation, providers, binary));
   const routed = await runArm('phantom', evaluation, providers, binary);
   rows.push({ ...routed, elapsedMs: routed.elapsedMs + (evaluation.mode === 'once' ? evaluation.decisionMs : 0) });
   const report = {
-    ...(evaluation.mode === 'once' ? { schema: 1, phantomDecisionMs: evaluation.decisionMs } : { schema: 2, runId: randomUUID() }),
+    ...(evaluation.mode === 'once' ? { schema: 1, phantomDecisionMs: evaluation.decisionMs }
+      : { schema: 2, runId: randomUUID(), editSignals: evaluation.editSignals }),
     task: task.id, snapshotSha256: createHash('sha256').update(snapshot).digest('hex'),
     opencodeVersion: version, inference: values.config ? 'configured' : 'synthetic',
     limits: { providerAttempts: MAX_ATTEMPTS, wallTimeMs: TIME_LIMIT_MS, outputTokensPerRequest: MAX_OUTPUT_TOKENS },
