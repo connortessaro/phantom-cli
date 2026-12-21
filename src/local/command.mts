@@ -14,6 +14,7 @@ import { sessionProblem } from './chatgpt-plan.mts';
 import { SENSITIVITIES, TIERS, accountsInUse, describeTier, formatTarget, isPlanAccount, localConfigPath, readLocalConfig, readLocalSettings, writeLocalConfig, type LocalConfig, type LocalSettings, type Sensitivity, type Target } from './config.mts';
 import { MAX_MOVE_UP_TOKENS, askPhantomForTier, phantomPicker } from './decide.mts';
 import { createProjectLearning } from './learning.mts';
+import type { LearningScope } from './learning-store.mts';
 import { replay, replayText } from './replay.mts';
 import { keyRow, keyRowText, keysCommand, noKeyText, resolveKey } from './keys.mts';
 import { shown } from './redact.mts';
@@ -173,7 +174,7 @@ type Router = {
 export type ConnectedSession = {
   codexVersion?: string;
   independent?: boolean;
-  adaptiveScope?: string;
+  adaptiveScope?: LearningScope;
   blocked(): string | null;
   project: string;
   verify(config: LocalConfig, catalog: Catalog): LocalConfig;

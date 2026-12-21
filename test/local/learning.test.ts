@@ -1,10 +1,14 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { createProjectLearning } from '../../src/local/learning.mts';
+import { createProjectLearning as createSession } from '../../src/local/learning.mts';
+import { learningScope } from '../../src/local/learning-store.mts';
+import type { Env } from '../../src/core/state.mts';
 import { cleanDirs, tenv } from '../helpers/env.ts';
 
 afterEach(cleanDirs);
+const createProjectLearning = (env: Env, project: string, warn: (line: string) => void, now?: number) =>
+  createSession(env, learningScope(project, 'settings'), warn, now);
 const check = (id: string, exit: number, cmd = 'pnpm test private-name') => [
   { role: 'assistant', tool_calls: [{ id, function: { name: 'exec_command', arguments: JSON.stringify({ cmd }) } }] },
   { role: 'tool', tool_call_id: id, content: 'Chunk ID: aaa\nWall time: 1 seconds\nProcess exited with code ' + exit + '\nOutput:\nprivate-input' },
@@ -124,4 +128,23 @@ it('does not attribute a repeated check to Standard after Frontier handled an in
     run.save();
   }
   expect(start().observe('task', firstFailure)?.adjustment).toBeUndefined();
+});
+
+it('an old session cannot turn an expired check into fresh project evidence by closing late', () => {
+  const time = vi.spyOn(Date, 'now').mockReturnValue(1000);
+  try {
+    const env = tenv();
+    const scope = learningScope('late', 'settings');
+    for (let i = 0; i < 3; i++) {
+      time.mockReturnValue(1000);
+      const old = createSession(env, scope, vi.fn());
+      old.observe('test', check('a', 1))?.completed('standard', 'ok');
+      old.observe('test', check('b', 1));
+      time.mockReturnValue(1000 + 31 * 86400000);
+      old.save();
+    }
+    expect(createSession(env, scope, vi.fn()).observe('new', check('a', 1))?.adjustment).toBeUndefined();
+  } finally {
+    time.mockRestore();
+  }
 });

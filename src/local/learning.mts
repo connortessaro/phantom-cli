@@ -1,13 +1,9 @@
 import { createHash } from 'node:crypto';
-import { readFileSync, lstatSync } from 'node:fs';
-import path from 'node:path';
-import { stateDir, writePrivate, type Env } from '../core/state.mts';
+import type { Env } from '../core/state.mts';
+import { learningStore, repeatedChecks, type LearningScope, type Category } from './learning-store.mts';
 import type { Outcome } from './request-log.mts';
 import type { Tier } from './config.mts';
 
-const categories = ['tests', 'build', 'types', 'lint'] as const;
-type Category = typeof categories[number];
-type Sample = { time: number; category: Category; failed: boolean };
 type Check = { category: Category; key: string; id: string; failed: boolean; shellExitCode?: number };
 const digest = (value: string) => createHash('sha256').update(value).digest('hex');
 
@@ -43,50 +39,56 @@ export function latestCheck(messages: unknown, shellExit?: { id: string; code: n
   }
 }
 
-export function createProjectLearning(env: Env, scope: string, warn: (line: string) => void, now = Date.now()) {
-  const file = path.join(stateDir(env), 'learning', digest(scope) + '.json');
-  function read(): Sample[] {
-    const info = lstatSync(file, { throwIfNoEntry: false });
-    if (!info) return [];
-    if (!info.isFile() || info.size > 16384) throw Error();
-    const rows: Sample[] = JSON.parse(readFileSync(file, 'utf8'));
-    return rows.filter((row) => categories.includes(row?.category) && typeof row.failed === 'boolean'
-      && Number.isSafeInteger(row.time) && row.time >= now - 30 * 86400000)
-      .map(({ time, category, failed }) => ({ time, category, failed }));
-  }
-  let history: Sample[] = [];
-  let disabled = false;
-  try {
-    history = read().filter((row) => row.time <= now);
-  } catch {
-    disabled = true;
+export function createProjectLearning(env: Env, scope: LearningScope, warn: (line: string) => void, now?: number) {
+  const store = learningStore(env, scope);
+  const currentTime = () => now ?? Date.now();
+  let session: ReturnType<typeof store.session> | undefined;
+  function unavailable() {
+    session = undefined;
     warn('Project learning is unavailable. Using the saved preset.');
+  }
+  try {
+    session = store.session(currentTime());
+  } catch {
+    unavailable();
   }
   const checks = new Map<string, { check: Check; standard: boolean }>();
   const observed = new Set<string>();
-  const results = new Map<Category, boolean>();
+  const results = new Map<Category, { time: number; failed: boolean }>();
   return {
     observe(task: string | null, messages: unknown, shellExit?: { id: string; code: number }) {
-      if (!task || disabled) return;
+      if (!task || !session?.enabled) return;
       const check = latestCheck(messages, shellExit);
+      if (check) {
+        try {
+          if (!store.active(session.revision, currentTime())) {
+            session = undefined;
+            return;
+          }
+        } catch {
+          unavailable();
+          return;
+        }
+      }
       const previous = checks.get(task);
       if (check && previous?.check.id !== check.id) {
         const identity = JSON.stringify([task, check.id]);
         if (observed.has(identity)) return;
         if (observed.size >= 512) observed.delete(observed.values().next().value!);
         observed.add(identity);
-        if (previous?.standard && previous.check.key === check.key && !results.has(check.category)) results.set(check.category, check.failed);
+        if (previous?.standard && previous.check.key === check.key && !results.has(check.category)) {
+          results.set(check.category, { time: currentTime(), failed: check.failed });
+        }
         checks.delete(task);
         if (check.failed) checks.set(task, { check, standard: false });
         if (checks.size > 128) checks.delete(checks.keys().next().value!);
       }
       const pending = checks.get(task);
       if (!pending) return;
-      const recent = check?.failed ? history.filter((row) => row.category === check.category).slice(-8) : [];
-      const misses = recent.filter((row) => row.failed).length;
+      const counts = check?.failed ? repeatedChecks(session.samples, check.category, currentTime()) : undefined;
       return {
-        adjustment: check?.failed && misses >= 3 && misses / recent.length >= 0.6
-          ? `More Frontier · ${check.category} failed again in ${misses}/${recent.length} Standard runs`
+        adjustment: check && counts?.favorsFrontier
+          ? `More Frontier · ${check.category} failed again in ${counts.failedAgain}/${counts.recent} Standard runs`
           : undefined,
         completed(tier: Tier, outcome: Outcome) {
           if (checks.get(task) !== pending) return;
@@ -96,10 +98,9 @@ export function createProjectLearning(env: Env, scope: string, warn: (line: stri
       };
     },
     save() {
-      if (disabled || !results.size) return;
+      if (!session?.enabled || !results.size) return;
       try {
-        const samples = [...results].map(([category, failed]) => ({ time: now, category, failed }));
-        writePrivate(env, file, JSON.stringify([...read(), ...samples].slice(-128)));
+        store.save(session.revision, results, currentTime());
         results.clear();
       } catch {
         warn('Could not save project learning. Your routing settings are unchanged.');

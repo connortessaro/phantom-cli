@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { readFileSync, realpathSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import { readSettings } from '../cli/accounts.mts';
+import { learningScope, learningStore } from '../local/learning-store.mts';
 import { projectRoot, projectConfig, projectApprovals } from './project.mts';
 import { recommendedConfig } from './recommend.mts';
 import { AGENTS, agentCommand, ROUTES_HERE, routeOnThisComputer, waitFor, type Agent } from '../agents/command.mts';
@@ -61,6 +62,24 @@ function approvalFor(env: Env, agent: Agent, project: string) {
 
 const OPENCODE_WORKER_APPROVAL = ':opencode-workers-v1:';
 
+export function projectLearningContext(env: Env) {
+  const root = projectRoot(env);
+  const saved = savedOrNothing(env);
+  const settings = hasTiers(saved) ? projectConfig(env, root, saved) : undefined;
+  const fingerprint = settings ? policy(env, settings) : '';
+  const store = learningStore(env, learningScope(root, fingerprint));
+  const approved = settings ? ROUTES_HERE.filter(agent => {
+    const { approval } = approvalFor(env, agent, root);
+    return approval?.startsWith(fingerprint + ':adaptive-v1:') && (agent !== 'opencode' || approval.includes(OPENCODE_WORKER_APPROVAL));
+  }) : [];
+  const blocked = !settings ? 'Choose both models with phantom settings.'
+    : env.PHANTOM_LEARNING === '0' ? 'PHANTOM_LEARNING=0 disables learning for this launch.'
+    : !settings.log ? 'Usage logging is off.'
+    : settings.sensitivity !== 'balanced' ? 'Learning requires the Balanced preset.'
+    : !approved.length ? 'Review project learning with phantom connect --project.' : null;
+  return { store, approved, blocked };
+}
+
 export function folderConnections(env: Env) {
   const project = projectRoot(env);
   const approvedHere: Agent[] = [];
@@ -101,18 +120,20 @@ function prepareReview(env: Env, agent: Agent, shared: boolean) {
   const config = recommendation ?? saved;
   if (!hasTiers(config)) return die('Run phantom settings to choose both models first.', 'local_tiers_missing');
   const settings = projectConfig(env, root, config);
+  const fingerprint = policy(env, settings);
   const review: ConnectionReview = {
     agent,
     shared,
     recommended: Boolean(recommendation),
     project: shared ? root : realpathSync(process.cwd()),
-    fingerprint: policy(env, settings),
+    fingerprint,
     standard: label(formatTarget(settings.tiers.standard)),
     frontier: label(formatTarget(settings.tiers.frontier)),
     routingOrigin: new URL(apiBase(env.PHANTOM_BASE_URL)).origin,
     sensitivity: settings.sensitivity,
     improveAiModel: settings.improveAiModel,
-    adaptiveChecks: settings.log && settings.sensitivity === 'balanced' && env.PHANTOM_LEARNING !== '0',
+    adaptiveChecks: settings.log && settings.sensitivity === 'balanced' && env.PHANTOM_LEARNING !== '0'
+      && learningStore(env, learningScope(root, fingerprint)).enabled(),
   };
   return { review, recommendation };
 }
@@ -331,7 +352,7 @@ export async function shellCommand(input: CommandInput): Promise<number> {
       ...session, project: realpathSync(process.cwd()), verify,
       codexVersion: version,
       independent: workers,
-      adaptiveScope: adaptive ? digest(JSON.stringify([project, approval.split(':')[0]])) : undefined,
+      adaptiveScope: adaptive ? learningScope(project, approval.split(':')[0]) : undefined,
     });
   } finally {
     session.close();

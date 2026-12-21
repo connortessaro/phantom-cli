@@ -49,6 +49,7 @@ const HELP_GROUPS: Array<{ heading: string; rows: HelpRow[] }> = [
     heading: 'CHECK',
     rows: [
       { command: 'phantom report', about: 'what routing did', aside: '--since 7d' },
+      { command: 'phantom learning', about: 'review or correct local project learning' },
       { command: 'phantom replay', about: 'rerun traced requests through the router' },
       { command: 'phantom doctor', about: 'check this computer' },
       { command: 'phantom status --local', about: 'see routing mode and live sessions' },

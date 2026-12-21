@@ -8,6 +8,7 @@ import { doctorCommand } from './doctor.mts';
 import { docsCommand } from './docs.mts';
 import { connectionCommand, launchAgent, routingModeCommand, shellCommand } from '../bridge/connection.mts';
 import { statusCommand } from './status.mts';
+import { learningCommand } from './learning.mts';
 
 const { defaultSetting, retentionDays } = CLAIMS.improveAiModel;
 
@@ -29,6 +30,20 @@ export type CommandDefinition = {
 const AGENTS_IN_HELP: readonly Agent[] = ['pi', 'opencode', 'codex', 'claude'];
 
 export const COMMANDS: readonly CommandDefinition[] = [
+  { name: 'learning', handler: learningCommand, skipTelemetry: true, flags: { kind: 'checked', names: ['confirm'] },
+    help: `  phantom learning [--json]         show this project's local check history
+  phantom learning off              stop learning here while keeping history
+  phantom learning on               resume for approved agents on their next launch
+  phantom learning correct ID pass|fail --confirm
+                                    correct one repeated check
+  phantom learning forget ID --confirm
+                                    remove one observation
+  phantom learning reset --confirm  clear this project's history across model settings
+
+  Balanced can favor Frontier after a check fails again following Standard.
+  Each category uses up to eight results from the past 30 days. At least three
+  must have failed again, accounting for 60% or more of the results.
+  These observations describe repeated checks. Task completion is separate.` },
   { name: 'connect', handler: connectionCommand, skipTelemetry: true, flags: { kind: 'checked', names: ['confirm', 'project'] },
     help: `  connect                           detect provider variables without sending keys
   connect --project [--confirm]      enable all agents in this project
