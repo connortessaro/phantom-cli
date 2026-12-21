@@ -482,6 +482,28 @@ afterEach(async () => {
 });
 
 describe('local/server: where each request goes', () => {
+  it('isolates Pi compaction even with identical messages and ignores unknown phase labels for learning', async () => {
+    const askForTier = vi.fn(async () => ({ tier: 'standard' as const, reason: 'fixture', heldRequests: 0 }));
+    const observe = vi.fn();
+    await start(CONFIG, { agent: 'pi', picker: phantomPicker({ askForTier, warn: () => {} }), learning: { observe, save: () => {} } });
+    for (const [phase,version] of [['','1.7.0'],['compaction','1.7.0'],['compaction','1.7.0'],['private-phase','1.7.0'],['compaction','1.8.0'],['','1.7.0']]) {
+      const response = await chat(simple, {
+        'user-agent': 'pi/' + version, 'x-phantom-pi-process': 'main', ...(phase && { 'x-phantom-pi-phase': phase }),
+      });
+      expect(response.status).toBe(200);
+      await response.text();
+    }
+    const records = await saved();
+    expect(records.map(r => r.origin?.role)).toEqual(['main','compaction','compaction','unknown','unknown','main']);
+    expect(records[0].conversation).not.toBe(records[1].conversation);
+    expect(records[1].conversation).toBe(records[2].conversation);
+    expect(records[0].conversation).toBe(records[5].conversation);
+    expect(observe).toHaveBeenCalledTimes(2);
+    expect(askForTier).toHaveBeenCalledTimes(4);
+    expect(JSON.stringify(records)).not.toContain('private-phase');
+    expect(zai.seen.every(r => !('x-phantom-pi-phase' in r.headers))).toBe(true);
+  });
+
   it('separates two Codex side threads with identical messages from titles, compaction and the main turn', async () => {
     const askForTier = vi.fn(async () => ({ tier: 'frontier' as const, reason: 'fixture', heldRequests: 2 }));
     const observe = vi.fn();

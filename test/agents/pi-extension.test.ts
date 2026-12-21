@@ -30,6 +30,32 @@ describe("phantom pi's extension: what pi shows while phantom answers", () => {
     expect(registerProvider).toHaveBeenCalledWith('phantom', expect.objectContaining({ api: 'openai-completions', apiKey: '$PHANTOM_AGENT_TOKEN' }));
   });
 
+  it.each(['session_compact','session_compact_failed','session_shutdown','agent_start','abort'])(
+    'marks only local PHANTOM requests during compaction and clears them on %s', async stop => {
+      const { handlers } = await loadExtension();
+      const headers: Record<string, string> = { 'x-phantom-pi-process': 'main' };
+      const label = 'x-phantom-pi-phase';
+      const signal = new AbortController();
+      const send = (values = headers, provider = 'phantom') =>
+        handlers.before_provider_headers({ headers: values }, { model: { provider } });
+      send();
+      expect(headers[label]).toBeUndefined();
+      handlers.session_before_compact({ signal: signal.signal }, {});
+      const other = { 'x-phantom-pi-process': 'another' };
+      send(other);
+      send(headers, 'other');
+      expect(other).not.toHaveProperty(label);
+      expect(headers[label]).toBeUndefined();
+      for (let i = 0; i < 2; i++) {
+        send();
+        expect(headers[label]).toBe('compaction');
+      }
+      if (stop === 'abort') signal.abort();
+      else handlers[stop]({}, {});
+      send();
+      expect(headers[label]).toBeUndefined();
+    });
+
   it('keeps one opaque worker ID per Pi process through reload and assigns nested processes a new ID', async () => {
     const provider = async (inherited?: string | null) => (await loadExtension(inherited)).registerProvider.mock.calls[0][1];
     expect((await provider()).headers).toEqual({ 'x-phantom-pi-process': 'main' });

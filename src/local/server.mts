@@ -21,7 +21,7 @@ import type { Outcome, RequestRecord } from './request-log.mts';
 import { MAX_WAIT_MS, pause, retryAfterMs } from './retry-after.mts';
 import { isUsageLimit, limitReply } from './limits.mts';
 import { KEY_FIX, keyRefusedNote, problemNotice, statusLine, type KeyRefusal } from './status-line.mts';
-import { codexRequestKind, createWorkerResolver, openCodeCheckExit, openCodeRequestKind, requestOrigin, type RequestKind, type WorkerName } from './agent-headers.mts';
+import { auxiliaryKind, createWorkerResolver, openCodeCheckExit, openCodeRequestKind, requestOrigin, type RequestKind, type WorkerName } from './agent-headers.mts';
 import type { createProjectLearning } from './learning.mts';
 import type { trackSession } from '../bridge/live.mts';
 import type { TraceInput } from './traces.mts';
@@ -373,7 +373,7 @@ export async function startLocalServer(opts: LocalServerOptions): Promise<LocalS
     const worker = resolveWorker(headers, version);
     const independent = Boolean(opts.independent);
     const openCodeKind = opts.opencode ? openCodeRequestKind(headers) : undefined;
-    const kind = opts.agent === 'codex' && worker === 'Main' ? codexRequestKind(headers, version) : openCodeKind;
+    const kind = openCodeKind ?? auxiliaryKind(opts.agent, worker, headers, version);
     const origin = opts.agent || opts.opencode ? requestOrigin(worker, kind) : undefined;
     const requestedTier = opts.task?.recovery?.requestedTier;
     if (requestedTier && !kind) return refusePolicy('task_retry', 'PHANTOM could not identify this request during the retry.');

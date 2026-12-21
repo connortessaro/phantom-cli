@@ -86,7 +86,9 @@ Run `phantom status --local` to see which connections need a worker review. Olde
 
 Run `phantom report` to see how many requests came from the main conversation, workers, helpers and background jobs. A retry adds another provider attempt to the same request. **Unknown** means the log lacks a usable role. A routing history can belong to a worker, so its count cannot tell you how many tasks a person finished.
 
-In the Codex 0.179.0 terminal, `/btw` starts a separate routing history for each side chat. In OpenCode 2.5.1, `/btw` appears under **Generation**. Both clients let PHANTOM distinguish compaction requests and titles. Titles start on Standard. Side questions and compaction use the router without changing what PHANTOM learns from the main task. A client that sends no role marker can make a side question look like main chat.
+In the Codex 0.179.0 terminal, `/btw` starts a separate routing history for each side chat. In OpenCode 2.5.1, `/btw` appears under **Generation**. Titles in both clients start on Standard. PHANTOM also recognizes compaction in these clients and in Pi 1.7.0. It routes identified side questions and compaction separately from the main task and excludes them from project learning.
+
+**Main** includes requests the client sends on the main channel without a separate role marker. In Claude Code 2.1.353 that can include side questions and compaction. In Pi 1.7.0 without extra extensions, `/btw` reached the model as ordinary prompt text.
 
 With **Balanced** and local logging on, PHANTOM can favor Frontier sooner after repeated failed checks. It looks for a test, build, type check or lint command with a clear exit code and a rerun of the same command after Standard responds. It takes one result per kind of check per run. If at least three and at least 60% of the last eight observed Standard retries failed in the last 30 days, PHANTOM requests **More** for that kind of failure. Your saved preset stays the same. Clients that omit the command or exit code may provide no usable evidence.
 

@@ -86,6 +86,13 @@ export function codexRequestKind(headers: Headers, version?: string): 'title' | 
 
 export type WorkerName = 'Main' | 'Helpers' | `Agent ${number}`;
 
+export function auxiliaryKind(agent: Agent | undefined, worker: WorkerName, headers: Headers, version?: string) {
+  if (agent === 'codex' && worker === 'Main') return codexRequestKind(headers, version);
+  if (agent !== 'pi' || worker === 'Helpers') return;
+  const phase = headers.get('x-phantom-pi-phase');
+  if (phase !== null) return version === '1.7.0' && phase === 'compaction' ? 'compaction' : 'unknown';
+}
+
 export type RequestOrigin =
   | { role: 'worker'; worker: number }
   | { role: 'main' | 'helper' | Exclude<RequestKind, 'primary'>; worker?: never };
