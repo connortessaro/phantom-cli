@@ -8,7 +8,7 @@ import path from 'node:path';
 import { execSync } from 'node:child_process';
 import { savedPhantomKey } from '../../src/agents/phantom-key.mts';
 import { saveMadeKey } from '../helpers/old-keys.ts';
-import { BASE, stubFetch, json } from '../helpers/fetch.ts';
+import { BASE, calls, stubFetch, json } from '../helpers/fetch.ts';
 import { tenv, tmp, cli, cleanDirs } from '../helpers/env.ts';
 import { localConfigPath } from '../../src/local/config.mts';
 import { startRouter } from '../../src/local/command.mts';
@@ -96,6 +96,8 @@ const localEnv = (extra: Record<string, string> = {}, { phantomKeySaved = true }
 const accounts = () =>
   stubFetch((url, init) => {
     if (url === `${BASE}/cli-keys` && init.method === 'POST') return json({ api_key: MADE_KEY }, 201);
+    if (url === `${BASE}/improve-ai-model/traces` && init.method === 'GET') return json({ upload_version: 2 });
+    if (url === `${BASE}/improve-ai-model/traces` && init.method === 'POST') return json({ stored_trace_count: 1 });
     if (url === `${BASE}/tier`) return json({ tier: 'frontier', reason: 'router:dimensions' });
     const body = JSON.parse(String(init.body ?? '{}'));
     if (url.startsWith('https://ai-gateway.vercel.sh/') && body.model === 'anthropic/claude-sonnet-5.5') return json({ error: { message: 'busy' } }, 503);
@@ -1357,7 +1359,7 @@ describe('agents/command', () => {
     it('with Improve AI model on: says so before pi starts and in the summary, and saves the request pi sent', async () => {
       const e = localEnv();
       writeFileSync(localConfigPath(e), JSON.stringify({ ...LOCAL, improveAiModel: true }));
-      accounts();
+      const upstream = accounts();
       agent.behave = async ({ args, env }) => {
         const provider = providerIn(args[1]);
         await (await realFetch(`${provider.baseUrl}/chat/completions`, { method: 'POST', headers: { authorization: `Bearer ${env.PHANTOM_AGENT_TOKEN}`, 'x-claude-code-agent-id': 'helper-1' }, body: JSON.stringify(BODY) })).text();
@@ -1369,6 +1371,10 @@ describe('agents/command', () => {
       expect(r.err).toContain(`Improve AI model on: each request's full prompt and answer is saved in ${folder}.`);
       expect(r.err.indexOf(folder)).toBeLessThan(r.err.indexOf('phantom  pi made'));
       expect(r.err.endsWith(`Traces: ${folder}\n`)).toBe(true);
+      const uploads = calls(upstream).filter(request => request.url === `${BASE}/improve-ai-model/traces`);
+      expect(uploads.map(request => request.method)).toEqual(['GET', 'POST']);
+      expect(uploads[0].body).toBeUndefined();
+      expect(uploads[1].headers['x-phantom-trace-version']).toBe('2');
       const [file] = readdirSync(folder);
       expect(JSON.parse(readFileSync(path.join(folder, file), 'utf8')).request).toEqual(BODY);
     });

@@ -30,6 +30,12 @@ import {
 } from '../../src/local/trace-upload.mts';
 import { traceLog, tracesFolder, type TraceLine } from '../../src/local/traces.mts';
 
+function stubTraceWrites(handler: Parameters<typeof stubFetch>[0]) {
+  const writes = stubFetch(handler);
+  stubFetch((url, init) => init.method === 'GET' ? json({ upload_version: 0 }) : writes(url, init));
+  return writes;
+}
+
 const realFetch = globalThis.fetch;
 afterEach(() => {
   globalThis.fetch = realFetch;
@@ -218,9 +224,80 @@ describe('secretValuesToScrub', () => {
 });
 
 describe('the trace uploader', () => {
+  it('pins the first version through a lost acknowledgement and discards the rejected batch before receiving new work', async () => {
+    const env = sharingEnv();
+    let version = 0;
+    const warnings: string[] = [];
+    const mock = stubFetch((_url, init) => {
+      if (init.method === 'GET') return json({ upload_version: version });
+      if (version === 0) {
+        version++;
+        throw new TypeError('Lost acknowledgement');
+      }
+      const current = (init.headers as Record<string, string>)['x-phantom-trace-version'];
+      return current === String(version) ? json({ stored_trace_count: 1 }) : json({ error: 'trace_version_changed' }, 409);
+    });
+    const uploader = uploaderWith(env, warnings);
+    uploader.add(traceWith());
+    await vi.waitFor(() => expect(warnings).toHaveLength(1));
+    uploader.add(traceWith({ id: 'new-work' }));
+    await uploader.close();
+    const sent = calls(mock);
+    expect(sent.map(x => x.method)).toEqual(['GET', 'POST', 'POST', 'GET', 'POST']);
+    expect(sent.filter(x => x.method === 'GET').every(x => x.body === undefined && x.headers.authorization === 'Bearer sk-phantom-upload-test')).toBe(true);
+    expect(sent.filter(x => x.method === 'POST').map(x => [x.headers['x-phantom-trace-version'], x.body.traces.map((trace: TraceLine) => trace.id)])).toEqual([
+      ['0', ['trace-1']], ['0', ['trace-1']], ['1', ['new-work']],
+    ]);
+    expect(warnings[0]).toMatch(/delet/i);
+  });
+
+  it('does not send a body after consent changes while requesting a version', async () => {
+    const env = sharingEnv();
+    const mock = stubFetch(() => {
+      recordSharingStarted(env, SHARING_STARTED);
+      return json({ upload_version: 7 });
+    });
+    const uploader = uploaderWith(env, []);
+    uploader.add(traceWith());
+    await uploader.close();
+    expect(calls(mock).map(x => x.method)).toEqual(['GET']);
+    expect(calls(mock)[0].body).toBeUndefined();
+  });
+
+  it.each([null, {}, { upload_version: '0' }, { upload_version: 1.5 }, { upload_version: -1 }, { upload_version: 2147483648 }])(
+    'never uploads under an invalid version response %j', async value => {
+      const env = sharingEnv();
+      const mock = stubFetch(() => json(value));
+      const warnings: string[] = [];
+      const uploader = uploaderWith(env, warnings);
+      uploader.add(traceWith());
+      await uploader.close();
+      expect(calls(mock).map(x => x.method)).toEqual(['GET']);
+      expect(warnings).toHaveLength(1);
+    },
+  );
+
+  it('rejects an old server without sending prompts and refuses a changed account during a retry', async () => {
+    const env = sharingEnv();
+    const old = stubFetch(() => json({ error: 'method_not_allowed' }, 405));
+    const warnings: string[] = [];
+    const unsupported = uploaderWith(env, warnings);
+    unsupported.add(traceWith());
+    await unsupported.close();
+    expect(calls(old).map(x => x.method)).toEqual(['GET']);
+    expect(warnings).toHaveLength(1);
+    let keys = 0;
+    const mock = stubFetch((_url, init) => init.method === 'GET' ? json({ upload_version: 0 }) : json({}, 503));
+    const uploader = uploaderWith(env, [], { phantomKey: { ...UPLOAD_KEY, get: async () => 'test-key-' + ++keys } });
+    uploader.add(traceWith());
+    await vi.waitFor(() => expect(keys).toBe(2));
+    await uploader.close();
+    expect(calls(mock).map(x => x.method)).toEqual(['GET', 'POST']);
+  });
+
   it('accepts a legacy sharing date, keeps the consent ID local and skips a malformed replacement', async () => {
     const env = sharingEnv();
-    const mock = stubFetch(() => json({ stored_trace_count: 1 }));
+    const mock = stubTraceWrites(() => json({ stored_trace_count: 1 }));
     const file = sharingStartedPath(env);
     writeFileSync(file, JSON.stringify({ sharing_started_at: SHARING_STARTED.toISOString() }));
     const legacy = uploaderWith(env, []);
@@ -263,7 +340,7 @@ describe('the trace uploader', () => {
 
   it('never sends the rest of a batch after the user revokes sharing during its first post', async () => {
     const env = sharingEnv();
-    const mock = stubFetch(() => {
+    const mock = stubTraceWrites(() => {
       forgetSharingStarted(env);
       return json({ stored_trace_count: MOST_TRACES_PER_UPLOAD });
     });
@@ -298,7 +375,7 @@ describe('the trace uploader', () => {
 
   it('never retries a failed upload under a later opt-in even if the clock went backwards', async () => {
     const env = sharingEnv();
-    const mock = stubFetch(() => {
+    const mock = stubTraceWrites(() => {
       forgetSharingStarted(env);
       recordSharingStarted(env, new Date(SHARING_STARTED.getTime() - 1));
       return json({ error: 'unavailable' }, 503);
@@ -316,7 +393,7 @@ describe('the trace uploader', () => {
     const canSave = tracePermissionForRun(env);
     const uploader = uploaderWith(env, [], { timing: { ...FAST, firstRetryMs: 60_000 } });
     const stored = new Set<string>();
-    const mock = stubFetch(async (_url, init) => {
+    const mock = stubTraceWrites(async (_url, init) => {
       if (init.method === 'DELETE') {
         const deleted = stored.size;
         stored.clear();
@@ -341,7 +418,7 @@ describe('the trace uploader', () => {
     const canSave = tracePermissionForRun(env);
     expect(canSave()).toBe(true);
     saveMadeKey(env, 'sk-phantom-planted-improve-ai-model');
-    const mock = stubFetch((_url, init) => init.method === 'DELETE' ? json({ deleted_trace_count: 0 }) : json({ stored_trace_count: 1 }));
+    const mock = stubTraceWrites((_url, init) => init.method === 'DELETE' ? json({ deleted_trace_count: 0 }) : json({ stored_trace_count: 1 }));
     const uploader = uploaderWith(env, [], { timing: UPLOAD_TIMING });
     uploader.add(traceWith({ id: 'old' }));
     for (let index = 0; index < 2; index++) {
@@ -361,7 +438,7 @@ describe('the trace uploader', () => {
 
   it('uploads saved traces in the background with secrets removed, and never mutates them', async () => {
     const env = sharingEnv();
-    const mock = stubFetch(() => json({ stored_trace_count: 1 }));
+    const mock = stubTraceWrites(() => json({ stored_trace_count: 1 }));
     const warnings: string[] = [];
     const uploader = uploaderWith(env, warnings, { secretValues: ['secret-in-trace'] });
     const trace = traceWith({ request: { messages: [{ role: 'user', content: 'use secret-in-trace and sk-ant-abcdefgh12345678' }] } });
@@ -407,7 +484,7 @@ describe('the trace uploader', () => {
       },
       refused: () => {},
     };
-    const mock = stubFetch(() => json({ stored_trace_count: 1 }));
+    const mock = stubTraceWrites(() => json({ stored_trace_count: 1 }));
     const off = uploaderWith(env, [], { phantomKey });
     off.add(traceWith());
     await off.close();
@@ -426,7 +503,7 @@ describe('the trace uploader', () => {
 
   it('sends at most 50 traces, and skips one too big for any body', async () => {
     const env = sharingEnv();
-    const mock = stubFetch(() => json({ stored_trace_count: MOST_TRACES_PER_UPLOAD }));
+    const mock = stubTraceWrites(() => json({ stored_trace_count: MOST_TRACES_PER_UPLOAD }));
     const uploader = uploaderWith(env, []);
     for (let index = 0; index < MOST_TRACES_PER_UPLOAD + 1; index += 1) uploader.add(traceWith({ id: `trace-${index}` }));
     uploader.add(traceWith({ id: 'too-big', request: { padding: 'x'.repeat(MOST_UPLOAD_BODY_BYTES) } }));
@@ -438,7 +515,7 @@ describe('the trace uploader', () => {
   it('tries later after a 5xx, waiting longer each time, and warns only when it gives up', async () => {
     const env = sharingEnv();
     let responses = 0;
-    const mock = stubFetch(() => {
+    const mock = stubTraceWrites(() => {
       responses += 1;
       return responses === 1 ? json({ error: 'busy' }, 503) : json({ stored_trace_count: 1 });
     });
@@ -453,7 +530,7 @@ describe('the trace uploader', () => {
   it('sends a refused batch one trace at a time, and drops the trace PHANTOM keeps refusing', async () => {
     const env = sharingEnv();
     const sizes: number[] = [];
-    const mock = stubFetch((_url, init) => {
+    const mock = stubTraceWrites((_url, init) => {
       const body = JSON.parse(String(init.body));
       sizes.push(body.traces.length);
       if (body.traces.length > 1) return json({ error: 'too big' }, 413);
@@ -469,7 +546,7 @@ describe('the trace uploader', () => {
 
   it('on 401, forgets the PHANTOM key so the next run makes a new one, stops for the run, and says so once', async () => {
     const env = sharingEnv();
-    const mock = stubFetch(() => json({ error: 'invalid_key' }, 401));
+    const mock = stubTraceWrites(() => json({ error: 'invalid_key' }, 401));
     const warnings: string[] = [];
     let refusals = 0;
     const uploader = uploaderWith(env, warnings, { phantomKey: { get: UPLOAD_KEY.get, refused: () => void (refusals += 1) } });
@@ -483,7 +560,7 @@ describe('the trace uploader', () => {
 
   it('drops the oldest waiting traces past its memory budget, with one warning', async () => {
     const env = sharingEnv();
-    const mock = stubFetch(() => json({ stored_trace_count: MOST_TRACES_PER_UPLOAD }));
+    const mock = stubTraceWrites(() => json({ stored_trace_count: MOST_TRACES_PER_UPLOAD }));
     const warnings: string[] = [];
     const uploader = uploaderWith(env, warnings);
     for (let index = 0; index < MOST_WAITING_TRACES + 3; index += 1) uploader.add(traceWith({ id: `trace-${index}` }));
