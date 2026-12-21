@@ -6,9 +6,11 @@ import type { NoTierCause } from './decide.mts';
 import { requestLogPaths, withCurrentNames, type Outcome, type RequestRecord } from './request-log.mts';
 import { coverage, validExecution, type Execution } from './provider-evidence.mts';
 import { shown } from './redact.mts';
+import { maximumWorkers, type RequestOrigin } from './agent-headers.mts';
 
 export type Report = {
   providerEvidence?: ReturnType<typeof providerEvidence>;
+  byRole?: ReturnType<typeof requestRoles>;
   since: string | null;
   requests: number;
   from: string | null;
@@ -78,15 +80,56 @@ export function parseSince(text: string, now: Date): Date {
   die('--since takes hours or days back, such as 1h, 1d or 7d, or a date such as 2026-11-28.', 'local_report_since');
 }
 
+type Role = RequestOrigin['role'] | 'unknown';
+
+const roleNames: Record<Role, string> = {
+  main: 'Main', worker: 'Workers', helper: 'Helpers', title: 'Titles', compaction: 'Compaction', generate: 'Generation', unknown: 'Unknown',
+};
+
+function hasIdentifier(value: unknown): value is string {
+  return typeof value === 'string' && value.trim().length > 0;
+}
+
+function roleOf({ origin, run }: RequestRecord): Role {
+  if (!origin || typeof origin.role !== 'string' || !Object.hasOwn(roleNames, origin.role)) return 'unknown';
+  if (origin.role !== 'worker') return origin.worker === undefined ? origin.role : 'unknown';
+  return hasIdentifier(run) && Number.isInteger(origin.worker) && origin.worker >= 1 && origin.worker <= maximumWorkers ? 'worker' : 'unknown';
+}
+
+function requestRoles(records: RequestRecord[]) {
+  const groups = groupBy(records, roleOf);
+  return (Object.keys(roleNames) as Role[]).flatMap(role => {
+    const rows = groups.get(role);
+    if (!rows) return [];
+    const attempts = rows.reduce((n, r) => n + 1 + (Array.isArray(r.priorAttempts) ? r.priorAttempts.length : 0), 0);
+    const workers = role === 'worker' ? new Set(rows.map(r => JSON.stringify([r.run, r.origin?.worker]))).size : undefined;
+    const frontier = rows.filter(r => r.picked === 'frontier').length;
+    return [{
+      role, requests: rows.length, attempts, standard: rows.length - frontier, frontier,
+      ...(workers !== undefined && { workers }), interrupted: rows.filter(r => r.outcome === 'client-closed').length,
+    }];
+  });
+}
+
+export function roleLines(rows: NonNullable<Report['byRole']>) {
+  return rows.map(row => {
+    const name = row.role === 'worker' ? roleNames.worker + ' (' + row.workers + ')' : roleNames[row.role];
+    const requests = row.requests + (row.requests === 1 ? ' request' : ' requests');
+    const extra = row.attempts > row.requests ? ' · ' + row.attempts + ' attempts' : '';
+    return name.padEnd(12) + ' ' + requests + ' · ' + row.frontier + ' Frontier' + extra;
+  });
+}
+
 function providerEvidence(records: RequestRecord[]) {
-  const measured: (Execution & { requestedModel: string | null })[] = [];
+  const measured: (Execution & { requestedModel: string | null; role: Role })[] = [];
   let attempts = records.length;
   for (const r of records) {
-    if (validExecution(r.execution, r.tokens)) measured.push({ ...r.execution, requestedModel: shown(r.model) });
+    const role = roleOf(r);
+    if (validExecution(r.execution, r.tokens)) measured.push({ ...r.execution, requestedModel: shown(r.model), role });
     if (!Array.isArray(r.priorAttempts)) continue;
     attempts += r.priorAttempts.length;
     for (const prior of r.priorAttempts) {
-      if (validExecution(prior?.execution, null) && prior.execution.completion === 'error') measured.push({ ...prior.execution, requestedModel: null });
+      if (validExecution(prior?.execution, null) && prior.execution.completion === 'error') measured.push({ ...prior.execution, requestedModel: null, role });
     }
   }
   function metrics(rows: Execution[], count = rows.length) {
@@ -102,12 +145,12 @@ function providerEvidence(records: RequestRecord[]) {
       reportedReasoningTokens: reasoning.length ? sum(reasoning) : null,
     };
   }
-  const groups = groupBy(measured, e => JSON.stringify([e.conditions,e.requestedModel,e.agent,e.agentVersion,e.via,e.upstream,e.effort,e.service]));
+  const groups = groupBy(measured, e => JSON.stringify([e.conditions,e.requestedModel,e.agent,e.agentVersion,e.role,e.via,e.upstream,e.effort,e.service]));
   return {
     ...metrics(measured, attempts), additionalAttempts: attempts - records.length,
     groups: [...groups.values()].map(rows => {
-      const { conditions, requestedModel, agent, agentVersion, via, upstream, effort, service } = rows[0];
-      return { conditions: conditions?.slice(0, 12) ?? null, requestedModel, agent, agentVersion, via, upstream, effort, service, ...metrics(rows) };
+      const { conditions, requestedModel, agent, agentVersion, role, via, upstream, effort, service } = rows[0];
+      return { conditions: conditions?.slice(0, 12) ?? null, requestedModel, agent, agentVersion, role, via, upstream, effort, service, ...metrics(rows) };
     }),
   };
 }
@@ -136,8 +179,17 @@ export function summarize(all: RequestRecord[], since: Date | null): Report {
   });
 
   const conversations = { count: 0, started_on_frontier: 0, moved_up: 0, came_back_down: 0 };
-  const active = new Set(records.map(r => r.conversation));
-  for (const group of groupBy(history.filter((r) => r.conversation !== null && active.has(r.conversation)), (r) => r.conversation!).values()) {
+  const historyKey = (r: RequestRecord) => {
+    if (!hasIdentifier(r.conversation)) return null;
+    if (!hasIdentifier(r.run)) {
+      return r.run === undefined && r.origin === undefined && r.v === undefined ? JSON.stringify([r.conversation]) : null;
+    }
+    const role = roleOf(r);
+    return JSON.stringify([r.run, role, role === 'worker' ? r.origin?.worker : null, r.conversation]);
+  };
+  const active = new Set(records.map(historyKey));
+  active.delete(null);
+  for (const group of groupBy(history.filter(r => active.has(historyKey(r))), historyKey).values()) {
     let sawStandard = false;
     let movedUp = false;
     let cameBack = false;
@@ -155,6 +207,7 @@ export function summarize(all: RequestRecord[], since: Date | null): Report {
   const failed = records.filter((r) => r.outcome !== 'ok');
   return {
     ...(records.some(r => r.execution !== undefined || r.priorAttempts !== undefined) && { providerEvidence: providerEvidence(records) }),
+    ...(records.length && { byRole: requestRoles(records) }),
     since: since?.toISOString() ?? null,
     requests: records.length,
     from: records[0]?.at ?? null,
@@ -194,6 +247,7 @@ export function reportText(r: Report): string {
     `  Standard  ${requests(r.tiers.standard)}`,
     `  Frontier  ${requests(r.tiers.frontier)}`,
     '',
+    ...(r.byRole ? ['Requests by role', ...roleLines(r.byRole).map(line=>'  '+line), ''] : []),
     MODELS_TITLE,
     ...r.models.flatMap((m) => [
       `  ${m.model} on ${m.account}: ${requests(m.requests)}, ${m.tokens_in === null || m.tokens_out === null ? 'usage unavailable' : `${m.tokens_in.toLocaleString('en-US')} tokens in, ${m.tokens_out.toLocaleString('en-US')} out${m.measured_requests < m.requests ? ` (${m.measured_requests}/${m.requests} measured)` : ''}`}`,
@@ -210,7 +264,7 @@ export function reportText(r: Report): string {
     REASONS_TITLE,
     ...r.reasons.map((x) => `  ${x.reason}: ${x.requests}${x.because ? `, no tier from PHANTOM: ${x.because.map((b) => `${b.requests} ${causeInWords(b.cause)}`).join(', ')}` : ''}`),
     '',
-    `Tasks (one per message you typed): ${r.conversations.count}. ${r.conversations.started_on_frontier} first seen on Frontier, ${r.conversations.moved_up} moved up partway, and ${r.conversations.came_back_down} of the ones that moved up came back down to Standard.`,
+    `Routing histories  ${r.conversations.count} · ${r.conversations.started_on_frontier} first seen on Frontier · ${r.conversations.moved_up} moved up · ${r.conversations.came_back_down} came back down to Standard`,
     `Failures: ${r.failures.length ? r.failures.map((f) => `${f.requests} ${f.outcome}${f.status === null ? '' : ` (${f.status})`}`).join(', ') : 'none'}.`,
   ].join('\n');
 }
@@ -245,8 +299,8 @@ function readableUtcTime(iso: string): string {
   return `${month} ${day}, ${iso.slice(0, 4)} ${iso.slice(11, 16)} UTC`;
 }
 
-function groupBy<T>(items: T[], key: (item: T) => string): Map<string, T[]> {
-  const groups = new Map<string, T[]>();
+function groupBy<T, K>(items: T[], key: (item: T) => K): Map<K, T[]> {
+  const groups = new Map<K, T[]>();
   for (const item of items) {
     const k = key(item);
     const group = groups.get(k);

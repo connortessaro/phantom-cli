@@ -66,7 +66,8 @@ function workerMarker(agent: Agent) {
 
 function reviewedWorkers(agent: Agent, approval: string) {
   const required = workerMarker(agent);
-  return !required || approval.split(':')[2] === required;
+  const [, mode, marker] = approval.split(':');
+  return (mode === 'adaptive-v1' || mode === 'workers-v1') && (!required || marker === required);
 }
 
 export function projectLearningContext(env: Env) {
@@ -359,7 +360,7 @@ export async function shellCommand(input: CommandInput): Promise<number> {
     if (io.isTTY) startMenu(env, io.stderr);
     const mode = approval.split(':')[1];
     const adaptive = mode === 'adaptive-v1';
-    const workers = (adaptive || mode === 'workers-v1') && reviewedWorkers(agent, approval);
+    const workers = reviewedWorkers(agent, approval);
     return await routeOnThisComputer(agent, args, input, session, {
       ...session, project: realpathSync(process.cwd()), verify,
       codexVersion: version,

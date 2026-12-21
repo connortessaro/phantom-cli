@@ -3,8 +3,9 @@ import type { Agent } from '../agents/command.mts';
 import { CHATGPT_PLAN, GATEWAY_HOST } from './accounts.mts';
 import { isObject, type Json } from './chat-answer.mts';
 import type { Outcome } from './request-log.mts';
+import type { RequestOrigin } from './agent-headers.mts';
 
-export type Settings = { agent?: Agent; agentVersion?: string; provider: string; model: string; endpoint: string; body: Json };
+export type Settings = { agent?: Agent; agentVersion?: string; role?: RequestOrigin['role']; provider: string; model: string; endpoint: string; body: Json };
 type Upstream = 'openai' | 'anthropic' | 'google' | 'azure' | 'deepseek' | 'zai' | 'mistral' | 'groq';
 type Route = { via: Upstream | 'openrouter' | 'vercel' | 'chatgpt' | 'local' | 'other'; upstream: Upstream | null };
 
@@ -61,7 +62,7 @@ function requestedEffort(body: Json) {
   }
 }
 
-export function conditions({ agent, agentVersion, provider, endpoint, model, body }: Settings): string | null {
+export function conditions({ agent, agentVersion, role, provider, endpoint, model, body }: Settings): string | null {
   const effort = requestedEffort(body);
   if (effort === 'unknown' || !agent) return null;
   const tools: string[] = [];
@@ -76,7 +77,7 @@ export function conditions({ agent, agentVersion, provider, endpoint, model, bod
   }
   const settings = [body.service_tier, body.max_completion_tokens, body.max_tokens, body.temperature, body.top_p];
   if (settings.some(value => value != null && typeof value !== 'string' && typeof value !== 'number')) return null;
-  return createHash('sha256').update(JSON.stringify([agent, agentVersion, provider, endpoint, model, effort,
+  return createHash('sha256').update(JSON.stringify([agent, agentVersion, role, provider, endpoint, model, effort,
     body.service_tier, body.max_completion_tokens ?? body.max_tokens, body.temperature, body.top_p, tools.sort()])).digest('hex');
 }
 

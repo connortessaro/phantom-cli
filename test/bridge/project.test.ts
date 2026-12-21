@@ -165,3 +165,16 @@ it.each(['pi', 'codex', 'opencode', 'claude', '--project'])('discloses only the 
   expect(text).toContain('Parallel calls');
   expect(folderConnections(env).approvedHere).toEqual([]);
 });
+
+it('keeps an old Codex parent enabled and calls out missing worker review until reconfirmed', async () => {
+  const env = plansEnv();
+  const review = reviewConnection(env, 'codex', true);
+  approveConnection(env, review);
+  const file = path.join(env.PHANTOM_STATE_DIR!, 'connections', 'project-' + folderConnections(env).projectKey, 'codex');
+  writeFileSync(file, review.fingerprint + ':0:legacy');
+  expect(folderConnections(env)).toMatchObject({ approvedHere: ['pi','opencode','claude'], needsReview: ['codex'] });
+  const status = async () => (await cli(['status','--local','--json'],env)).json();
+  expect(await status()).toMatchObject({ enabled_here: ['pi','opencode','claude','codex'], worker_review_here: ['codex'] });
+  approveConnection(env, review);
+  expect(await status()).toMatchObject({ needs_review_here: [], worker_review_here: [] });
+});

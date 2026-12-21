@@ -5,6 +5,7 @@ import { makePrivateFolder, stateDir, type Env } from '../core/state.mts';
 import type { Sensitivity, Tier } from './config.mts';
 import type { Signals } from './decide.mts';
 import type { Execution } from './provider-evidence.mts';
+import type { RequestOrigin } from './agent-headers.mts';
 
 export type Outcome = 'ok' | 'upstream-error' | 'stream-failed' | 'client-closed' | 'unreachable' | 'not-signed-in';
 
@@ -13,6 +14,7 @@ export type RequestRecord = {
   at: string;
   id: string;
   run: string;
+  origin?: RequestOrigin;
   phantom: string;
   sensitivity: Sensitivity;
   conversation: string | null;

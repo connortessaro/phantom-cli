@@ -1,5 +1,5 @@
 import { TIERS, type Tier } from '../local/config.mts';
-import { causeInWords, reportText, type Report } from '../local/report.mts';
+import { causeInWords, reportText, roleLines, type Report } from '../local/report.mts';
 import { cut } from '../core/style.mts';
 
 export type ReportLineKind = 'title' | 'header' | 'row' | 'plain';
@@ -123,7 +123,8 @@ export function reportTableLines(report: Report, width: number, timeZone?: strin
   lines.push(blank);
 
   const { conversations, failures } = report;
-  lines.push(title('Tasks'));
+  if (report.byRole) lines.push(title('Requests by role'), ...roleLines(report.byRole).map(line => plain(line)), blank);
+  lines.push(title('Routing histories'));
   lines.push(plain(`${conversations.count} · ${conversations.started_on_frontier} first seen on Frontier · ${conversations.moved_up} moved up partway · ${conversations.came_back_down} came back down`));
   lines.push(blank);
 

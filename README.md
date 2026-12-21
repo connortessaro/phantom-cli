@@ -84,6 +84,8 @@ Claude Code, Codex and Pi need the listed versions for independent worker routin
 
 Run `phantom status --local` to see which connections need a worker review. Older approvals keep routing the main conversation. Review the project with `phantom connect --project` to enable the new workers.
 
+Run `phantom report` to see how many requests came from the main conversation, workers, helpers and background jobs. A retry adds another provider attempt to the same request. **Unknown** means the log lacks a usable role. A routing history can belong to a worker, so its count cannot tell you how many tasks a person finished.
+
 With **Balanced** and local logging on, PHANTOM can favor Frontier sooner after repeated failed checks. It looks for a test, build, type check or lint command with a clear exit code and a rerun of the same command after Standard responds. It takes one result per kind of check per run. If at least three and at least 60% of the last eight observed Standard retries failed in the last 30 days, PHANTOM requests **More** for that kind of failure. Your saved preset stays the same. Clients that omit the command or exit code may provide no usable evidence.
 
 The local learning file stores only the check category, time and whether the retry failed. It keeps up to 128 results per project and routing configuration. Set `PHANTOM_LEARNING=0` before launching an agent to skip reading and writing this file. Turning off the local request log also disables learning on subsequent launches.
@@ -124,7 +126,7 @@ phantom claude -- -p "explain this repo"
 ## Where your keys and data go
 
 - **Keys.** On a Mac, phantom saves keys, the PHANTOM key included, in the login Keychain. Elsewhere, or with `PHANTOM_KEYCHAIN=0`, phantom writes each to a file under `~/.config/phantom` that only you can read. No command prints a key.
-- **Request log.** `~/.config/phantom/local/requests.jsonl` gets one line per request: tier, model, times and token counts, never prompt or answer text. REPORT reads it. `phantom settings --log off` turns it off.
+- **Request log.** `~/.config/phantom/local/requests.jsonl` records the role, tier, model, timing and reported usage for each request. PHANTOM assigns workers numbers within a run. The log excludes original worker IDs, prompts and answers. Use `phantom settings --log off` to disable logging.
 - **Improve AI model** is off by default. When you turn it on, phantom removes keys and common token patterns from each request's full prompt and answer on your computer, then sends them to PHANTOM on this computer's PHANTOM key, with each command's name, the CLI version and your system. PHANTOM keeps them for 90 days to improve its routing and models. PHANTOM also saves copies in `~/.config/phantom/local/traces/`. `phantom settings shared-traces delete` deletes what you shared, and `DO_NOT_TRACK=1` stops all sharing.
 
 ## Environment variables

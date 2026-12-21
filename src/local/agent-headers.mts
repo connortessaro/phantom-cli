@@ -68,6 +68,19 @@ function text(value: unknown): string | null {
 
 export type WorkerName = 'Main' | 'Helpers' | `Agent ${number}`;
 
+export type RequestOrigin =
+  | { role: 'worker'; worker: number }
+  | { role: 'main' | 'helper' | Exclude<OpenCodeRequestKind, 'primary'>; worker?: never };
+
+export const maximumWorkers = 64;
+
+export function requestOrigin(worker: WorkerName, kind?: OpenCodeRequestKind): RequestOrigin {
+  if (kind && kind !== 'primary') return { role: kind };
+  if (worker === 'Main') return { role: 'main' };
+  if (worker === 'Helpers') return { role: 'helper' };
+  return { role: 'worker', worker: Number(worker.slice('Agent '.length)) };
+}
+
 function codexWorker(headers: Headers, version?: string): string | null {
   if (version !== '0.179.0') return null;
   const turn = codexTurn(headers);
@@ -118,7 +131,7 @@ export function createWorkerResolver({ agent, codexVersion, independent, opencod
     if (!thread) return 'Helpers';
     const known = workers.get(thread);
     if (known) return known;
-    if (workers.size >= 64) return 'Helpers';
+    if (workers.size >= maximumWorkers) return 'Helpers';
     const alias: WorkerName = `Agent ${workers.size + 1}`;
     workers.set(thread, alias);
     return alias;

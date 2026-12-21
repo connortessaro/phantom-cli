@@ -21,7 +21,7 @@ import type { Outcome, RequestRecord } from './request-log.mts';
 import { MAX_WAIT_MS, pause, retryAfterMs } from './retry-after.mts';
 import { isUsageLimit, limitReply } from './limits.mts';
 import { KEY_FIX, keyRefusedNote, problemNotice, statusLine, type KeyRefusal } from './status-line.mts';
-import { createWorkerResolver, openCodeCheckExit, openCodeRequestKind, type OpenCodeRequestKind, type WorkerName } from './agent-headers.mts';
+import { createWorkerResolver, openCodeCheckExit, openCodeRequestKind, requestOrigin, type OpenCodeRequestKind, type WorkerName } from './agent-headers.mts';
 import type { createProjectLearning } from './learning.mts';
 import type { trackSession } from '../bridge/live.mts';
 import type { TraceInput } from './traces.mts';
@@ -373,6 +373,7 @@ export async function startLocalServer(opts: LocalServerOptions): Promise<LocalS
     const worker = resolveWorker(headers, version);
     const independent = Boolean(opts.independent);
     const kind = opts.opencode ? openCodeRequestKind(headers) : undefined;
+    const origin = opts.agent || opts.opencode ? requestOrigin(worker, kind) : undefined;
     const requestedTier = opts.task?.recovery?.requestedTier;
     if (requestedTier && !kind) return refusePolicy('task_retry', 'PHANTOM could not identify this request during the retry.');
     const retryTier = kind === 'primary' && worker === 'Main' ? requestedTier : undefined;
@@ -387,7 +388,7 @@ export async function startLocalServer(opts: LocalServerOptions): Promise<LocalS
     const executionSettings = (target: Target, body: Json, model = target.model): Settings => {
       const { provider } = config.accounts[target.account];
       const endpoint = provider === CHATGPT_PLAN.provider ? CHATGPT_PLAN.responsesUrl : endpoints[formatTarget(target)];
-      return { agent: opts.agent, agentVersion: version, model, provider, endpoint, body };
+      return { agent: opts.agent, agentVersion: version, role: origin?.role, model, provider, endpoint, body };
     };
     const learning = (!kind || kind === 'primary') && (worker === 'Main' || (worker !== 'Helpers' && independent))
       ? opts.learning?.observe(convo, body.messages, check, learningConditions(executionSettings(config.tiers.standard, body)))
@@ -449,6 +450,7 @@ export async function startLocalServer(opts: LocalServerOptions): Promise<LocalS
         at,
         id,
         run,
+        ...(origin && { origin }),
         phantom: VERSION,
         sensitivity,
         conversation: convo ? `c_${convo.slice(2, 10)}` : null,

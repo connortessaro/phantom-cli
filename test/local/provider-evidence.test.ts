@@ -10,6 +10,14 @@ const text = (content: string) => row({choices:[{delta:{content}}]});
 const first = row({choices:[{delta:{role:'assistant',content:'',reasoning:'private-thought'}}]});
 const last = row({usage, service_tier:'default', choices:[]}) + 'data: [DONE]\r\n\r\n';
 
+it('does not pool parent, worker, auxiliary or older unscoped feedback under identical settings', () => {
+  const actor = (role: 'main' | 'worker' | 'title') => learningConditions({ ...config, role });
+  const keys = [learningConditions(config),actor('main'),actor('worker'),actor('title')];
+  expect(new Set(keys).size).toBe(4);
+  expect(keys.every(key=>key?.length===64)).toBe(true);
+  expect(actor('worker')).toBe(actor('worker'));
+});
+
 it('retains counts and times through arbitrary SSE splits without recording content or confusing headers with output', () => {
   for (const size of [1,3,9,64,1024]) {
     let now = 1;
