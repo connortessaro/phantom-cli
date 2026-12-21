@@ -75,11 +75,17 @@ export const COMMANDS: readonly CommandDefinition[] = [
     help: '  resume                            resume paused routing' },
   {
     name: 'task', handler: input => taskCommand(input, launchAgent), skipTelemetry: true,
-    flags: { kind: 'checked', names: ['max-usd', 'max-requests', 'timeout-seconds', 'protect-check', 'contract', 'retry-on-failure'] },
+    flags: { kind: 'checked', names: ['max-usd', 'max-requests', 'timeout-seconds', 'protect-check', 'contract', 'retry-on-failure', 'check-only', 'check-first'] },
     help: `  phantom task "<goal>" [--max-usd AMOUNT] [--max-requests N] [--timeout-seconds N] [--json]
     [--protect-check FILE] [-- program args...]
-  phantom task --contract FILE [--retry-on-failure] [--max-usd AMOUNT]
+  phantom task --contract FILE --check-only [--timeout-seconds N] [--json]
+  phantom task --contract FILE [--check-first] [--retry-on-failure] [--max-usd AMOUNT]
     [--max-requests N] [--timeout-seconds N] [--json]
+  Use --check-only to run trusted checks without starting a model.
+  Use --check-first for repairs to existing files. OpenCode starts only
+  after a confirmed failure with no unknown results. It sees which criteria
+  passed and failed. Checks share the deadline. A pass on current files
+  earns no model credit.
   Use --max-usd 10 to cap routed model calls at published list prices.
   Supports direct OpenAI text calls to GPT-5.4 mini (2026-03-17) and
   GPT-5.4 (2026-03-05). With a cap, PHANTOM uses those snapshots and
@@ -104,7 +110,11 @@ export const COMMANDS: readonly CommandDefinition[] = [
   Example   "failureHints":{"1":"Check whether express shipping stayed paid."}
   Only the matching hint goes to the model on retry. Keep hints free of
   secrets. PHANTOM leaves check output out of the retry prompt.
-  Other exits are unknown. Use short, non-sensitive check IDs in receipts.
+  Other exits are unknown. You can name blockers on a check with
+  "blockers":{"2":"dependency","3":{"question":"Should delivery be free?"}}
+  Choose dependency, permission, flaky, output-limit, unavailable or a
+  short question. Questions appear locally. JSON includes only the reason.
+  Keep check IDs short and non-sensitive.
   Run one OpenCode task in this folder, then run your optional trusted check.
   The check runs directly with your permissions on the edited files.
   Add --protect-check FILE before -- for each file you expect to stay unchanged.
