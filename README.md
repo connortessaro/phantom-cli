@@ -90,9 +90,11 @@ In the Codex 0.179.0 terminal, `/btw` starts a separate routing history for each
 
 **Main** includes requests the client sends on the main channel without a separate role marker. In Claude Code 2.1.353 that can include side questions and compaction. In Pi 1.7.0 without extra extensions, `/btw` reached the model as ordinary prompt text.
 
-With **Balanced** and local logging on, PHANTOM can favor Frontier sooner after repeated failed checks. It looks for a test, build, type check or lint command with a clear exit code and a rerun of the same command after Standard responds. It takes one result per kind of check per run. If at least three and at least 60% of the last eight observed Standard retries failed in the last 30 days, PHANTOM requests **More** for that kind of failure. Your saved preset stays the same. Clients that omit the command or exit code may provide no usable evidence.
+With **Balanced** and local logging on, an approved project can favor Frontier sooner after repeated failed checks. PHANTOM looks for the same test, build, type check or lint command before and after Standard responds. For this signal it counts exit 0 as a pass and exit 1 as a failure. It skips other exits, missing client versions and results it cannot match to a call. A failed command can have many causes. It tells you little about who caused the failure.
 
-The local learning file stores only the check category, time and whether the retry failed. It keeps up to 128 results per project and routing configuration. Set `PHANTOM_LEARNING=0` before launching an agent to skip reading and writing this file. Turning off the local request log also disables learning on subsequent launches.
+PHANTOM keeps one result per kind of check per run. It compares up to eight recent retries over 30 days under matching conditions, including the client, version, model and available tools. If at least three retries failed and they account for at least 60% of those observations, PHANTOM requests **More** for that kind of failure. Your saved preset stays the same. Older records without a client label remain visible and inactive.
+
+Run `phantom learning` to inspect each group. The local file keeps up to 128 results per project, including the agent, check category, time, result, correction status, local ID and settings fingerprints. It omits commands and their output. Use `phantom learning off` to pause learning for this project or set `PHANTOM_LEARNING=0` for a single launch. Turning off the local request log also disables learning on subsequent launches.
 
 ## Review an OpenCode result
 

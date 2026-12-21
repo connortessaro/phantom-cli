@@ -47,11 +47,12 @@ export async function learningCommand({ argv, env, table, io }: CommandInput) {
     reason ?? 'Eligible on the next launch  ·  ' + eligibleAgents.join(', '),
     'Repeated checks after Standard  ·  Last 30 days  ·  Current model settings',
     ...state.groups.flatMap(group => Object.entries(group.categories).filter(([, category]) => category.recent).map(([name, category]) =>
-      '  ' + (group.conditions ?? 'Older history') + '  ·  ' + name + '  ' + category.failedAgain + '/' + category.recent + ' failed again' +
-      (!group.conditions || reason ? '  ·  inactive' : category.favorsFrontier ? '  ·  favors Frontier' : ''))),
+      '  ' + (group.agent ?? 'Older history') + (group.conditions ? '  ' + group.conditions : '') + '  ·  ' + name +
+      '  ' + category.failedAgain + '/' + category.recent + ' failed again' +
+      (!group.agent || !group.conditions || reason ? '  ·  inactive' : category.favorsFrontier ? '  ·  favors Frontier' : ''))),
     ...(state.observations.length ? [
-      '  ID                Check  ·  Result  ·  Age',
-      ...state.observations.map(row => '  ' + row.id + '  ' + row.category + '  ·  ' + row.result +
+      '  ID                Agent  ·  Check  ·  Result  ·  Age  ·  Settings',
+      ...state.observations.map(row => '  ' + row.id + '  ' + (row.agent ?? 'older') + '  ·  ' + row.category + '  ·  ' + row.result +
         (row.corrected ? ' (corrected)' : '') + '  ·  ' + age(row.ageSeconds) + (row.conditions ? '  ·  ' + row.conditions : '')),
       'Use phantom learning --help to correct a result or reset this project.',
     ] : ['No repeated checks recorded for these settings.']),

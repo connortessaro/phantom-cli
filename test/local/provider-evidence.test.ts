@@ -54,6 +54,7 @@ it('separates inference route, model, effort, tools, agent and version without e
   expect(conditions({...config,body:{reasoning:{effort:'low'}}})).toBe(conditions({...config,body:{reasoning_effort:'low'}}));
   expect(conditions({...config,body:{reasoning_effort:'low',reasoning:{effort:'high'}}})).toBeNull();
   expect(learningConditions(config)).toBe(base);
+  expect(learningConditions({...config,agentVersion:undefined})).toBeNull();
   expect(learningConditions({...config,provider:'openrouter',endpoint:'https://openrouter.ai/api/v1/chat/completions'})).toBeNull();
   expect(agentVersion('opencode','opencode/2.5.1 private')).toBe('2.5.1');
   expect(agentVersion('opencode','opencode/latest/2.5.1')).toBe('2.5.1');

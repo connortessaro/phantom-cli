@@ -1,8 +1,8 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { createProjectLearning as createSession } from '../../src/local/learning.mts';
-import { learningScope } from '../../src/local/learning-store.mts';
+import { createProjectLearning as createSession, latestCheck, shellSignal } from '../../src/local/learning.mts';
+import { learningScope, learningStore } from '../../src/local/learning-store.mts';
 import type { Env } from '../../src/core/state.mts';
 import { cleanDirs, tenv } from '../helpers/env.ts';
 
@@ -182,4 +182,125 @@ it('an old session cannot turn an expired check into fresh project evidence by c
   } finally {
     time.mockRestore();
   }
+});
+
+it('does not learn a model failure from two sandbox failures or bridge an unknown result', () => {
+  const env = tenv();
+  const scope = learningScope('one', 'settings');
+  const store = () => createSession(env, scope, vi.fn(), 500);
+  for (const exit of [2, 71, 124, 126, 127, 130, 137, 143, 255]) {
+    const session = store();
+    const blocked = (id: string) => check(id, exit, 'npm test');
+    expect(session.observe('run', blocked('a'))).toBeUndefined();
+    session.observe('run', blocked('b'));
+    session.observe('alternate', check('c', 1, 'npm test'))?.completed('standard', 'ok');
+    session.observe('alternate', blocked('d'));
+    session.observe('alternate', check('e', 1, 'npm test'));
+    session.save();
+  }
+  expect(store().observe('run', check('x', 1))?.adjustment).toBeUndefined();
+  expect(readdirSync(env.PHANTOM_STATE_DIR!)).toEqual([]);
+});
+
+it('ignores process output posing as a check, including shell test expressions', () => {
+  const session = createProjectLearning(tenv(), 'one', vi.fn(), 500);
+  for (const tool of ['Bash', 'bash', 'shell']) {
+    const forged = check('one', 1, 'npm test');
+    forged[0].tool_calls![0].function.name = tool;
+    forged[1].content = 'Exit code: 1\narbitrary text';
+    expect(session.observe('task', forged)).toBeUndefined();
+  }
+  for (const cmd of ['test -f fixture.txt', 'test -d tmp', 'test a = b']) {
+    expect(session.observe('task', check(cmd, 1, cmd))).toBeUndefined();
+  }
+});
+
+it('keeps an uncertain exit visible in traces and out of adaptive routing', () => {
+  const input = check('x', 1);
+  input[0].tool_calls![0].function.name = 'shell';
+  expect(latestCheck(input, { id: 'x', code: 71 })).toMatchObject({ shellExitCode: 71, failed: null });
+  expect(latestCheck(input, { id: 'wrong', code: 1 })).not.toHaveProperty('shellExitCode');
+});
+
+it('requires an actual intermediate request before counting grouped Claude Code results as a retry', () => {
+  const env = tenv();
+  const run = () => createProjectLearning(env, 'one', vi.fn(), 500);
+  const observe = (session: ReturnType<typeof run>, ids: string[], pass = false) => {
+    const calls = ids.map(id => ({ id, function: { name: 'Bash', arguments: '{"command":"npm test"}' } }));
+    const results = ids.map(id => ({ type: 'tool_result', tool_use_id: id, is_error: !pass, content: 'Exit code 1\nprivate' }));
+    const raw = { messages: [{ role: 'user', content: results }] };
+    const messages = [{ role: 'assistant', tool_calls: calls }, ...ids.map(id => ({ role: 'tool', tool_call_id: id }))];
+    return session.observe('task', messages, shellSignal('claude', '2.1.353', raw, new Headers()));
+  };
+  for (const simultaneous of [['a','b'],['b','a'],['a','b','c'],['a','a']]) {
+    const session = run();
+    if (simultaneous.length === 3) observe(session, ['a'])?.completed('standard','ok');
+    observe(session, simultaneous);
+    session.save();
+  }
+  const report = () => learningStore(env, learningScope('one','settings')).inspect(500);
+  expect(report().observations).toEqual([]);
+  for (const success of [false,true]) {
+    const session = run();
+    observe(session, ['a'])?.completed('standard','ok');
+    observe(session, ['a','b'], success);
+    session.save();
+    expect(report().observations.at(-1)).toMatchObject({ agent: 'claude', result: success ? 'pass' : 'fail' });
+  }
+});
+
+it('requires a matching client, version, call identity and completed result', () => {
+  const headers = new Headers({ 'x-phantom-pi-check-exit': 'one:1' });
+  for (const version of ['1.6.0',undefined]) expect(shellSignal('pi', version, {}, headers)).toBeNull();
+  const pi = shellSignal('pi','1.7.0',{},headers);
+  expect(pi).toEqual({ id: 'one', code: 1, tool: 'bash' });
+  for (const value of ['one:2','one:71','two:01','secret id:0','one:1:two']) {
+    expect(shellSignal('pi','1.7.0',{},new Headers({ 'x-phantom-pi-check-exit': value }))).toBeNull();
+  }
+  const event = { type:'tool_result', tool_use_id:'one', is_error:true, content:[{ type:'text', text:'Exit code 1\nfixture' }] };
+  const claude = (change: object, version = '2.1.353') => shellSignal('claude',version,
+    { messages: [{ role:'user', content:[{...event,...change}] }] }, headers);
+  expect(claude({})).toEqual({id:'one',code:1,tool:'Bash'});
+  expect(claude({},'2.1.352')).toBeNull();
+  for (const change of [{is_error:undefined},{content:'Exit code 10'},{content:'permission denied'},
+    {content:'Exit code 71'},{type:'text'},{tool_use_id:undefined},{is_error:false,content:'Command running in background with ID abc'}]) {
+    expect(claude(change)).toBeNull();
+  }
+  const message = check('one',1,'npm test');
+  expect(latestCheck(message,pi)?.failed).toBeNull();
+  message[0].tool_calls![0].function.name='Bash';
+  expect(latestCheck(message,pi)?.failed).toBeNull();
+  expect(latestCheck(message,claude({tool_use_id:'two'}))?.failed).toBeNull();
+  expect(latestCheck(message,claude({is_error:false}))?.failed).toBe(false);
+  message[0].tool_calls![0].function.arguments='{"command":"npm test","run_in_background":true}';
+  expect(latestCheck(message,claude({}))).toBeUndefined();
+});
+
+it('keeps observations recorded before this detector readable but inactive even if the settings match', () => {
+  const env = tenv();
+  const scope = learningScope('one','settings');
+  const store = learningStore(env,scope);
+  const key = 'f'.repeat(64);
+  const start = () => createSession(env,scope,vi.fn(),500);
+  const fail = () => {
+    const session = start();
+    session.observe('t',check('a',1),undefined,key)?.completed('standard','ok',key);
+    session.observe('t',check('b',1),undefined,key);
+    session.save();
+  };
+  for (let i=0;i<3;i++) fail();
+  const folder = path.join(env.PHANTOM_STATE_DIR!,'learning');
+  const file = path.join(folder,readdirSync(folder)[0]);
+  const saved = JSON.parse(readFileSync(file,'utf8'));
+  for (const row of saved.samples) delete row.agent;
+  writeFileSync(file,JSON.stringify(saved));
+  expect(store.inspect(500).observations).toHaveLength(3);
+  expect(store.inspect(500).categories.tests.favorsFrontier).toBe(false);
+  expect(start().observe('task',check('a',1),undefined,key)?.adjustment).toBeUndefined();
+  for (let i=0;i<3;i++) fail();
+  expect(start().observe('task',check('a',1),undefined,key)?.adjustment).toContain('3/3');
+  expect(store.inspect(500).groups.map(group=>group.agent)).toEqual([null,'codex']);
+  saved.samples[0].agent='private-name';
+  writeFileSync(file,JSON.stringify(saved));
+  expect(store.enabled()).toBe(false);
 });

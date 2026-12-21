@@ -1,12 +1,13 @@
 import { createHash, randomBytes } from 'node:crypto';
 import path from 'node:path';
+import type { Agent } from '../agents/command.mts';
 import { loadPrivateRecord, lockPrivateRecord, savePrivateRecord } from '../core/private-record.mts';
 import { stateDir, type Env } from '../core/state.mts';
 
 export const categories = ['tests', 'build', 'types', 'lint'] as const;
 export type Category = typeof categories[number];
 export type LearningScope = { project: string; policy: string };
-type Sample = { id: string; time: number; category: Category; failed: boolean; policy: string; conditions?: string; corrected?: true };
+type Sample = { agent?: Agent; id: string; time: number; category: Category; failed: boolean; policy: string; conditions?: string; corrected?: true };
 type State = { version: 1; revision: string; enabled: boolean; imported: string[] | null; samples: Sample[] };
 type Result = 'pass' | 'fail';
 export type LearningChange = { action: 'on' | 'off' | 'reset' }
@@ -22,7 +23,7 @@ export function learningScope(project: string, fingerprint: string): LearningSco
 }
 
 function validSample(row: Sample) {
-  return row && categories.includes(row.category) && typeof row.failed === 'boolean'
+  return row && (row.agent === undefined || ['opencode', 'claude', 'codex', 'pi'].includes(row.agent)) && categories.includes(row.category) && typeof row.failed === 'boolean'
     && Number.isSafeInteger(row.time) && row.time >= 0;
 }
 
@@ -39,7 +40,7 @@ function readState(file: string, now: number): State {
     new Set(state.samples.map(s => s.id)).size !== state.samples.length) throw Error();
   const { version, revision, enabled, imported } = state;
   return { version, revision, enabled, imported, samples: state.samples.filter(s => s.time >= now - lifetime).map(
-    ({ time, policy, id, category, corrected, failed, conditions }) => ({ time, policy, id, category, corrected, failed, conditions })) };
+    ({ time, policy, id, category, corrected, failed, conditions, agent }) => ({ time, policy, id, category, corrected, failed, conditions, agent })) };
 }
 
 function includeLegacy(folder: string, state: State, policy: string, now: number) {
@@ -65,7 +66,7 @@ function current(state: State, scope: LearningScope, now: number) {
 export function repeatedChecks(samples: readonly Sample[], category: Category, now: number) {
   const recent = samples.filter(s => s.category === category && s.time >= now - lifetime && s.time <= now).slice(-8);
   const failedAgain = recent.filter(s => s.failed).length;
-  const comparable = recent.every(row => row.conditions === recent[0].conditions);
+  const comparable = recent.every(row => row.agent && row.agent === recent[0].agent && row.conditions === recent[0].conditions);
   return { recent: recent.length, failedAgain, favorsFrontier: comparable && failedAgain >= 3 && failedAgain * 5 >= recent.length * 3 };
 }
 
@@ -104,12 +105,12 @@ export function learningStore(env: Env, scope: LearningScope) {
       const state = projectState(now);
       return state.enabled && state.revision === revision;
     },
-    save(revision: string, results: ReadonlyMap<Category, Pick<Sample, 'time' | 'failed' | 'conditions'>>, now: number) {
+    save(revision: string, results: ReadonlyMap<Category, Pick<Sample, 'time' | 'failed' | 'conditions'> & { agent: Agent }>, now: number) {
       change(now, state => {
         if (!state.enabled || state.revision !== revision) return false;
-        for (const [category, { time, failed, conditions }] of results) {
+        for (const [category, { agent, time, failed, conditions }] of results) {
           if (conditions !== undefined && !hashPattern.test(conditions)) throw Error();
-          if (time <= now && time >= now - lifetime) state.samples.push({ id: randomId(), policy, time, category, failed, conditions });
+          if (time <= now && time >= now - lifetime) state.samples.push({ id: randomId(), policy, time, category, failed, conditions, agent });
         }
         state.samples = state.samples.sort((a, b) => a.time - b.time).slice(-128);
         return true;
@@ -143,14 +144,16 @@ export function learningStore(env: Env, scope: LearningScope) {
     inspect(now: number) {
       const state = read(now);
       const samples = current(state, scope, now);
+      const groups = Map.groupBy(samples, row => JSON.stringify([row.agent, row.conditions]));
       const summarize = (rows: Sample[]) => Object.fromEntries(categories.map(category => [category, repeatedChecks(rows, category, now)]));
       return {
         enabled: state.enabled, scope: project.slice(0, 12), policy: policy.slice(0, 12),
         categories: summarize(samples),
-        groups: [...new Set(samples.map(row => row.conditions))].map(key => ({
-          conditions: key?.slice(0, 12) ?? null, categories: summarize(samples.filter(row => row.conditions === key)),
+        groups: Array.from(groups.values(), rows => ({
+          agent: rows[0].agent ?? null, conditions: rows[0].conditions?.slice(0, 12) ?? null, categories: summarize(rows),
         })),
-        observations: samples.map(({ id, time, category, failed, corrected, conditions }) => ({
+        observations: samples.map(({ id, time, category, failed, corrected, conditions, agent }) => ({
+          ...(agent && { agent }),
           ...(conditions && { conditions: conditions.slice(0, 12) }),
           id, ageSeconds: Math.floor((now - time) / 1000), category, result: failed ? 'fail' : 'pass', corrected: Boolean(corrected),
         })),

@@ -22,7 +22,7 @@ import { MAX_WAIT_MS, pause, retryAfterMs } from './retry-after.mts';
 import { isUsageLimit, limitReply } from './limits.mts';
 import { KEY_FIX, keyRefusedNote, problemNotice, statusLine, type KeyRefusal } from './status-line.mts';
 import { auxiliaryKind, createWorkerResolver, openCodeCheckExit, openCodeRequestKind, requestOrigin, type RequestKind, type WorkerName } from './agent-headers.mts';
-import type { createProjectLearning } from './learning.mts';
+import { shellSignal, type createProjectLearning } from './learning.mts';
 import type { trackSession } from '../bridge/live.mts';
 import type { TraceInput } from './traces.mts';
 
@@ -392,7 +392,8 @@ export async function startLocalServer(opts: LocalServerOptions): Promise<LocalS
       return { agent: opts.agent, agentVersion: version, role: origin?.role, model, provider, endpoint, body };
     };
     const learning = (!kind || kind === 'primary') && (worker === 'Main' || (worker !== 'Helpers' && independent))
-      ? opts.learning?.observe(convo, body.messages, check, learningConditions(executionSettings(config.tiers.standard, body)))
+      ? opts.learning?.observe(convo, body.messages, shellSignal(opts.agent, version, agentBody, headers, check),
+        learningConditions(executionSettings(config.tiers.standard, body)))
       : undefined;
     const adjustment = learning?.adjustment;
     const sensitivity = adjustment ? 'conservative' : config.sensitivity;

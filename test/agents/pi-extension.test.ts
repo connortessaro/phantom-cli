@@ -131,3 +131,26 @@ describe("phantom pi's extension: what pi shows while phantom answers", () => {
     expect(ui.notify).not.toHaveBeenCalled();
   });
 });
+
+it('binds Pi shell exits to the last tool and clears them on an unrelated call, failure or new task', async () => {
+  const { handlers } = await loadExtension();
+  const headers: Record<string, string> = { 'x-phantom-pi-process': 'main' };
+  const label = 'x-phantom-pi-check-exit';
+  function signal(event: object, provider = 'phantom') {
+    handlers.tool_result({ toolName: 'bash', toolCallId: 'call-id', ...event }, {});
+    handlers.before_provider_headers({ headers }, { model: { provider } });
+    return headers[label];
+  }
+  const failure = { isError: true, content: [{ type: 'text', text: 'private input\nCommand exited with code 1' }] };
+  expect(signal(failure, 'other')).toBeUndefined();
+  expect(signal(failure)).toBe('call-id:1');
+  expect(signal({ ...failure, isError: false })).toBe('call-id:0');
+  expect(signal({ ...failure, toolCallId: 'bad value' })).toBeUndefined();
+  expect(signal({ ...failure, content: [{ type: 'text', text: 'Command exited with code 71' }] })).toBeUndefined();
+  expect(signal({ ...failure, content: [{ type: 'text', text: 'Command exited with code 1\nother' }] })).toBeUndefined();
+  expect(signal({ ...failure, toolName: 'read' })).toBeUndefined();
+  expect(signal(failure)).toBe('call-id:1');
+  handlers.agent_start({}, {});
+  handlers.before_provider_headers({ headers }, { model: { provider: 'phantom' } });
+  expect(headers[label]).toBeUndefined();
+});

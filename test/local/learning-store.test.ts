@@ -10,7 +10,7 @@ afterEach(cleanDirs);
 const day = 86400000;
 const now = day * 40;
 const digest = (s: string) => createHash('sha256').update(s).digest('hex');
-const failures = new Map<Category, { time: number; failed: boolean }>([['tests', { time: now, failed: true }]]);
+const failures = new Map<Category, { agent: 'opencode'; time: number; failed: boolean }>([['tests', { agent: 'opencode', time: now, failed: true }]]);
 
 function stores() {
   const env = tenv();
@@ -49,10 +49,10 @@ it('imports each legacy file once, without private text, and never imports a pre
 it('keeps a bounded rolling history and counts exactly the last eight unexpired results per category', () => {
   const { store } = stores();
   const { revision } = store.session(now);
-  for (let i = 0; i < 132; i++) store.save(revision, new Map([['tests', { time: now + i, failed: i < 129 }]]), now + i);
+  for (let i = 0; i < 132; i++) store.save(revision, new Map([['tests', { agent: 'opencode', time: now + i, failed: i < 129 }]]), now + i);
   expect(store.inspect(now + 131).observations).toHaveLength(128);
   expect(store.inspect(now + 131).categories.tests).toEqual({ recent: 8, failedAgain: 5, favorsFrontier: true });
-  store.save(revision, new Map([['tests', { time: now + 132, failed: false }]]), now + 132);
+  store.save(revision, new Map([['tests', { agent: 'opencode', time: now + 132, failed: false }]]), now + 132);
   const before = store.inspect(now + 132);
   store.save(revision, failures, now + 132);
   expect(store.inspect(now + 132)).toEqual(before);

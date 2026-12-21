@@ -488,7 +488,8 @@ describe('local/server: where each request goes', () => {
     await start(CONFIG, { agent: 'pi', picker: phantomPicker({ askForTier, warn: () => {} }), learning: { observe, save: () => {} } });
     for (const [phase,version] of [['','1.7.0'],['compaction','1.7.0'],['compaction','1.7.0'],['private-phase','1.7.0'],['compaction','1.8.0'],['','1.7.0']]) {
       const response = await chat(simple, {
-        'user-agent': 'pi/' + version, 'x-phantom-pi-process': 'main', ...(phase && { 'x-phantom-pi-phase': phase }),
+        'user-agent': 'pi/' + version, 'x-phantom-pi-process': 'main', 'x-phantom-pi-check-exit': 'private-tool:1',
+        ...(phase && { 'x-phantom-pi-phase': phase }),
       });
       expect(response.status).toBe(200);
       await response.text();
@@ -502,6 +503,8 @@ describe('local/server: where each request goes', () => {
     expect(askForTier).toHaveBeenCalledTimes(4);
     expect(JSON.stringify(records)).not.toContain('private-phase');
     expect(zai.seen.every(r => !('x-phantom-pi-phase' in r.headers))).toBe(true);
+    expect(zai.seen.every(r => !('x-phantom-pi-check-exit' in r.headers))).toBe(true);
+    expect(JSON.stringify(records)).not.toContain('private-tool');
   });
 
   it('separates two Codex side threads with identical messages from titles, compaction and the main turn', async () => {

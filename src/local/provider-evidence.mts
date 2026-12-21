@@ -25,6 +25,7 @@ function route({ provider, endpoint }: Settings): Route {
 }
 
 export function learningConditions(settings: Settings) {
+  if (!settings.agentVersion) return null;
   const { via, upstream } = route(settings);
   return upstream || via === 'local' ? conditions(settings) : null;
 }
