@@ -126,7 +126,7 @@ it('binds learning consent to the project review and keeps worker-only approvals
   expect(reviewConnection(plansEnv({}, { ...PLANS, sensitivity: 'strict' }), 'codex', true).adaptiveChecks).toBe(false);
 });
 
-it.each(['opencode', 'claude'] as const)('records approval for %s workers when a project is reviewed again', (agent) => {
+it.each(['opencode', 'claude', 'pi'] as const)('records approval for %s workers when a project is reviewed again', (agent) => {
   const env = plansEnv();
   const review = reviewConnection(env, agent, true);
   approveConnection(env, review);
@@ -158,10 +158,10 @@ it.each(['pi', 'codex', 'opencode', 'claude', '--project'])('discloses only the 
   const preview = await cli(['connect', selection, '--json'], env);
   expect(preview.json()).toMatchObject({
     approved: false, route_codex_workers: covered('codex'), route_opencode_workers: covered('opencode'),
-    route_claude_workers: covered('claude'),
+    route_claude_workers: covered('claude'), route_pi_workers: covered('pi'),
   });
   const text = (await cli(['connect', selection, '--table'], env)).out;
   expect(text.includes('Claude Code')).toBe(covered('claude'));
-  expect(text.includes('Parallel calls')).toBe(selection !== 'pi');
+  expect(text).toContain('Parallel calls');
   expect(folderConnections(env).approvedHere).toEqual([]);
 });

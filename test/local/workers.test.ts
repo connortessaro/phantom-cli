@@ -54,6 +54,37 @@ it('scopes Claude Code workers to an approved launch, session, version and worke
   expect(createWorkerResolver({ agent: 'claude' })(worker(), '2.1.353')).toBe('Helpers');
 });
 
+it('keeps identical Pi tasks independent only with approved, unambiguous worker metadata', async () => {
+  const header = 'x-phantom-pi-process';
+  const worker = (id: string) => new Headers({ [header]: id });
+  const first = worker('01234567-890a-4bcd-9876-543210fedcba');
+  const second = worker('01234567-890a-4bcd-9876-543210fedcbb');
+  const identify = createWorkerResolver({ agent: 'pi', independent: true });
+  const version = '1.7.0';
+  expect(identify(new Headers(), version)).toBe('Helpers');
+  expect(identify(worker('main'), version)).toBe('Main');
+  expect(createWorkerResolver({ agent: 'pi' })(worker('main'), version)).toBe('Main');
+  expect(identify(new Headers({[header]:'main','x-opencode-parent-session-id':'root'}), version)).toBe('Helpers');
+  expect(identify(first, version)).toBe('Agent 1');
+  expect(identify(second, version)).toBe('Agent 2');
+  expect(identify(first, version)).toBe('Agent 1');
+  expect(identify(first, '1.7.1')).toBe('Helpers');
+  expect(createWorkerResolver({ agent: 'pi' })(first, version)).toBe('Helpers');
+  expect(createWorkerResolver({ agent: 'opencode', independent: true })(first, version)).toBe('Helpers');
+  for (const id of ['', 'unknown', '01234567-890a-1bcd-9876-543210fedcbb', 'raw-private-data']) {
+    expect(identify(worker(id), version)).toBe('Helpers');
+  }
+  const mixed = new Headers(first);
+  mixed.set('x-claude-code-agent-id', 'a1234567890abcdef');
+  expect(identify(mixed, version)).toBe('Helpers');
+  const askForTier = vi.fn(async () => ({ tier: 'frontier' as const, reason: 'fixture', heldRequests: 2 }));
+  const pick = phantomPicker({ askForTier, warn: vi.fn() });
+  const send = (headers: Headers, history = messages) => pick(headers, history, { worker: identify(headers, version), independent: true });
+  await Promise.all([send(first), send(second), send(first), send(worker('main'))]);
+  await send(first, [...messages, { role: 'assistant', content: 'changed' }]);
+  expect(askForTier.mock.calls.map((args: unknown[]) => [args[1], args[3]])).toEqual([[null, 0], [null, 0], [null, 0], [null, 2]]);
+});
+
 it('isolates holds across identical prompts and coalesces simultaneous decisions for the same step', async () => {
   const askForTier = vi.fn(async () => ({ tier: 'frontier' as const, reason: 'router:dimensions', heldRequests: 2 }));
   const pick = phantomPicker({ askForTier, warn: vi.fn() });

@@ -101,7 +101,7 @@ const accounts = () =>
     if (url.startsWith('https://ai-gateway.vercel.sh/') && body.model === 'anthropic/claude-sonnet-5.5') return json({ error: { message: 'busy' } }, 503);
     return json({ id: 'c1', choices: [{ message: { role: 'assistant', content: 'ok' } }], usage: { prompt_tokens: 7, completion_tokens: 2 } });
   });
-const providerIn = (file: string) => JSON.parse(readFileSync(file, 'utf8').match(/registerProvider\('phantom', (.*)\);/)![1]);
+const providerIn = (file: string) => JSON.parse(readFileSync(file, 'utf8').match(/const provider = (.*);/)![1]);
 
 describe('agents/command', () => {
   it('with no local.json, each agent stops before it starts and names phantom settings, at a terminal too', async () => {
@@ -651,7 +651,7 @@ describe('agents/command', () => {
       agent.behave = async ({ args, env }) => {
         const provider = providerIn(args[1]);
         for (let i = 0; i < 2; i++) {
-          await (await realFetch(`${provider.baseUrl}/chat/completions`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${env.PHANTOM_AGENT_TOKEN}` }, body: JSON.stringify(BODY) })).text();
+          await (await realFetch(`${provider.baseUrl}/chat/completions`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-phantom-pi-process': 'main', authorization: `Bearer ${env.PHANTOM_AGENT_TOKEN}` }, body: JSON.stringify(BODY) })).text();
         }
         whileRunning = stderr.join('');
         return 0;
@@ -694,7 +694,7 @@ describe('agents/command', () => {
       const stderr: string[] = [];
       agent.behave = async ({ args, env }) => {
         const provider = providerIn(args[1]);
-        await (await realFetch(`${provider.baseUrl}/chat/completions`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${env.PHANTOM_AGENT_TOKEN}` }, body: JSON.stringify(BODY) })).text();
+        await (await realFetch(`${provider.baseUrl}/chat/completions`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-phantom-pi-process': 'main', authorization: `Bearer ${env.PHANTOM_AGENT_TOKEN}` }, body: JSON.stringify(BODY) })).text();
         return 0;
       };
       expect(await run(['pi'], e, { stdout: () => {}, stderr: (s) => void stderr.push(s), isTTY: false })).toBe(0);
@@ -715,7 +715,7 @@ describe('agents/command', () => {
         beforeStart = stderr.join('');
         const provider = providerIn(args[1]);
         for (let i = 0; i < 2; i++) {
-          await (await realFetch(`${provider.baseUrl}/chat/completions`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${env.PHANTOM_AGENT_TOKEN}` }, body: JSON.stringify(BODY) })).text();
+          await (await realFetch(`${provider.baseUrl}/chat/completions`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-phantom-pi-process': 'main', authorization: `Bearer ${env.PHANTOM_AGENT_TOKEN}` }, body: JSON.stringify(BODY) })).text();
         }
         whileRunning = stderr.join('');
         return 0;
@@ -745,7 +745,7 @@ describe('agents/command', () => {
         expect(provider.apiKey).toBe('$PHANTOM_AGENT_TOKEN');
         const send = (headers: Record<string, string>) =>
           realFetch(`${provider.baseUrl}/chat/completions`, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(BODY) });
-        const helperThenMain: Record<string, string>[] = [{ 'x-claude-code-agent-id': 'helper-1' }, {}];
+        const helperThenMain: Record<string, string>[] = [{ 'x-phantom-pi-process': 'unknown' }, { 'x-phantom-pi-process': 'main' }];
         for (const headers of helperThenMain) {
           const r = await send({ authorization: `Bearer ${env.PHANTOM_AGENT_TOKEN}`, ...headers });
           statuses.push(r.status);
@@ -1392,7 +1392,7 @@ describe('agents/command', () => {
       let refuseTier = true;
       const send = async ({ args, env }: { args: string[]; env: Record<string, string | undefined> }) => {
         const provider = providerIn(args[1]);
-        await (await realFetch(`${provider.baseUrl}/chat/completions`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${env.PHANTOM_AGENT_TOKEN}` }, body: JSON.stringify(BODY) })).text();
+        await (await realFetch(`${provider.baseUrl}/chat/completions`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-phantom-pi-process': 'main', authorization: `Bearer ${env.PHANTOM_AGENT_TOKEN}` }, body: JSON.stringify(BODY) })).text();
         return 0;
       };
       upstream.mockImplementation(async (url: string | URL, init: RequestInit = {}) => {

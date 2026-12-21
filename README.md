@@ -69,9 +69,18 @@ Press `o` on Home or run `phantom off` to block new routed requests across all p
 
 ## Workers and project learning
 
-When you approve worker routing, Claude Code, Codex and OpenCode workers can use either model. PHANTOM sends their message history and tool results to the same routing service as the parent. Each worker keeps its own routing history. Parallel calls can increase usage on your accounts.
+When you approve worker routing, Claude Code, Codex, OpenCode and Pi workers can use either model. PHANTOM sends their message history and tool results to the same routing service as the parent. Each worker keeps its own routing history. Parallel calls can increase usage on your accounts.
 
-PHANTOM recognizes up to 64 workers per run. We tested Claude Code 2.1.353, Codex CLI 0.179.0 and OpenCode 2.5.1. Claude Code and Codex need those specific versions. OpenCode needs distinct parent and child session IDs. PHANTOM groups unrecognized worker IDs under **Helpers** and starts them on Standard. If a client omits all worker metadata, PHANTOM sees an ordinary request.
+PHANTOM recognizes up to 64 workers per run. It groups other identified helpers under **Helpers** and starts them on Standard.
+
+| Agent tested | How PHANTOM distinguishes workers |
+| --- | --- |
+| Claude Code 2.1.353 | The session and worker IDs on delegated requests |
+| Codex CLI 0.179.0 | The child thread ID and matching parent and session metadata |
+| OpenCode 2.5.1 | Distinct parent and child session IDs |
+| Pi 1.7.0 | A separate Pi process that inherits the launch environment and loads the same PHANTOM provider extension |
+
+Claude Code, Codex and Pi need the listed versions for independent worker routing. Pi requests without a process label go to **Helpers**. Other clients that omit all worker metadata look like ordinary requests. A Pi extension that calls a separate provider directly sends no request to PHANTOM.
 
 Run `phantom status --local` to see which connections need a worker review. Older approvals keep routing the main conversation. Review the project with `phantom connect --project` to enable the new workers.
 

@@ -20,6 +20,7 @@ import type { RequestRecord } from '../local/request-log.mts';
 import { fixCommand } from '../local/keys.mts';
 import { shown } from '../local/redact.mts';
 import { LOCAL_MODEL } from '../local/server.mts';
+import { piWorkerId } from '../local/agent-headers.mts';
 import { codexLocalModelCatalog } from './codex-catalog.mts';
 import { routingBlock } from '../bridge/mode.mts';
 import { trackSession } from '../bridge/live.mts';
@@ -272,7 +273,7 @@ export const AGENTS: Record<Agent, AgentSpec> = {
       const rest = joins ? withoutModels(args) : args;
       return {
         args: ['-e', file, ...models, ...(hasModel(args) ? [] : ['--provider', 'phantom', '--model', start]), ...rest],
-        env: { ...withoutKeys(env), PHANTOM_AGENT_TOKEN: token },
+        env: { ...withoutKeys(env), PHANTOM_AGENT_TOKEN: token, PHANTOM_PI_PROCESS: 'launch' },
         ...(comma ? { warning: `phantom: pi's model pattern ${comma} has a comma, which --models can't carry, so phantom/${start} isn't in pi's model scope this run (Ctrl+P and /scoped-models won't offer it).` } : {}),
       };
     },
@@ -383,8 +384,20 @@ const NOTICE_REPEAT_MS = 10 * 60 * 1000;
 
 function piExtension(provider: object): string {
   return [
+    "import { randomUUID } from 'node:crypto';",
     'export default function (pi) {',
-    `  pi.registerProvider('phantom', ${JSON.stringify(provider)});`,
+    `  const provider = ${JSON.stringify(provider)};`,
+    "  const inherited = process.env.PHANTOM_PI_PROCESS;",
+    "  const [owner, role, extra] = (inherited ?? '').split(':');",
+    "  const here = String(process.pid);",
+    "  let identity = 'unknown';",
+    "  if (inherited === 'launch') identity = 'main';",
+    `  else if (extra === undefined && /^\\d+$/.test(owner) && (role === 'main' || ${piWorkerId}.test(role))) {`,
+    '    identity = here === owner ? role : randomUUID();',
+    '  }',
+    "  process.env.PHANTOM_PI_PROCESS = here + ':' + identity;",
+    "  provider.headers = { 'x-phantom-pi-process': identity };",
+    "  pi.registerProvider('phantom', provider);",
     '  const shownAt = new Map();',
     "  pi.on('after_provider_response', (event, ctx) => {",
     "    const status = event.headers['x-phantom-local-status'];",

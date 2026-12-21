@@ -61,7 +61,7 @@ function approvalFor(env: Env, agent: Agent, project: string) {
 }
 
 function workerMarker(agent: Agent) {
-  return agent === 'opencode' || agent === 'claude' ? agent + '-workers-v1' : null;
+  return agent === 'codex' ? null : agent + '-workers-v1';
 }
 
 function reviewedWorkers(agent: Agent, approval: string) {
@@ -245,9 +245,7 @@ export async function connectionCommand(input: CommandInput): Promise<number> {
     ...(connection.recommended ? ['  Save these models as your defaults.'] : []),
     '  PHANTOM sends message history and tool results, including workers, to',
     '  ' + connection.routingOrigin + ' for routing. Both tiers may incur charges.',
-    ...(shared || agent !== 'pi' ? [
-      '  ' + (shared ? 'Claude Code, Codex and OpenCode' : subject) + ' workers can use either tier. Parallel calls can cost more.',
-    ] : []),
+    '  ' + (shared ? 'Claude Code, Codex, OpenCode and Pi' : subject) + ' workers can use either tier. Parallel calls can cost more.',
     ...(connection.adaptiveChecks ? ['  Balanced learns locally from failed checks and may use Frontier sooner.'] : []),
     '  ' + (connection.improveAiModel ? p.yellow('Improve AI model is on. Check trace sharing in phantom settings.') : 'Improve AI model is off.'),
     '',
@@ -270,6 +268,7 @@ export async function connectionCommand(input: CommandInput): Promise<number> {
       route_codex_workers: shared || agent === 'codex',
       route_claude_workers: shared || agent === 'claude',
       route_opencode_workers: shared || agent === 'opencode',
+      route_pi_workers: shared || agent === 'pi',
       adaptive_checks: connection.adaptiveChecks,
       sensitivity: connection.sensitivity,
       improve_ai_model: connection.improveAiModel,
@@ -360,7 +359,7 @@ export async function shellCommand(input: CommandInput): Promise<number> {
     if (io.isTTY) startMenu(env, io.stderr);
     const mode = approval.split(':')[1];
     const adaptive = mode === 'adaptive-v1';
-    const workers = agent !== 'pi' && (adaptive || mode === 'workers-v1') && reviewedWorkers(agent, approval);
+    const workers = (adaptive || mode === 'workers-v1') && reviewedWorkers(agent, approval);
     return await routeOnThisComputer(agent, args, input, session, {
       ...session, project: realpathSync(process.cwd()), verify,
       codexVersion: version,

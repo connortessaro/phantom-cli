@@ -262,7 +262,7 @@ describe('the Agent tab folder connection', () => {
     await w.type({ text: '3' });
     expect(w.frame()).toContain('Start Claude Code');
     expect(w.frame()).toContain('tool results');
-    expect(w.frame()).toContain('Claude, Codex and OpenCode workers may use Frontier.');
+    expect(w.frame()).toContain('Claude, Codex, OpenCode & Pi workers may use Frontier.');
     expect(w.frame()).toContain('Parallel calls');
     expect(w.frame()).toContain('failed checks');
     expect(w.frame()).toContain('[ Approve & start ]');

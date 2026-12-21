@@ -14,6 +14,8 @@ const CODEX_HELPER_KINDS = ['collab_spawn', 'thread_spawn', 'review'];
  * Switchyard's `parse_sub_agent` and `claude_lineage`.
  */
 export function isHelperAgent(headers: Headers): boolean {
+  const pi = headers.get('x-phantom-pi-process');
+  if (pi !== null && pi !== 'main') return true;
   // Claude Code sends this only from helper agents, never from the main agent.
   if (headers.get('x-claude-code-agent-id')?.trim()) return true;
   // OpenCode names the session that started a subagent only on that subagent's requests. Seen from
@@ -84,13 +86,13 @@ function openCodeWorker(headers: Headers): string | null {
   return session && parent && session !== parent ? session : null;
 }
 
+export const piWorkerId = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+
 function claudeWorker(headers: Headers, version?: string): string | null {
   const session = headers.get('x-claude-code-session-id');
   const worker = headers.get('x-claude-code-agent-id');
   if (version !== '2.1.353' || !session || !worker || !/^a[0-9a-f]{16}$/.test(worker)
-    || !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(session)
-    || headers.has('x-opencode-parent-session-id') || headers.has('x-openai-subagent')
-    || headers.has('x-codex-turn-metadata') || headers.has('x-codex-parent-thread-id')) return null;
+    || !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(session)) return null;
   return session + ':' + worker;
 }
 
@@ -99,12 +101,19 @@ type WorkerLaunch = { agent?: Agent; codexVersion?: string; independent?: boolea
 export function createWorkerResolver({ agent, codexVersion, independent, opencode }: WorkerLaunch = {}) {
   const workers = new Map<string, WorkerName>();
   return (headers: Headers, version?: string): WorkerName => {
+    const pi = headers.get('x-phantom-pi-process');
     const claude = headers.has('x-claude-code-agent-id');
-    if (!claude && !isHelperAgent(headers)) return 'Main';
     let thread: string | null = null;
-    if (claude) {
-      if (agent === 'claude' && independent) thread = claudeWorker(headers, version);
-    } else if (agent === 'opencode' || (!agent && opencode)) thread = openCodeWorker(headers);
+    if (agent === 'pi' || claude || pi !== null) {
+      if ((claude && pi !== null) || headers.has('x-opencode-parent-session-id')
+        || headers.has('x-openai-subagent') || headers.has('x-codex-turn-metadata')
+        || headers.has('x-codex-parent-thread-id')) return 'Helpers';
+      if (agent === 'pi' && pi === 'main') return 'Main';
+      if (!independent) return 'Helpers';
+      if (agent === 'claude' && claude) thread = claudeWorker(headers, version);
+      if (agent === 'pi' && pi && version === '1.7.0' && piWorkerId.test(pi)) thread = pi;
+    } else if (!isHelperAgent(headers)) return 'Main';
+    else if (agent === 'opencode' || (!agent && opencode)) thread = openCodeWorker(headers);
     else if (agent === 'codex') thread = codexWorker(headers, codexVersion);
     if (!thread) return 'Helpers';
     const known = workers.get(thread);

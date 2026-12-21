@@ -482,6 +482,26 @@ afterEach(async () => {
 });
 
 describe('local/server: where each request goes', () => {
+  it('keeps unlabeled Pi calls out of parent routing and sends only the selected provider data upstream', async () => {
+    const askForTier = vi.fn(async () => ({ tier: 'frontier' as const, reason: 'router:auto', heldRequests: 2 }));
+    const observe = vi.fn(() => undefined);
+    const worker = '01234567-890a-4bcd-9876-543210fedcba';
+    await start(CONFIG, { agent: 'pi', independent: true, connected: true, picker: phantomPicker({ askForTier, warn: vi.fn() }),
+      learning: { observe, save: vi.fn() } });
+    for (const id of [null, 'unknown', 'main', worker]) {
+      const res = await chat(simple, { 'user-agent': 'pi/1.7.0', ...(id && { 'x-phantom-pi-process': id }) });
+      expect(res.headers.get('x-phantom-local-tier')).toBe(id === null || id === 'unknown' ? 'standard' : 'frontier');
+      await res.text();
+    }
+    expect(askForTier).toHaveBeenCalledTimes(2);
+    expect(observe).toHaveBeenCalledTimes(2);
+    expect(zai.seen).toHaveLength(2);
+    expect(gateway.seen).toHaveLength(2);
+    const external = JSON.stringify([gateway.seen, zai.seen, await saved(), askForTier.mock.calls]);
+    expect(external).not.toContain('x-phantom-pi-process');
+    expect(external).not.toContain(worker);
+  });
+
   it.each([true, false])('routes and learns only from individually identified and approved Claude Code workers (approved %s)', async (independent) => {
     const session = '01234567-890a-4bcd-9876-543210fedcba';
     const first = 'a1234567890abcdef';

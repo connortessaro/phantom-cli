@@ -5,9 +5,10 @@ import { cleanDirs, tmp } from '../helpers/env.ts';
 
 type Handler = (event: unknown, ctx: unknown) => void;
 
-async function loadExtension() {
+async function loadExtension(inherited?: string | null) {
   const home = tmp();
-  const { args } = AGENTS.pi.launch('http://127.0.0.1:1', [], { PATH: '/usr/bin', HOME: home }, tmp(), 'run-token');
+  const { args, env } = AGENTS.pi.launch('http://127.0.0.1:1', [], { PATH: '/usr/bin', HOME: home, PHANTOM_PI_PROCESS: 'old' }, tmp(), 'run-token');
+  vi.stubEnv('PHANTOM_PI_PROCESS', inherited === undefined ? env.PHANTOM_PI_PROCESS : inherited ?? undefined);
   const extension = (await import(pathToFileURL(args[1]).href)).default as (pi: unknown) => void;
   const handlers: Record<string, Handler> = {};
   const registerProvider = vi.fn();
@@ -18,12 +19,33 @@ async function loadExtension() {
   return { handlers, registerProvider, ui, ctx, answer };
 }
 
-afterEach(cleanDirs);
+afterEach(() => {
+  vi.unstubAllEnvs();
+  cleanDirs();
+});
 
 describe("phantom pi's extension: what pi shows while phantom answers", () => {
   it('registers the phantom provider', async () => {
     const { registerProvider } = await loadExtension();
     expect(registerProvider).toHaveBeenCalledWith('phantom', expect.objectContaining({ api: 'openai-completions', apiKey: '$PHANTOM_AGENT_TOKEN' }));
+  });
+
+  it('keeps one opaque worker ID per Pi process through reload and assigns nested processes a new ID', async () => {
+    const provider = async (inherited?: string | null) => (await loadExtension(inherited)).registerProvider.mock.calls[0][1];
+    expect((await provider()).headers).toEqual({ 'x-phantom-pi-process': 'main' });
+    const root = process.env.PHANTOM_PI_PROCESS;
+    expect(root).toBe(process.pid + ':main');
+    expect((await provider(root)).headers).toEqual({ 'x-phantom-pi-process': 'main' });
+    const child = await provider('0:main');
+    const childId = child.headers['x-phantom-pi-process'];
+    expect(childId).toMatch(/^[a-f0-9-]{36}$/);
+    const inherited = process.env.PHANTOM_PI_PROCESS!;
+    expect((await provider(inherited)).headers).toEqual(child.headers);
+    expect((await provider('0:' + childId)).headers).not.toEqual(child.headers);
+    expect((await provider('0:main')).headers).not.toEqual(child.headers);
+    for (const invalid of [null, '0:unknown', '0:private', 'abc:main', '0:main:extra']) {
+      expect((await provider(invalid)).headers).toEqual({ 'x-phantom-pi-process': 'unknown' });
+    }
   });
 
   it("puts each answer's status line in pi's footer", async () => {

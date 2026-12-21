@@ -6,6 +6,13 @@ const codexTurn = (metadata: unknown) => ({ 'x-codex-turn-metadata': JSON.string
 describe('agent headers', () => {
   const helper = (entries: Record<string, string>) => isHelperAgent(new Headers(entries));
 
+  it('treats only an explicit Pi main marker as a parent among Pi requests', () => {
+    expect(helper({ 'x-phantom-pi-process': 'main' })).toBe(false);
+    for (const value of ['unknown', '', '01234567-890a-4bcd-9876-543210fedcba']) {
+      expect(helper({ 'x-phantom-pi-process': value })).toBe(true);
+    }
+  });
+
   describe('isHelperAgent: Claude Code', () => {
     it('reads x-claude-code-agent-id as a helper: Claude Code sends it only from helper agents', () => {
       expect(helper({ 'x-claude-code-session-id': 'session-1', 'x-claude-code-agent-id': 'agent-1' })).toBe(true);
