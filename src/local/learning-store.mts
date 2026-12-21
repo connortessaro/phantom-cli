@@ -6,7 +6,7 @@ import { makePrivateFolder, stateDir, writePrivate, type Env } from '../core/sta
 export const categories = ['tests', 'build', 'types', 'lint'] as const;
 export type Category = typeof categories[number];
 export type LearningScope = { project: string; policy: string };
-type Sample = { id: string; time: number; category: Category; failed: boolean; policy: string; corrected?: true };
+type Sample = { id: string; time: number; category: Category; failed: boolean; policy: string; conditions?: string; corrected?: true };
 type State = { version: 1; revision: string; enabled: boolean; imported: string[] | null; samples: Sample[] };
 type Result = 'pass' | 'fail';
 export type LearningChange = { action: 'on' | 'off' | 'reset' }
@@ -81,11 +81,12 @@ function readState(file: string, now: number): State {
     (state.imported !== null && (!Array.isArray(state.imported) || !state.imported.every(item => typeof item === 'string' && hashPattern.test(item)))) ||
     !Array.isArray(state.samples) || state.samples.length > 128 ||
     !state.samples.every(row => validSample(row) && typeof row.id === 'string' && idPattern.test(row.id)
-      && typeof row.policy === 'string' && hashPattern.test(row.policy) && (row.corrected === undefined || row.corrected === true)) ||
+      && typeof row.policy === 'string' && hashPattern.test(row.policy) && (row.corrected === undefined || row.corrected === true)
+      && (row.conditions === undefined || (typeof row.conditions === 'string' && hashPattern.test(row.conditions)))) ||
     new Set(state.samples.map(s => s.id)).size !== state.samples.length) throw Error();
   const { version, revision, enabled, imported } = state;
   return { version, revision, enabled, imported, samples: state.samples.filter(s => s.time >= now - lifetime).map(
-    ({ time, policy, id, category, corrected, failed }) => ({ time, policy, id, category, corrected, failed })) };
+    ({ time, policy, id, category, corrected, failed, conditions }) => ({ time, policy, id, category, corrected, failed, conditions })) };
 }
 
 function includeLegacy(folder: string, state: State, policy: string, now: number) {
@@ -111,7 +112,8 @@ function current(state: State, scope: LearningScope, now: number) {
 export function repeatedChecks(samples: readonly Sample[], category: Category, now: number) {
   const recent = samples.filter(s => s.category === category && s.time >= now - lifetime && s.time <= now).slice(-8);
   const failedAgain = recent.filter(s => s.failed).length;
-  return { recent: recent.length, failedAgain, favorsFrontier: failedAgain >= 3 && failedAgain * 5 >= recent.length * 3 };
+  const comparable = recent.every(row => row.conditions === recent[0].conditions);
+  return { recent: recent.length, failedAgain, favorsFrontier: comparable && failedAgain >= 3 && failedAgain * 5 >= recent.length * 3 };
 }
 
 export function learningStore(env: Env, scope: LearningScope) {
@@ -154,11 +156,12 @@ export function learningStore(env: Env, scope: LearningScope) {
       const state = projectState(now);
       return state.enabled && state.revision === revision;
     },
-    save(revision: string, results: ReadonlyMap<Category, Pick<Sample, 'time' | 'failed'>>, now: number) {
+    save(revision: string, results: ReadonlyMap<Category, Pick<Sample, 'time' | 'failed' | 'conditions'>>, now: number) {
       change(now, state => {
         if (!state.enabled || state.revision !== revision) return false;
-        for (const [category, { time, failed }] of results) {
-          if (time <= now && time >= now - lifetime) state.samples.push({ id: randomId(), policy, time, category, failed });
+        for (const [category, { time, failed, conditions }] of results) {
+          if (conditions !== undefined && !hashPattern.test(conditions)) throw Error();
+          if (time <= now && time >= now - lifetime) state.samples.push({ id: randomId(), policy, time, category, failed, conditions });
         }
         state.samples = state.samples.sort((a, b) => a.time - b.time).slice(-128);
         return true;
@@ -192,10 +195,15 @@ export function learningStore(env: Env, scope: LearningScope) {
     inspect(now: number) {
       const state = read(now);
       const samples = current(state, scope, now);
+      const summarize = (rows: Sample[]) => Object.fromEntries(categories.map(category => [category, repeatedChecks(rows, category, now)]));
       return {
         enabled: state.enabled, scope: project.slice(0, 12), policy: policy.slice(0, 12),
-        categories: Object.fromEntries(categories.map(category => [category, repeatedChecks(samples, category, now)])),
-        observations: samples.map(({ id, time, category, failed, corrected }) => ({
+        categories: summarize(samples),
+        groups: [...new Set(samples.map(row => row.conditions))].map(key => ({
+          conditions: key?.slice(0, 12) ?? null, categories: summarize(samples.filter(row => row.conditions === key)),
+        })),
+        observations: samples.map(({ id, time, category, failed, corrected, conditions }) => ({
+          ...(conditions && { conditions: conditions.slice(0, 12) }),
           id, ageSeconds: Math.floor((now - time) / 1000), category, result: failed ? 'fail' : 'pass', corrected: Boolean(corrected),
         })),
       };

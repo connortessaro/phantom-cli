@@ -46,13 +46,13 @@ export async function learningCommand({ argv, env, table, io }: CommandInput) {
       : change.action === 'forget' ? 'Observation removed.' : 'Project learning ' + change.action + '.'] : []),
     reason ?? 'Eligible on the next launch  ·  ' + eligibleAgents.join(', '),
     'Repeated checks after Standard  ·  Last 30 days  ·  Current model settings',
-    ...Object.entries(state.categories).filter(([, category]) => category.recent).map(([name, category]) =>
-      '  ' + name + '  ' + category.failedAgain + '/' + category.recent + ' failed again' +
-      (category.favorsFrontier ? (reason ? '  ·  inactive' : '  ·  favors Frontier') : '')),
+    ...state.groups.flatMap(group => Object.entries(group.categories).filter(([, category]) => category.recent).map(([name, category]) =>
+      '  ' + (group.conditions ?? 'Older history') + '  ·  ' + name + '  ' + category.failedAgain + '/' + category.recent + ' failed again' +
+      (!group.conditions || reason ? '  ·  inactive' : category.favorsFrontier ? '  ·  favors Frontier' : ''))),
     ...(state.observations.length ? [
       '  ID                Check  ·  Result  ·  Age',
       ...state.observations.map(row => '  ' + row.id + '  ' + row.category + '  ·  ' + row.result +
-        (row.corrected ? ' (corrected)' : '') + '  ·  ' + age(row.ageSeconds)),
+        (row.corrected ? ' (corrected)' : '') + '  ·  ' + age(row.ageSeconds) + (row.conditions ? '  ·  ' + row.conditions : '')),
       'Use phantom learning --help to correct a result or reset this project.',
     ] : ['No repeated checks recorded for these settings.']),
   ].join('\n'), io.stdout);

@@ -7,6 +7,41 @@ import type { Env } from '../../src/core/state.mts';
 import { cleanDirs, tenv } from '../helpers/env.ts';
 
 afterEach(cleanDirs);
+
+it('keeps previous execution settings separate and never pools their failures into a new intervention', () => {
+  const env = tenv();
+  const scope = learningScope('one', 'settings');
+  const start = () => createSession(env, scope, vi.fn(), 500);
+  const a = 'a'.repeat(64);
+  const b = 'b'.repeat(64);
+  for (const key of [a,b,a]) {
+    const run = start();
+    run.observe('task', check('a',1), undefined, key)?.completed('standard','ok',key);
+    run.observe('task', check('b',1), undefined, key);
+    run.save();
+  }
+  const next = start();
+  expect(next.observe('t',check('a',1),undefined,a)?.adjustment).toBeUndefined();
+  next.observe('another',check('a',1),undefined,a)?.completed('standard','ok',a);
+  next.observe('another',check('b',1),undefined,a);
+  next.save();
+  expect(start().observe('t',check('a',1),undefined,a)?.adjustment).toContain('3/3');
+  for (const key of [b,undefined,null]) expect(start().observe('t',check('a',1),undefined,key)?.adjustment).toBeUndefined();
+});
+
+it('drops a pending example across missing, switched or unverified executions', () => {
+  const env = tenv();
+  const start = () => createSession(env,learningScope('one','settings'),vi.fn(),500);
+  const a = 'a'.repeat(64);
+  const b = 'b'.repeat(64);
+  for(const key of [null,undefined,b]) {
+    const run = start();
+    run.observe('task',check('a',1),undefined,a)?.completed('standard','ok',key);
+    run.observe('task',check('b',1),undefined,a);
+    run.save();
+  }
+  expect(start().observe('t',check('a',1),undefined,a)?.adjustment).toBeUndefined();
+});
 const createProjectLearning = (env: Env, project: string, warn: (line: string) => void, now?: number) =>
   createSession(env, learningScope(project, 'settings'), warn, now);
 const check = (id: string, exit: number, cmd = 'pnpm test private-name') => [

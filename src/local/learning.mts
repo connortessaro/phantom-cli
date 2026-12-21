@@ -52,12 +52,14 @@ export function createProjectLearning(env: Env, scope: LearningScope, warn: (lin
   } catch {
     unavailable();
   }
-  const checks = new Map<string, { check: Check; standard: boolean }>();
+  const checks = new Map<string, { check: Check; standard: boolean; conditions?: string }>();
   const observed = new Set<string>();
-  const results = new Map<Category, { time: number; failed: boolean }>();
+  const results = new Map<Category, { time: number; failed: boolean; conditions?: string }>();
   return {
-    observe(task: string | null, messages: unknown, shellExit?: { id: string; code: number }) {
+    observe(task: string | null, messages: unknown, shellExit?: { id: string; code: number }, conditions?: string | null) {
       if (!task || !session?.enabled) return;
+      if (conditions === null || checks.get(task)?.conditions !== conditions) checks.delete(task);
+      if (conditions === null) return;
       const check = latestCheck(messages, shellExit);
       if (check) {
         try {
@@ -77,22 +79,22 @@ export function createProjectLearning(env: Env, scope: LearningScope, warn: (lin
         if (observed.size >= 512) observed.delete(observed.values().next().value!);
         observed.add(identity);
         if (previous?.standard && previous.check.key === check.key && !results.has(check.category)) {
-          results.set(check.category, { time: currentTime(), failed: check.failed });
+          results.set(check.category, { time: currentTime(), failed: check.failed, conditions });
         }
         checks.delete(task);
-        if (check.failed) checks.set(task, { check, standard: false });
+        if (check.failed) checks.set(task, { check, standard: false, conditions });
         if (checks.size > 128) checks.delete(checks.keys().next().value!);
       }
       const pending = checks.get(task);
       if (!pending) return;
-      const counts = check?.failed ? repeatedChecks(session.samples, check.category, currentTime()) : undefined;
+      const counts = check?.failed ? repeatedChecks(session.samples.filter(row => row.conditions === conditions), check.category, currentTime()) : undefined;
       return {
         adjustment: check && counts?.favorsFrontier
           ? `More Frontier · ${check.category} failed again in ${counts.failedAgain}/${counts.recent} Standard runs`
           : undefined,
-        completed(tier: Tier, outcome: Outcome) {
+        completed(tier: Tier, outcome: Outcome, servedConditions?: string | null) {
           if (checks.get(task) !== pending) return;
-          if (tier === 'standard' && outcome === 'ok') pending.standard = true;
+          if (tier === 'standard' && outcome === 'ok' && servedConditions === pending.conditions) pending.standard = true;
           else checks.delete(task);
         },
       };

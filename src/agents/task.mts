@@ -10,6 +10,7 @@ import type { OpenCodeRequestKind, WorkerName } from '../local/agent-headers.mts
 import type { Tier } from '../local/config.mts';
 import { shown } from '../local/redact.mts';
 import type { RequestRecord } from '../local/request-log.mts';
+import { coverage, identifyModel } from '../local/provider-evidence.mts';
 import { whyInWords } from '../local/status-line.mts';
 import { protectCheck, type ProtectedCheck } from './task-check.mts';
 import { quoteChat, readMicroUsd, taskBudget, type BudgetReceipt, type ChatQuote } from './task-budget.mts';
@@ -130,6 +131,7 @@ function runProcess(bin: string, args: string[], env: Env, quiet: boolean, signa
 }
 
 type Step = {
+  execution?: RequestRecord['execution'];
   typeCheck?: TypeCheck;
   sequence: number; attemptId: string; status: number | null; heldRequests: number | null; servedModel: string | null;
   modelEvidence: 'matched' | 'different' | 'unknown' | 'conflicting';
@@ -225,6 +227,7 @@ function summarize(taskId: string, steps: Step[], dispatches: number, checkExit:
     ...(budget && { budget }),
     grade, verdict, routed,
     changedPaths: files?.length ?? null, elapsedMs, limit, dispatches,
+    coverage: coverage(steps, dispatches),
     tokens: complete && steps.every(s => s.tokens !== null)
       ? steps.reduce((total, s) => ({ in: total.in + s.tokens!.in, out: total.out + s.tokens!.out }), { in: 0, out: 0 }) : null,
     listPriceMicroUsd: listPrice(steps, dispatches),
@@ -280,15 +283,16 @@ export async function taskCommand(input: CommandInput, launch: (command: Command
     },
     record(sequence, record, target, worker, kind, provider, editFailures, observedModel, typeCheck) {
       const { picked, tokens, outcome, ms } = record;
-      const modelEvidence = observedModel === null ? 'conflicting' : observedModel === undefined ? 'unknown'
-        : observedModel === record.model ? 'matched' : 'different';
+      const modelEvidence = identifyModel(record.model, observedModel);
       const servedModel = observedModel && (modelEvidence === 'matched' || findModel(catalog, provider, observedModel))
         ? shown(observedModel) : null;
       const price = findModel(catalog, provider, record.model)?.price;
       const estimate = budget ? budget.settle(sequence, record, observedModel)
         : tokens && price && !price.varies && outcome === 'ok' && modelEvidence === 'matched'
+          && (!record.execution || (record.execution.completion === 'complete' && record.execution.service !== 'other'))
         ? Math.ceil(tokens.in * price.inputPerMillion + tokens.out * price.outputPerMillion) : null;
       steps.push({ sequence, attemptId: taskId + ':' + sequence, status: record.status, heldRequests: record.held_requests ?? null,
+        ...(record.execution && { execution: record.execution }),
         ...(typeCheck && { typeCheck }),
         requestId: record.id, editFailures, worker, kind: kind ?? 'unknown', picked, target, model: shown(record.model), servedModel, modelEvidence, outcome, ms, tokens,
         reason: record.reason === 'router:override' ? 'routing override' : whyInWords({ tier: picked, reason: record.reason }, 'routing policy'), listPriceMicroUsd: estimate });
@@ -309,7 +313,7 @@ export async function taskCommand(input: CommandInput, launch: (command: Command
       const report = {
         version: 4, mode, taskId, agent: null, agentExit: null, routed: false, verdict, ...initial,
         checkExit: null, protectedCheck: guard?.result, elapsedMs: elapsedMs(), limit, dispatches: 0,
-        listPriceMicroUsd: 0, ...(budget && { budget: budget.snapshot() }), steps: [],
+        listPriceMicroUsd: 0, ...(budget && { budget: budget.snapshot() }), steps: [], coverage: coverage([], 0),
       };
       const title = verdict === 'passed' ? 'Checks already pass' : verdict === 'failed' ? 'Checks failed' : 'Review needed';
       io.stdout(json ? JSON.stringify(report) + '\n' : [

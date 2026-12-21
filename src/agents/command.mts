@@ -508,6 +508,7 @@ export async function routeOnThisComputer(name: Agent, agentArgs: string[], inpu
   let router: Awaited<ReturnType<typeof startRouter>>;
   try {
     router = await startRouter({
+      agent: name,
       activity,
       connected,
       opencode,

@@ -403,6 +403,11 @@ it('records a retry and credential fallback once each under the same decision', 
     Response.json({ model: CONFIG.tiers.frontier.model, usage: { prompt_tokens: 3, completion_tokens: 1 } }),
   ]);
   const [retry, refusal, final] = receipt.steps;
+  expect(receipt.coverage).toMatchObject({ attempts: 3, observed: 3, tokens: 1, matched: 1, missing: 0 });
+  expect(retry.execution.completion).toBe('error');
+  expect(refusal.execution.completion).toBe('error');
+  expect(final.execution.via).toBe('vercel');
+  expect(final.execution.upstream).toBeNull();
   expect(new Set([retry.attemptId, refusal.attemptId, final.attemptId]).size).toBe(3);
   expect(receipt.steps).toMatchObject([
     { target: 'standard', status: 503, outcome: 'upstream-error', servedModel: null },
@@ -1150,6 +1155,7 @@ describe('local/server: the request log', () => {
     expect(r.status).toBe(200);
     const [line] = await saved();
     expect(line).toEqual({
+      execution: expect.objectContaining({ version: 1, usageReported: true, via: 'zai', firstOutputMs: null }),
       v: 2,
       at: expect.stringMatching(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/),
       id: expect.stringMatching(/^r_[0-9a-f]{8}$/),

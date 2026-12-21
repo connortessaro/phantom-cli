@@ -4,6 +4,7 @@ import { appendFile, readFile, rename, stat, unlink } from 'node:fs/promises';
 import { makePrivateFolder, stateDir, type Env } from '../core/state.mts';
 import type { Sensitivity, Tier } from './config.mts';
 import type { Signals } from './decide.mts';
+import type { Execution } from './provider-evidence.mts';
 
 export type Outcome = 'ok' | 'upstream-error' | 'stream-failed' | 'client-closed' | 'unreachable' | 'not-signed-in';
 
@@ -29,6 +30,8 @@ export type RequestRecord = {
   ms: { decide: number; first_byte: number | null; total: number };
   tokens: { in: number; out: number } | null;
   signals: Signals;
+  execution?: Execution;
+  priorAttempts?: { status: number; target: Tier; elapsedMs: number }[];
 };
 
 function currentReason(reason: string): string {

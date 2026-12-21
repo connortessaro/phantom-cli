@@ -33,9 +33,9 @@ function check(id: string, exit: number) {
   ];
 }
 
-function miss(session: ReturnType<typeof createProjectLearning>) {
-  session.observe('private-task', check('a', 1))?.completed('standard', 'ok');
-  session.observe('private-task', check('b', 1));
+function miss(session: ReturnType<typeof createProjectLearning>, conditions?: string) {
+  session.observe('private-task', check('a', 1), undefined, conditions)?.completed('standard', 'ok', conditions);
+  session.observe('private-task', check('b', 1), undefined, conditions);
   return session;
 }
 
@@ -125,11 +125,12 @@ it('respects temporary opt-out, shows observation ages and rejects ambiguous edi
   const now = 90 * 86400000;
   for (const age of [86400000, 3600000, 60000, 0]) {
     clock.mockReturnValue(now - age);
-    miss(open()).save();
+    miss(open(), 'a'.repeat(64)).save();
   }
   const before = (await run()).json();
   const human = await cli(['learning', '--table'], env);
   expect(human.out).toContain('favors Frontier');
+  expect(human.out).toContain('a'.repeat(12));
   for (const age of ['1d ago', '1h ago', '1m ago', 'just now']) expect(human.out).toContain(age);
   for (const args of [['off', '--confirm'], ['reset', '--confirm=no'], ['forget', '--confirm'],
     ['correct', before.observations[0].id, 'maybe', '--confirm'], ['reset', '--', '--confirm']]) {

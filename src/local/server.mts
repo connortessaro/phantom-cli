@@ -16,6 +16,7 @@ import { ANTHROPIC_MESSAGES } from './anthropic-messages.mts';
 import { RESPONSES } from './responses-api.mts';
 import { TIER_NAME, formatTarget, type LocalConfig, type Target, type Tier } from './config.mts';
 import { conversationId, signalsOf, taskHasImages, withTaskImagesAsNotes, type Picker, type ReadsImages, type TierPick } from './decide.mts';
+import { agentVersion, learningConditions, ProviderReader, profile, type Settings } from './provider-evidence.mts';
 import type { Outcome, RequestRecord } from './request-log.mts';
 import { MAX_WAIT_MS, pause, retryAfterMs } from './retry-after.mts';
 import { isUsageLimit, limitReply } from './limits.mts';
@@ -38,6 +39,7 @@ export type ProviderDispatch = {
 };
 
 export type LocalServerOptions = {
+  agent?: Settings['agent'];
   task?: import('../agents/task.mts').TaskSession;
   connected?: boolean;
   independent?: boolean;
@@ -65,7 +67,7 @@ export type LocalServerOptions = {
 
 type Attempt =
   | { kind: 'pipe' | 'plan'; answer: Response }
-  | { kind: 'reply'; status: number; body: string; headers?: Record<string, string>; retry?: true; outcome: Outcome; logStatus: number | null; code?: string; tokens?: RequestRecord['tokens']; advice?: string };
+  | { kind: 'reply'; status: number; body: string; headers?: Record<string, string>; retry?: true; outcome: Outcome; logStatus: number | null; code?: string; tokens?: RequestRecord['tokens']; advice?: string; evidence?: ProviderReader };
 
 export const LOCAL_MODEL = 'phantom';
 
@@ -74,60 +76,6 @@ const HOP_BACK = new Set(['connection', 'keep-alive', 'transfer-encoding', 'cont
 
 function withModel(raw: string, model: string): string {
   return applyEdits(raw, modify(raw, ['model'], model, { formattingOptions: { insertSpaces: true, tabSize: 2 } }));
-}
-
-class UsageReader {
-  private pending = '';
-  private whole: string[] = [];
-  private wholeSize = 0;
-  usage: { in: number; out: number } | null = null;
-  observedModel?: string | null;
-  sawDone = false;
-  inconsistent = false;
-
-  private readonly stream: boolean;
-  private readonly observeModel: boolean;
-
-  constructor(stream: boolean, observeModel: boolean) {
-    this.stream = stream;
-    this.observeModel = observeModel;
-  }
-
-  feed(text: string): void {
-    if (!this.stream) {
-      if (this.wholeSize < 4_000_000) this.whole.push(text);
-      this.wholeSize += text.length;
-      return;
-    }
-    const lines = (this.pending + text).split('\n');
-    this.pending = lines.pop() ?? '';
-    for (const line of lines) this.read(line.replace(/^data:\s*/, ''));
-  }
-
-  done(): void {
-    if (this.stream) this.read(this.pending.replace(/^data:\s*/, ''));
-    else if (this.wholeSize < 4_000_000) this.read(this.whole.join(''));
-    this.pending = '';
-    this.whole = [];
-  }
-
-  private read(json: string): void {
-    if (json.trim() === '[DONE]') this.sawDone = true;
-    if (!json.includes('"usage"') && !(this.observeModel && (json.includes('"model"') || json.includes('"service_tier"')))) return;
-    try {
-      const { model, usage, service_tier } = JSON.parse(json) as { model?: unknown; service_tier?: unknown; usage?: { prompt_tokens?: unknown; completion_tokens?: unknown } };
-      if (service_tier != null && service_tier !== 'default') this.inconsistent = true;
-      if (this.observeModel && typeof model === 'string' && model.length > 0 && model.length <= 256) {
-        this.observedModel = this.observedModel === undefined || this.observedModel === model ? model : null;
-      }
-      if (typeof usage?.prompt_tokens === 'number' && Number.isSafeInteger(usage.prompt_tokens) && usage.prompt_tokens >= 0
-        && typeof usage.completion_tokens === 'number' && Number.isSafeInteger(usage.completion_tokens) && usage.completion_tokens >= 0) {
-        if (this.usage && (this.usage.in !== usage.prompt_tokens || this.usage.out !== usage.completion_tokens)) this.inconsistent = true;
-        this.usage = { in: usage.prompt_tokens, out: usage.completion_tokens };
-      }
-    } catch {
-    }
-  }
 }
 
 function sendJson(res: ServerResponse, status: number, body: unknown, headers: Record<string, string> = {}) {
@@ -184,10 +132,10 @@ function networkCodeOf(err: unknown): string | undefined {
   return typeof code === 'string' && /^[A-Z][A-Z0-9_]*$/.test(code) ? code : undefined;
 }
 
-type Ended = { status: number | null; outcome: Outcome; firstByte: number | null; tokens: RequestRecord['tokens']; code?: string; observedModel?: string | null };
+type Ended = { status: number | null; outcome: Outcome; firstByte: number | null; tokens: RequestRecord['tokens']; code?: string; evidence?: ProviderReader };
 
 type RelayContext = {
-  observeModel: boolean;
+  elapsed: () => number;
   capped: boolean;
   res: ServerResponse;
   target: Target;
@@ -209,7 +157,7 @@ function relayReply(ctx: RelayContext, attempt: Extract<Attempt, { kind: 'reply'
   ctx.res.writeHead(attempt.status, { 'content-type': 'application/json', ...attempt.headers, ...ctx.headersFor(attempt.status, attempt.outcome, attempt.advice, attempt.code) });
   ctx.res.end(attempt.body);
   ctx.keep(attempt.body);
-  ctx.finish({ status: attempt.logStatus, outcome: attempt.outcome, firstByte: attempt.logStatus === null ? null : ctx.firstByte, tokens: attempt.tokens ?? null, code: attempt.code });
+  ctx.finish({ status: attempt.logStatus, outcome: attempt.outcome, firstByte: attempt.logStatus === null ? null : ctx.firstByte, tokens: attempt.tokens ?? null, code: attempt.code, evidence: attempt.evidence });
 }
 
 async function relayTranslated(ctx: RelayContext, attempt: Attempt, format: AgentFormat, writer: AgentRequest['writer']): Promise<void> {
@@ -225,12 +173,14 @@ async function relayTranslated(ctx: RelayContext, attempt: Attempt, format: Agen
   }
   if (writer.stream) res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache', ...ctx.headersFor(200) });
   ctx.received.sse = true;
+  const evidence = new ProviderReader(attempt.kind === 'plan' || Boolean(attempt.answer.headers.get('content-type')?.includes('event-stream')), ctx.elapsed);
   const onChunk = (chunk: ChatChunk) => {
     ctx.keep(`data: ${JSON.stringify(chunk)}\n\n`);
     const text = writer.write(chunk);
     if (writer.stream && text) res.write(text);
   };
-  const read = attempt.kind === 'plan' ? await readPlan(attempt.answer, target.model, onChunk) : { ...(await readChatAnswer(attempt.answer, onChunk)), code: undefined };
+  const read = attempt.kind === 'plan' ? await observePlan(attempt.answer, target.model, evidence, onChunk)
+    : { ...(await readChatAnswer(attempt.answer, onChunk, evidence)), code: undefined };
   const outcome: Outcome = ctx.signal.aborted ? 'client-closed' : read.done ? 'ok' : 'stream-failed';
   const stopped = `Account "${shown(target.account)}" stopped before it finished the answer${read.code ? ` (${read.code})` : ''}.`;
   if (outcome === 'ok') {
@@ -244,7 +194,7 @@ async function relayTranslated(ctx: RelayContext, attempt: Attempt, format: Agen
     res.writeHead(502, { 'content-type': 'application/json', ...ctx.headersFor(502, outcome, undefined, read.code) });
     res.end(format.error(502, JSON.stringify(errorBody('upstream_failed', stopped))));
   }
-  ctx.finish({ status: attempt.answer.status, outcome, firstByte: ctx.firstByte, tokens: read.tokens, code: read.code });
+  ctx.finish({ status: attempt.answer.status, outcome, firstByte: ctx.firstByte, tokens: read.tokens, code: read.code, evidence });
 }
 
 async function relayAnswer(ctx: RelayContext, answer: Response): Promise<void> {
@@ -255,7 +205,7 @@ async function relayAnswer(ctx: RelayContext, answer: Response): Promise<void> {
   });
   res.writeHead(answer.status, { ...back, ...ctx.headersFor(answer.status) });
   ctx.received.sse = (answer.headers.get('content-type') ?? '').includes('event-stream');
-  const usage = new UsageReader(ctx.received.sse, ctx.observeModel);
+  const usage = new ProviderReader(ctx.received.sse, ctx.elapsed);
   const decoder = new TextDecoder();
   let broke = false;
   try {
@@ -275,15 +225,25 @@ async function relayAnswer(ctx: RelayContext, answer: Response): Promise<void> {
   if (outcome === 'stream-failed') res.destroy();
   else res.end();
   usage.done();
-  const reliable = !ctx.capped || (!usage.inconsistent && (!ctx.received.sse || usage.sawDone));
-  ctx.finish({ status: answer.status, outcome, firstByte: ctx.firstByte, tokens: reliable ? usage.usage : null, observedModel: usage.observedModel });
+  const reliable = !usage.inconsistent && (!ctx.capped || (!usage.unpricedService && !usage.incomplete && (!ctx.received.sse || usage.sawDone)));
+  ctx.finish({ status: answer.status, outcome, firstByte: ctx.firstByte, tokens: reliable ? usage.usage : null, evidence: usage });
+}
+
+async function observePlan(answer: Response, model: string, evidence: ProviderReader, onChunk: (chunk: ChatChunk) => void) {
+  const result = await readPlan(answer, model, chunk => {
+    evidence.observe(chunk, true);
+    onChunk(chunk);
+  }, model => evidence.identify(model));
+  evidence.sawDone = result.done;
+  return result;
 }
 
 async function relayPlan(ctx: RelayContext, answer: Response, wantsUsage: boolean): Promise<void> {
   const { res } = ctx;
   res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache', ...ctx.headersFor(200) });
   ctx.received.sse = true;
-  const { done, code, tokens } = await readPlan(answer, ctx.target.model, (chunk) => {
+  const evidence = new ProviderReader(true, ctx.elapsed);
+  const { done, code, tokens } = await observePlan(answer, ctx.target.model, evidence, (chunk) => {
     const event = `data: ${JSON.stringify(chunk)}\n\n`;
     if (!chunk.usage || wantsUsage) res.write(event);
     ctx.keep(event);
@@ -291,7 +251,7 @@ async function relayPlan(ctx: RelayContext, answer: Response, wantsUsage: boolea
   const outcome: Outcome = ctx.signal.aborted ? 'client-closed' : done ? 'ok' : 'stream-failed';
   if (outcome === 'ok') res.end('data: [DONE]\n\n');
   else res.destroy();
-  ctx.finish({ status: answer.status, outcome, firstByte: ctx.firstByte, tokens, code });
+  ctx.finish({ status: answer.status, outcome, firstByte: ctx.firstByte, tokens, code, evidence });
 }
 
 const wantsUsage = (options: unknown): boolean => typeof options === 'object' && options !== null && (options as { include_usage?: unknown }).include_usage === true;
@@ -323,7 +283,7 @@ export async function startLocalServer(opts: LocalServerOptions): Promise<LocalS
     return { kind: 'pipe', answer };
   }
 
-  async function tryPlan(target: Target, body: Record<string, unknown>, signal: AbortSignal, session: Session): Promise<Attempt> {
+  async function tryPlan(target: Target, body: Record<string, unknown>, signal: AbortSignal, session: Session, elapsed: () => number): Promise<Attempt> {
     if (session.kind !== 'signed-in') {
       const reply = JSON.stringify(errorBody('chatgpt_not_signed_in', sessionProblem(session)));
       return { kind: 'reply', status: 503, body: reply, outcome: 'not-signed-in', logStatus: null };
@@ -340,7 +300,7 @@ export async function startLocalServer(opts: LocalServerOptions): Promise<LocalS
       return unreachable(target, err);
     }
     if (answer.ok && body.stream === true) return { kind: 'plan', answer };
-    if (answer.ok) return readWholePlan(target, answer);
+    if (answer.ok) return readWholePlan(target, answer, elapsed);
     const text = await answer.text().catch(() => '');
     const error = classifyPlanError(answer.status, text);
     const headers = Object.fromEntries(['retry-after', 'x-request-id'].flatMap((name) => (answer.headers.has(name) ? [[name, answer.headers.get(name)!]] : [])));
@@ -352,12 +312,13 @@ export async function startLocalServer(opts: LocalServerOptions): Promise<LocalS
     return { ...attempt, advice };
   }
 
-  async function readWholePlan(target: Target, answer: Response): Promise<Attempt> {
+  async function readWholePlan(target: Target, answer: Response, elapsed: () => number): Promise<Attempt> {
     const chunks: ChatChunk[] = [];
-    const { done, code, tokens } = await readPlan(answer, target.model, (chunk) => chunks.push(chunk));
-    if (done) return { kind: 'reply', status: 200, body: JSON.stringify(chunksToCompletion(chunks)), outcome: 'ok', logStatus: 200, tokens };
+    const evidence = new ProviderReader(true, elapsed);
+    const { done, code, tokens } = await observePlan(answer, target.model, evidence, (chunk) => chunks.push(chunk));
+    if (done) return { kind: 'reply', status: 200, body: JSON.stringify(chunksToCompletion(chunks)), outcome: 'ok', logStatus: 200, tokens, evidence };
     const reply = JSON.stringify(errorBody('upstream_failed', `The ChatGPT plan stopped before it finished the answer${code ? ` (${code})` : ''}.`));
-    return { kind: 'reply', status: 502, body: reply, outcome: 'stream-failed', logStatus: answer.status, tokens, ...(code && { code }) };
+    return { kind: 'reply', status: 502, body: reply, outcome: 'stream-failed', logStatus: answer.status, tokens, evidence, ...(code && { code }) };
   }
 
   function unreachable(target: Target, err: unknown): Attempt {
@@ -422,8 +383,14 @@ export async function startLocalServer(opts: LocalServerOptions): Promise<LocalS
     const convo = conversationId(headers, body.messages, worker, kind);
     const stopped = opts.blocked?.();
     if (stopped) return refusePolicy('routing_blocked', stopped);
+    const version = agentVersion(opts.agent, headers.get('user-agent'), opts.codexVersion);
+    const executionSettings = (target: Target, body: Json, model = target.model): Settings => {
+      const { provider } = config.accounts[target.account];
+      const endpoint = provider === CHATGPT_PLAN.provider ? CHATGPT_PLAN.responsesUrl : endpoints[formatTarget(target)];
+      return { agent: opts.agent, agentVersion: version, model, provider, endpoint, body };
+    };
     const learning = (!kind || kind === 'primary') && (worker === 'Main' || independent)
-      ? opts.learning?.observe(convo, body.messages, check)
+      ? opts.learning?.observe(convo, body.messages, check, learningConditions(executionSettings(config.tiers.standard, body)))
       : undefined;
     const adjustment = learning?.adjustment;
     const sensitivity = adjustment ? 'conservative' : config.sensitivity;
@@ -472,6 +439,10 @@ export async function startLocalServer(opts: LocalServerOptions): Promise<LocalS
 
     let dispatch: { sequence: number; started: number; decisionMs: number; model: string } | undefined;
     let firstDispatch = true;
+    let providerStarted = arrived;
+    const elapsed = () => msSince(providerStarted);
+    let settings: Settings | undefined;
+    const prior: NonNullable<RequestRecord['priorAttempts']> = [];
     const requestRecord = (end: Ended): RequestRecord => {
       return {
         v: 2,
@@ -495,6 +466,8 @@ export async function startLocalServer(opts: LocalServerOptions): Promise<LocalS
         ms: { decide, first_byte: end.firstByte, total: msSince(arrived) },
         tokens: end.tokens,
         signals: signalsOf(body.messages, body.tools),
+        ...(settings && { execution: profile(settings, end.evidence, end.outcome, elapsed()) }),
+        ...(prior.length && { priorAttempts: prior.slice() }),
       };
     };
     const finishAttempt = (end: Ended, record: RequestRecord) => {
@@ -503,17 +476,19 @@ export async function startLocalServer(opts: LocalServerOptions): Promise<LocalS
       dispatch = undefined;
       const firstByte = end.firstByte === null ? null : Math.max(0, end.firstByte - Math.round(started - arrived));
       const ms = { decide: decisionMs, first_byte: firstByte, total: msSince(started) };
-      opts.task.record(sequence, { ...record, ms }, tier, worker, kind, account.provider, history ? failedEdits : null, end.observedModel, types?.typeCheck);
+      opts.task.record(sequence, { ...record, ms }, tier, worker, kind, account.provider, history ? failedEdits : null, end.evidence?.observedModel, types?.typeCheck);
     };
     const finishIntermediate = (status: number) => {
-      if (!dispatch) return;
       const end: Ended = { status, outcome: 'upstream-error', firstByte: msSince(arrived), tokens: null };
       finishAttempt(end, requestRecord(end));
+      prior.push({ status, target: tier, elapsedMs: elapsed() });
     };
     const finish = (end: Ended) => {
       const record = requestRecord(end);
       activity?.finish(record, tier);
-      learning?.completed(tier, record.outcome);
+      const execution = record.execution;
+      learning?.completed(tier, record.outcome, execution && execution.visibility !== 'insufficient' && !prior.length
+        ? execution.conditions : null);
       opts.record?.(record, tier);
       finishAttempt(end, record);
       opts.trace?.({ record, tiers: config.tiers, request: body, received: { sse: received.sse, text: received.parts.join('') } });
@@ -528,7 +503,7 @@ export async function startLocalServer(opts: LocalServerOptions): Promise<LocalS
     function send(attempt: Attempt, imagesLeftOut: boolean) {
       const ctx: RelayContext = {
         capped: Boolean(opts.task?.quote),
-        observeModel: Boolean(opts.task),
+        elapsed,
         res,
         target,
         signal: abort.signal,
@@ -562,8 +537,10 @@ export async function startLocalServer(opts: LocalServerOptions): Promise<LocalS
         firstDispatch = false;
       }
       activity?.selected(tier, target.model, target.account);
+      settings = executionSettings(target, sentBody, dispatch?.model);
+      providerStarted = performance.now();
       const attempt = await inPlainWords(planSession
-        ? await tryPlan(target, sentBody, abort.signal, planSession)
+        ? await tryPlan(target, sentBody, abort.signal, planSession, elapsed)
         : await tryKeyAccount(target, imagesLeftOut ? JSON.stringify(sentBody) : raw, accept, abort.signal, {
           requestId: id, workerId: worker, kind, shellExit: check,
         }, quote?.body));

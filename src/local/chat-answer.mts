@@ -132,9 +132,10 @@ function chunkOf(raw: unknown): ChatChunk | null {
 
 export type ChatAnswerRead = { done: boolean; tokens: { in: number; out: number } | null };
 
-export async function readChatAnswer(answer: Response, onChunk: (chunk: ChatChunk) => void): Promise<ChatAnswerRead> {
+export async function readChatAnswer(answer: Response, onChunk: (chunk: ChatChunk) => void, evidence?: import('./provider-evidence.mts').ProviderReader): Promise<ChatAnswerRead> {
   let tokens: ChatAnswerRead['tokens'] = null;
   const take = (raw: unknown) => {
+    evidence?.observe(raw);
     const chunk = chunkOf(raw);
     if (!chunk) return;
     if (chunk.usage) tokens = { in: chunk.usage.prompt_tokens, out: chunk.usage.completion_tokens };
@@ -155,11 +156,15 @@ export async function readChatAnswer(answer: Response, onChunk: (chunk: ChatChun
   const readLine = (line: string) => {
     if (!line.startsWith('data:')) return;
     const data = line.slice(5).trim();
-    if (data === '[DONE]') sawDone = true;
+    if (data === '[DONE]') {
+      sawDone = true;
+      if (evidence) evidence.sawDone = true;
+    }
     else if (data) {
       try {
         take(JSON.parse(data));
       } catch {
+        if (evidence) evidence.incomplete = true;
       }
     }
   };

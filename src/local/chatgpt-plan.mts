@@ -167,7 +167,7 @@ export type StreamStep =
   | { state: 'streaming' | 'done'; chunks: ChatChunk[] }
   | { state: 'failed'; chunks: ChatChunk[]; error: PlanError | null };
 
-export function planStreamToChat(opts: { model: string; includeUsage: boolean; created?: number }) {
+export function planStreamToChat(opts: { model: string; includeUsage: boolean; created?: number; observeModel?: (model: unknown) => void }) {
   const head = { id: 'chatcmpl-phantom-local', created: opts.created ?? Math.floor(Date.now() / 1000), model: opts.model };
   let pending = '';
   let state: StreamStep['state'] = 'streaming';
@@ -220,6 +220,7 @@ export function planStreamToChat(opts: { model: string; includeUsage: boolean; c
   function handle(event: Json) {
     const outputIndex = typeof event.output_index === 'number' ? event.output_index : -1;
     const response = isObject(event.response) ? event.response : {};
+    opts.observeModel?.(response.model);
     switch (event.type) {
       case 'response.created':
       case 'response.in_progress':
@@ -348,8 +349,8 @@ export function chunksToCompletion(chunks: ChatChunk[]): ChatCompletion {
   };
 }
 
-export async function readPlan(answer: Response, model: string, onChunk: (chunk: ChatChunk) => void): Promise<{ done: boolean; code: string | undefined; tokens: { in: number; out: number } | null }> {
-  const translate = planStreamToChat({ model, includeUsage: true });
+export async function readPlan(answer: Response, model: string, onChunk: (chunk: ChatChunk) => void, observeModel?: (model: unknown) => void): Promise<{ done: boolean; code: string | undefined; tokens: { in: number; out: number } | null }> {
+  const translate = planStreamToChat({ model, includeUsage: true, observeModel });
   const decoder = new TextDecoder();
   let tokens: { in: number; out: number } | null = null;
   const take = (step: StreamStep): StreamStep => {
