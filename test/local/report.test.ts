@@ -9,8 +9,62 @@ import { localConfigPath } from '../../src/local/config.mts';
 import { tracesFolder } from '../../src/local/traces.mts';
 import { STARTER_FILE } from '../helpers/fixtures.ts';
 import { requestRecord } from '../helpers/request-record.ts';
+import { ProviderReader, profile, type Execution, type Settings } from '../../src/local/provider-evidence.mts';
 
 afterEach(cleanDirs);
+
+const standard: Settings = { agent:'opencode', agentVersion:'2.5.1', provider:'openai', model:'mini',
+  endpoint:'https://api.openai.com/v1/chat/completions', body:{reasoning_effort:'none'} };
+
+function measured() {
+  const reader = new ProviderReader(true, () => 34);
+  reader.feed('data: ' + JSON.stringify({model:'mini', service_tier:'default',choices:[{delta:{content:'private-text'}}],
+    usage:{prompt_tokens:1,completion_tokens:1,prompt_tokens_details:{cached_tokens:0},completion_tokens_details:{reasoning_tokens:0}}}) + '\n\ndata: [DONE]\n\n');
+  reader.done();
+  return profile(standard,reader,'ok',80);
+}
+
+it('reports all known attempts including earlier failed dispatches and keeps old logs in the denominator',async()=>{
+  const previous=profile(standard,undefined,'upstream-error',18);
+  const one=requestRecord({stream:true,model:'mini',execution:measured(),priorAttempts:[{status:429,target:'standard',elapsedMs:18,execution:previous}]});
+  const two=requestRecord({stream:true,model:'mini',execution:{...measured(),conditions:'b'.repeat(64),effort:'high'}});
+  const env=tenv();
+  const {current}=requestLogPaths(env);
+  mkdirSync(path.dirname(current), {recursive:true});
+  writeFileSync(current,[one,two,requestRecord()].map(row=>JSON.stringify(row)).join('\n'));
+  const saved=readRequests(env);
+  const result=summarize(saved,null);
+  expect(result.providerEvidence?.coverage).toMatchObject({attempts:4,observed:3,full:2,insufficient:1,missing:1,
+    streamed:2,firstOutput:2,cached:2,reasoning:2,matched:2});
+  expect(result.providerEvidence?.groups).toHaveLength(3);
+  expect(result.providerEvidence?.groups.map(g=>[g.requestedModel,g.service,g.effort])).toEqual([
+    ['mini','default','none'],[null,null,'none'],['mini','default','high'],
+  ]);
+  expect(result.providerEvidence?.firstOutputMs).toEqual({p50:34,p95:34});
+  expect(result.providerEvidence?.reportedCachedInputTokens).toBe(0);
+  expect(result.providerEvidence?.reportedReasoningTokens).toBe(0);
+  const json=(await cli(['report','--json'],env)).json();
+  expect(json.providerEvidence).toEqual(result.providerEvidence);
+  const human=(await cli(['report','--table'],env)).out;
+  expect(human).toContain('3/4');
+  expect(human).toContain('First output');
+  expect(human).toContain('34 ms');
+  expect(human+JSON.stringify(json)).not.toMatch(/private-text|api.openai/);
+  expect(summarize(saved,new Date('2026-12-01')).providerEvidence).toBeUndefined();
+});
+
+it('excludes malformed provider data and never converts missing usage to a zero',()=>{
+  const invalid=[{via:'private-vendor'}, {agentVersion:'private-version'}, {conditions:'private-key'},
+    {firstOutputMs:-3},{firstOutputMs:300},{cachedInputTokens:400},{reasoningTokens:2},{stream:false}];
+  for(const value of invalid) {
+    const record=requestRecord({execution:{...measured(),...value} as Execution});
+    const result=summarize([record],null);
+    expect(result.providerEvidence?.coverage).toMatchObject({attempts:1,observed:0,missing:1});
+    expect(result.providerEvidence?.reportedCachedInputTokens).toBeNull();
+    expect(result.providerEvidence?.reportedReasoningTokens).toBeNull();
+    expect(JSON.stringify(result)+reportText(result)).not.toContain('private-');
+  }
+});
 
 const FIXTURES = path.join(import.meta.dirname, 'fixtures');
 const SONNET = 'anthropic/claude-sonnet-5.5';

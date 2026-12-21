@@ -4,8 +4,11 @@ import type { Env } from '../core/state.mts';
 import { TIERS, type Tier } from './config.mts';
 import type { NoTierCause } from './decide.mts';
 import { requestLogPaths, withCurrentNames, type Outcome, type RequestRecord } from './request-log.mts';
+import { coverage, validExecution, type Execution } from './provider-evidence.mts';
+import { shown } from './redact.mts';
 
 export type Report = {
+  providerEvidence?: ReturnType<typeof providerEvidence>;
   since: string | null;
   requests: number;
   from: string | null;
@@ -75,6 +78,40 @@ export function parseSince(text: string, now: Date): Date {
   die('--since takes hours or days back, such as 1h, 1d or 7d, or a date such as 2026-11-28.', 'local_report_since');
 }
 
+function providerEvidence(records: RequestRecord[]) {
+  const measured: (Execution & { requestedModel: string | null })[] = [];
+  let attempts = records.length;
+  for (const r of records) {
+    if (validExecution(r.execution, r.tokens)) measured.push({ ...r.execution, requestedModel: shown(r.model) });
+    if (!Array.isArray(r.priorAttempts)) continue;
+    attempts += r.priorAttempts.length;
+    for (const prior of r.priorAttempts) {
+      if (validExecution(prior?.execution, null) && prior.execution.completion === 'error') measured.push({ ...prior.execution, requestedModel: null });
+    }
+  }
+  function metrics(rows: Execution[], count = rows.length) {
+    const timing = rows.flatMap(e => e.firstOutputMs ?? []);
+    const rates = rows.flatMap(e => e.generationTokensPerSecond ?? []);
+    const cached = rows.flatMap(e => e.cachedInputTokens ?? []);
+    const reasoning = rows.flatMap(e => e.reasoningTokens ?? []);
+    return {
+      coverage: coverage(rows.map(execution => ({ execution })), count),
+      firstOutputMs: { p50: percentile(timing, 50), p95: percentile(timing, 95) },
+      estimatedGenerationTokensPerSecondP50: percentile(rates, 50),
+      reportedCachedInputTokens: cached.length ? sum(cached) : null,
+      reportedReasoningTokens: reasoning.length ? sum(reasoning) : null,
+    };
+  }
+  const groups = groupBy(measured, e => JSON.stringify([e.conditions,e.requestedModel,e.agent,e.agentVersion,e.via,e.upstream,e.effort,e.service]));
+  return {
+    ...metrics(measured, attempts), additionalAttempts: attempts - records.length,
+    groups: [...groups.values()].map(rows => {
+      const { conditions, requestedModel, agent, agentVersion, via, upstream, effort, service } = rows[0];
+      return { conditions: conditions?.slice(0, 12) ?? null, requestedModel, agent, agentVersion, via, upstream, effort, service, ...metrics(rows) };
+    }),
+  };
+}
+
 export function summarize(all: RequestRecord[], since: Date | null): Report {
   const history = [...all].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
   const records = history.filter((r) => !since || new Date(r.at) >= since);
@@ -117,6 +154,7 @@ export function summarize(all: RequestRecord[], since: Date | null): Report {
 
   const failed = records.filter((r) => r.outcome !== 'ok');
   return {
+    ...(records.some(r => r.execution !== undefined || r.priorAttempts !== undefined) && { providerEvidence: providerEvidence(records) }),
     since: since?.toISOString() ?? null,
     requests: records.length,
     from: records[0]?.at ?? null,
@@ -147,6 +185,8 @@ export function reportText(r: Report): string {
   if (!r.requests) return r.since ? `No requests saved since ${readableUtcTime(r.since)}.` : 'No requests saved yet. phantom saves one line per request while it runs (phantom pi).';
   const ms = (n: number | null) => (n === null ? 'none' : `${n.toLocaleString('en-US')} ms`);
   const requests = (n: number) => `${n} ${n === 1 ? 'request' : 'requests'}`;
+  const evidence = r.providerEvidence;
+  const c = evidence?.coverage;
   return [
     `${requests(r.requests)}, from ${readableUtcTime(r.from!)} to ${readableUtcTime(r.to!)}${r.since ? ` (since ${readableUtcTime(r.since)})` : ''}.`,
     '',
@@ -160,6 +200,13 @@ export function reportText(r: Report): string {
       `    total time: median ${ms(m.total_ms_p50)}, 95th percentile ${ms(m.total_ms_p95)}; first byte: median ${ms(m.first_byte_ms_p50)}`,
     ]),
     '',
+    ...(evidence && c ? [
+      'Provider evidence',
+      `  ${c.observed}/${c.attempts} attempts recorded  ·  ${c.full} full  ·  ${c.partial} partial  ·  ${c.insufficient} insufficient  ·  ${c.missing} missing`,
+      `  Matched model ${c.matched}/${c.attempts}  ·  Cache usage ${c.cached}/${c.attempts}  ·  Reasoning usage ${c.reasoning}/${c.attempts}`,
+      ...(c.streamed ? [`  First output  ${c.firstOutput}/${c.streamed} streams  ·  median ${ms(evidence.firstOutputMs.p50)}  ·  95th percentile ${ms(evidence.firstOutputMs.p95)}`] : []),
+      '',
+    ] : []),
     REASONS_TITLE,
     ...r.reasons.map((x) => `  ${x.reason}: ${x.requests}${x.because ? `, no tier from PHANTOM: ${x.because.map((b) => `${b.requests} ${causeInWords(b.cause)}`).join(', ')}` : ''}`),
     '',

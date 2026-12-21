@@ -235,6 +235,38 @@ export type Execution = {
   conditions: string | null;
 };
 
+const knownProviders: readonly string[] = ['openai', 'anthropic', 'google', 'azure', 'deepseek', 'zai', 'mistral', 'groq'];
+const routes = [...knownProviders, 'openrouter', 'vercel', 'chatgpt', 'local', 'other'];
+
+function visibility(e: Omit<Execution, 'visibility'>): Execution['visibility'] {
+  if (e.completion !== 'complete' || e.modelEvidence !== 'matched' || !e.conditions || e.service === 'other') return 'insufficient';
+  return e.upstream && e.cachedInputTokens !== null && e.reasoningTokens !== null && (!e.stream || e.firstOutput !== null)
+    ? 'full' : 'partial';
+}
+
+export function validExecution(e: Execution | undefined, tokens: { in: number; out: number } | null): e is Execution {
+  if (!e || e.version !== 1 || !routes.includes(e.via) || (e.upstream !== null && !knownProviders.includes(e.upstream))) return false;
+  if (e.agent !== null && !['claude','codex','opencode','pi'].includes(e.agent)) return false;
+  if (e.agentVersion !== null && (typeof e.agentVersion !== 'string' || !/^\d{1,5}\.\d{1,5}\.\d{1,5}$/.test(e.agentVersion))) return false;
+  if (e.conditions !== null && (typeof e.conditions !== 'string' || !/^[a-f0-9]{64}$/.test(e.conditions))) return false;
+  if (e.service !== null && e.service !== 'default' && e.service !== 'other') return false;
+  if (!['default','unknown','none','minimal','low','medium','high','xhigh'].includes(e.effort) ||
+      !['matched','unknown','different','conflicting'].includes(e.modelEvidence) ||
+      !['complete','incomplete','conflicting','error'].includes(e.completion) ||
+      !['full','partial','insufficient'].includes(e.visibility)) return false;
+  if (!count(e.durationMs) || (e.stream !== null && typeof e.stream !== 'boolean') || typeof e.usageReported !== 'boolean') return false;
+  if (e.firstOutput === null) {
+    if (e.firstOutputMs !== null || e.lastOutputMs !== null) return false;
+  } else if (!e.stream || !['text','tool'].includes(e.firstOutput) || !count(e.firstOutputMs) || !count(e.lastOutputMs) ||
+      e.firstOutputMs > e.lastOutputMs || e.lastOutputMs > e.durationMs) return false;
+  if (e.usageReported && (!tokens || !count(tokens.in) || !count(tokens.out) || e.completion !== 'complete')) return false;
+  if (e.cachedInputTokens !== null && (!tokens || !e.usageReported || !count(e.cachedInputTokens) || e.cachedInputTokens > tokens.in)) return false;
+  if (e.reasoningTokens !== null && (!tokens || !e.usageReported || !count(e.reasoningTokens) || e.reasoningTokens > tokens.out)) return false;
+  if (e.generationTokensPerSecond !== null && (!count(e.generationTokensPerSecond) || e.firstOutputMs === null ||
+      e.lastOutputMs === null || e.lastOutputMs <= e.firstOutputMs || e.reasoningTokens === null)) return false;
+  return e.visibility === visibility(e);
+}
+
 export function profile(settings: Settings, evidence: ProviderReader | undefined, outcome: Outcome, durationMs: number): Execution {
   const { via, upstream: direct } = route(settings);
   const reported = evidence?.reportedUpstream;
@@ -251,16 +283,15 @@ export function profile(settings: Settings, evidence: ProviderReader | undefined
   const generation = usage && reasoning !== null && first !== null && last !== null && last > first
     ? Math.round((usage.out - reasoning) * 1000 / (last - first)) : null;
   const key = conditions(settings);
-  const attributable = completion === 'complete' && modelEvidence === 'matched' && key && !evidence?.unpricedService;
-  const complete = upstream && cached !== null && reasoning !== null && (!evidence?.stream || first !== null);
-  return {
+  const result: Omit<Execution, 'visibility'> = {
     version: 1, agent: settings.agent ?? null, agentVersion: settings.agentVersion ?? null,
     service: evidence?.service ?? null, via, upstream: conflict ? null : upstream, modelEvidence,
-    effort: requestedEffort(settings.body), completion, visibility: !attributable ? 'insufficient' : complete ? 'full' : 'partial',
+    effort: requestedEffort(settings.body), completion,
     stream: evidence?.stream ?? null, durationMs, firstOutput: evidence?.firstOutput ?? null, firstOutputMs: first, lastOutputMs: last,
     cachedInputTokens: cached, reasoningTokens: reasoning, generationTokensPerSecond: generation, usageReported: Boolean(usage),
     conditions: key,
   };
+  return { ...result, visibility: visibility(result) };
 }
 
 export function coverage(steps: readonly { execution?: Execution }[], attempts: number) {
@@ -269,7 +300,10 @@ export function coverage(steps: readonly { execution?: Execution }[], attempts: 
   return {
     attempts, observed: reports.length, full: count(e => e.visibility === 'full'), partial: count(e => e.visibility === 'partial'),
     insufficient: count(e => e.visibility === 'insufficient'), missing: attempts - reports.length,
-    conflicting: count(e => e.completion === 'conflicting'), matched: count(e => e.modelEvidence === 'matched'),
+    conflicting: count(e => e.completion === 'conflicting'), incomplete: count(e => e.completion === 'incomplete'),
+    failed: count(e => e.completion === 'error'), matched: count(e => e.modelEvidence === 'matched'),
+    different: count(e => e.modelEvidence === 'different'), service: count(e => e.service !== null),
+    agentVersion: count(e => e.agentVersion !== null),
     upstream: count(e => e.upstream !== null), tokens: count(e => e.usageReported), cached: count(e => e.cachedInputTokens !== null),
     reasoning: count(e => e.reasoningTokens !== null), streamed: count(e => e.stream === true),
     firstOutput: count(e => e.firstOutputMs !== null), generation: count(e => e.generationTokensPerSecond !== null),

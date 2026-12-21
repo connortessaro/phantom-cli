@@ -31,7 +31,7 @@ export type RequestRecord = {
   tokens: { in: number; out: number } | null;
   signals: Signals;
   execution?: Execution;
-  priorAttempts?: { status: number; target: Tier; elapsedMs: number }[];
+  priorAttempts?: { status: number; target: Tier; elapsedMs: number; execution?: Execution }[];
 };
 
 function currentReason(reason: string): string {

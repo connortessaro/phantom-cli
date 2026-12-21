@@ -480,8 +480,9 @@ export async function startLocalServer(opts: LocalServerOptions): Promise<LocalS
     };
     const finishIntermediate = (status: number) => {
       const end: Ended = { status, outcome: 'upstream-error', firstByte: msSince(arrived), tokens: null };
-      finishAttempt(end, requestRecord(end));
-      prior.push({ status, target: tier, elapsedMs: elapsed() });
+      const record = requestRecord(end);
+      finishAttempt(end, record);
+      prior.push({ status, target: tier, elapsedMs: elapsed(), execution: record.execution });
     };
     const finish = (end: Ended) => {
       const record = requestRecord(end);
