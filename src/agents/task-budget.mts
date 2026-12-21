@@ -72,6 +72,9 @@ export function taskBudget(capMicroUsd: number) {
     settle(sequence: number, record: RequestRecord, observed?: string | null) {
       const hold = pending.get(sequence);
       const usage = record.tokens;
+      const evidence = record.execution;
+      if (evidence?.via !== 'openai' || evidence.upstream !== 'openai' || evidence.completion !== 'complete' ||
+          evidence.service !== 'default' || evidence.modelEvidence !== 'matched' || !evidence.usageReported) return null;
       if (!hold || record.outcome !== 'ok' || record.model !== hold.rate.snapshot || observed !== record.model || !usage ||
           !Number.isSafeInteger(usage.in) || usage.in < 1 || usage.in > hold.rate.context ||
           !Number.isSafeInteger(usage.out) || usage.out < 0 || usage.out > hold.outputLimit) return null;

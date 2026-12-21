@@ -244,6 +244,22 @@ it('retains the entire reservation for incomplete streams and conflicting provid
     budget:{reservedMicroUsd:3*876000,accountedMicroUsd:0}});
 });
 
+it.each([
+  ['another provider',{provider:'Azure',service_tier:'default'}],
+  ['an unrecognized provider',{provider:'private-provider',service_tier:'default'}],
+  ['an unconfirmed service tier',{}],
+] as const)('holds the full quote when a direct response identifies %s', async (_, fields) => {
+  const send = vi.fn(async () => Response.json({model:pinnedMini,...fields,usage:{prompt_tokens:12,completion_tokens:2}}));
+  const receipt = await cappedTask('1',send,async () => {
+    await (await chat(simple)).text();
+    await (await chat(simple)).text();
+  });
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(receipt).toMatchObject({dispatches:1, limit:'spending', listPriceMicroUsd:null,
+    budget:{accountedMicroUsd:0,reservedMicroUsd:876000,remainingMicroUsd:124000}});
+  expect(JSON.stringify(receipt)).not.toContain('private-provider');
+});
+
 it('never sends capped work through an unsupported gateway', async () => {
   const send = vi.fn(async () => Response.json({}));
   const receipt = await cappedTask('40',send,async () => {

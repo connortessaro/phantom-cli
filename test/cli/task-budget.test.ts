@@ -3,6 +3,7 @@ import { quoteChat, readMicroUsd, taskBudget } from '../../src/agents/task-budge
 import { loadCatalog } from '../../src/catalog/catalog.mts';
 import { cleanDirs, tenv } from '../helpers/env.ts';
 import { requestRecord } from '../helpers/request-record.ts';
+import { pricedRequest } from '../helpers/priced-request.ts';
 
 const endpoint = 'https://api.openai.com/v1/chat/completions';
 const catalog = loadCatalog(tenv());
@@ -56,7 +57,8 @@ it('holds the whole amount for unresolved charges and settles each attempt once'
   const first = quote()!;
   expect(budget.reserve(1, first)).toBeNull();
   expect(budget.reserve(2, first)).toBe('spending');
-  const record = requestRecord({ model: mini, tokens: { in:1, out:2 } });
+  const record = pricedRequest(mini, 1, 2);
+  expect(budget.settle(1, requestRecord({ model: mini, tokens: record.tokens }), mini)).toBeNull();
   for (const observed of [undefined, null, frontier]) expect(budget.settle(1, record, observed)).toBeNull();
   for (const tokens of [null, {in:0, out:1}, {in:400001, out:0}, {in:1, out:-1}, {in:2, out:128001}, {in:0.5, out:1}]) {
     expect(budget.settle(1, { ...record, tokens }, mini)).toBeNull();
@@ -75,7 +77,7 @@ it('accounts for the long-context surcharge at the exact boundary', () => {
   const full = quote(frontier)!;
   for (const [index, [input, expected]] of [[272000,680015], [272001,1360028]].entries()) {
     expect(budget.reserve(index, full)).toBeNull();
-    expect(budget.settle(index, requestRecord({ model:frontier, tokens:{in:input,out:1} }), frontier)).toBe(expected);
+    expect(budget.settle(index, pricedRequest(frontier, input, 1), frontier)).toBe(expected);
   }
 });
 
@@ -100,7 +102,7 @@ it('keeps overlapping reservations and settlements inside the cap in every order
       if (pending.size && which > 3) {
         const [id, served] = Array.from(pending)[which % pending.size];
         pending.delete(id);
-        ledger.settle(id, requestRecord({model:served, tokens:{in:step*128,out:3}}), served);
+        expect(ledger.settle(id, pricedRequest(served, step * 128, 3), served)).toBeGreaterThan(0);
       }
       const { accountedMicroUsd, reservedMicroUsd, remainingMicroUsd } = ledger.snapshot();
       expect(Math.min(accountedMicroUsd, reservedMicroUsd, remainingMicroUsd)).toBeGreaterThanOrEqual(0);

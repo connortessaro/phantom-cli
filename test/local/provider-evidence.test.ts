@@ -3,12 +3,12 @@ import { agentVersion, conditions, learningConditions, ProviderReader, coverage,
 
 const endpoint = 'https://api.openai.com/v1/chat/completions';
 const model = 'gpt-5.4-mini-2026-03-17';
-const config: Settings = { agent: 'opencode', model, provider: 'openai', endpoint, body: { reasoning_effort: 'none', tools: [] } };
+const config: Settings = { agent: 'opencode', agentVersion:'2.5.1', model, provider: 'openai', endpoint, body: { reasoning_effort: 'none', tools: [] } };
 const usage = { prompt_tokens: 1100, completion_tokens: 17, prompt_tokens_details: { cached_tokens: 1024 }, completion_tokens_details: { reasoning_tokens: 0 } };
 const row = (fields: object) => 'data: ' + JSON.stringify({model,...fields}) + '\r\n\r\n';
 const text = (content: string) => row({choices:[{delta:{content}}]});
 const first = row({choices:[{delta:{role:'assistant',content:'',reasoning:'private-thought'}}]});
-const last = row({usage, choices:[]}) + 'data: [DONE]\r\n\r\n';
+const last = row({usage, service_tier:'default', choices:[]}) + 'data: [DONE]\r\n\r\n';
 
 it('retains counts and times through arbitrary SSE splits without recording content or confusing headers with output', () => {
   for (const size of [1,3,9,64,1024]) {
@@ -48,6 +48,10 @@ it('separates inference route, model, effort, tools, agent and version without e
   expect(learningConditions(config)).toBe(base);
   expect(learningConditions({...config,provider:'openrouter',endpoint:'https://openrouter.ai/api/v1/chat/completions'})).toBeNull();
   expect(agentVersion('opencode','opencode/2.5.1 private')).toBe('2.5.1');
+  expect(agentVersion('opencode','opencode/latest/2.5.1')).toBe('2.5.1');
+  for (const header of ['opencode/private/2.5.1','opencode/latest/2.5.1secret','opencode/latest/2.5.1.2','opencode/latest/2.5.111111']) {
+    expect(agentVersion('opencode',header)).toBeUndefined();
+  }
   expect(agentVersion('codex','opencode/2.5.1')).toBeUndefined();
   expect(agentVersion('codex',null,'0.184.1')).toBe('0.184.1');
   expect(agentVersion('pi','pi/private')).toBeUndefined();
@@ -66,8 +70,17 @@ it('preserves missing details as unknown, keeps a reported zero and requires an 
   expect(coverage([{execution:observed},{},{}],4)).toMatchObject({attempts:4,observed:1,matched:1,cached:0,reasoning:1,streamed:0,firstOutput:0});
 });
 
+it('requires a known harness version and service class for full visibility',()=>{
+  const r=new ProviderReader(false,()=>0);
+  r.observe({model,usage});
+  expect(profile(config,r,'ok',10).visibility).toBe('partial');
+  r.observe({service_tier:'default'});
+  expect(profile({...config,agentVersion:undefined},r,'ok',10).visibility).toBe('partial');
+  expect(profile(config,r,'ok',10).visibility).toBe('full');
+});
+
 it('a conflict stays conflicting after another matching frame and cannot earn cost or learning credit',()=>{
-  for (const extra of [{model:'different-private-model'},{usage:{...usage,completion_tokens:21}},
+  for (const extra of [{model:'different-private-model'},{provider:'Azure'},{provider:'private-other'},{usage:{...usage,completion_tokens:21}},
     {usage:{...usage,prompt_tokens_details:{cached_tokens:2000}}},{usage:{...usage,completion_tokens_details:{reasoning_tokens:1}}}]) {
     const reader=new ProviderReader(true,()=>4);
     reader.feed(row({usage})+row(extra)+last);

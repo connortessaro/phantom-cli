@@ -4,6 +4,7 @@ import { afterEach, expect, it } from 'vitest';
 import { taskCommand } from '../../src/agents/task.mts';
 import { cleanDirs, cli, tenv, tmp } from '../helpers/env.ts';
 import { requestRecord } from '../helpers/request-record.ts';
+import { pricedRequest } from '../helpers/priced-request.ts';
 
 afterEach(cleanDirs);
 
@@ -50,7 +51,7 @@ async function attempt(options: {
       const sequence = task.admit(quote);
       if (sequence === null) return;
       const model = quote?.rate.snapshot;
-      task.record(sequence, requestRecord(model ? {model,tokens:{in:100,out:10}} : {}), 'standard',
+      task.record(sequence, model ? pricedRequest(model, 100, 10) : requestRecord(), 'standard',
         options.helperOnly ? 'Helpers' : 'Main', 'primary', model ? 'openai' : 'zai', 0, model);
     };
     for (const id of options.sessions ?? [session]) task.recovery?.observe(id);

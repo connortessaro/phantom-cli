@@ -31,7 +31,7 @@ export function learningConditions(settings: Settings) {
 export function agentVersion(agent: Agent | undefined, value: string | null, verifiedCodex?: string): string | undefined {
   if (agent === 'codex' && verifiedCodex && /^\d{1,5}\.\d{1,5}\.\d{1,5}$/.test(verifiedCodex)) return verifiedCodex;
   if (!value || !agent) return;
-  const pattern = { opencode: 'opencode', claude: 'claude-cli', codex: 'codex_cli_rs', pi: 'pi' }[agent];
+  const pattern = { opencode: 'opencode(?:/latest)?', claude: 'claude-cli', codex: 'codex_cli_rs', pi: 'pi' }[agent];
   return new RegExp('^' + pattern + '/(\\d{1,5}\\.\\d{1,5}\\.\\d{1,5})(?:\\s|$)', 'i').exec(value)?.[1];
 }
 
@@ -240,7 +240,7 @@ const routes = [...knownProviders, 'openrouter', 'vercel', 'chatgpt', 'local', '
 
 function visibility(e: Omit<Execution, 'visibility'>): Execution['visibility'] {
   if (e.completion !== 'complete' || e.modelEvidence !== 'matched' || !e.conditions || e.service === 'other') return 'insufficient';
-  return e.upstream && e.cachedInputTokens !== null && e.reasoningTokens !== null && (!e.stream || e.firstOutput !== null)
+  return e.agentVersion && e.upstream && e.service === 'default' && e.cachedInputTokens !== null && e.reasoningTokens !== null && (!e.stream || e.firstOutput !== null)
     ? 'full' : 'partial';
 }
 
@@ -272,7 +272,7 @@ export function profile(settings: Settings, evidence: ProviderReader | undefined
   const reported = evidence?.reportedUpstream;
   const upstream = direct ?? (via === 'openrouter' ? reported ?? null : null);
   const modelEvidence = identifyModel(settings.model, evidence?.observedModel);
-  const conflict = evidence?.inconsistent || (direct && reported && direct !== reported);
+  const conflict = evidence?.inconsistent || (direct && reported !== undefined && direct !== reported);
   const completion = conflict ? 'conflicting' : outcome !== 'ok' ? 'error' :
     !evidence || evidence.incomplete || (evidence.stream && !evidence.sawDone) ? 'incomplete' : 'complete';
   const usage = completion === 'complete' ? evidence?.usage : null;

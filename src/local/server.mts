@@ -538,7 +538,7 @@ export async function startLocalServer(opts: LocalServerOptions): Promise<LocalS
         firstDispatch = false;
       }
       activity?.selected(tier, target.model, target.account);
-      settings = executionSettings(target, sentBody, dispatch?.model);
+      settings = executionSettings(target, quote ? JSON.parse(quote.body) : sentBody, dispatch?.model);
       providerStarted = performance.now();
       const attempt = await inPlainWords(planSession
         ? await tryPlan(target, sentBody, abort.signal, planSession, elapsed)
