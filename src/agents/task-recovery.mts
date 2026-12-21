@@ -11,7 +11,7 @@ const skipped = {
 export type RecoveryReceipt =
   | { status: 'not-needed' }
   | { status: 'skipped'; reason: keyof typeof skipped }
-  | { status: 'retried'; afterDispatches: number; checks: CheckResult[]; resultRevision: string };
+  | { status: 'retried'; afterDispatches: number; afterElapsedMs: number; checks: CheckResult[]; resultRevision: string };
 
 export function recoveryText(recovery?: RecoveryReceipt) {
   if (!recovery || recovery.status === 'not-needed') return [];
@@ -22,13 +22,17 @@ export function recoveryText(recovery?: RecoveryReceipt) {
 type Verification = Awaited<ReturnType<typeof verifyContract>>;
 type Verify = (prepareRetry?: Parameters<typeof verifyContract>[4]) => Promise<Verification>;
 
-export function taskRecovery(contract: ReturnType<typeof loadContract>, verify: Verify,
+export function taskRecovery(contract: ReturnType<typeof loadContract>, verify: Verify, elapsedMs: () => number,
   state: () => { dispatches: number; routed: boolean; exhausted: boolean }) {
   let session: string | null | undefined;
   let first: Verification | undefined;
   let report: RecoveryReceipt | undefined;
   let started = false;
   return {
+    round(): 1 | 2 | null {
+      if (!started) return 1;
+      return report?.status === 'retried' ? 2 : null;
+    },
     observe(id: string | null) {
       if (started) return session !== null && session !== undefined && session === id;
       if (!id || !/^ses_[a-zA-Z0-9_-]{1,124}$/.test(id) || (session !== undefined && session !== id)) session = null;
@@ -40,11 +44,13 @@ export function taskRecovery(contract: ReturnType<typeof loadContract>, verify: 
       started = true;
       const { dispatches, routed, exhausted } = state();
       let args: string[] | null = null;
+      let afterElapsedMs = 0;
       let reason: keyof typeof skipped = 'unverified';
       first = await verify(async checks => {
         if (exit || !routed) { reason = 'agent-failed'; return; }
         if (exhausted) { reason = 'request-limit'; return; }
         if (!session) { reason = 'no-session'; return; }
+        afterElapsedMs = elapsedMs();
         const failed = contract.criteria.filter((_, i) => checks[i].grade === 'fail');
         const prompt = ['Continue the same task from the current edits. The following acceptance criteria failed.',
           ...failed.map(item => '- ' + item.criterion),
@@ -60,7 +66,7 @@ export function taskRecovery(contract: ReturnType<typeof loadContract>, verify: 
       if (first.grade === 'pass') report = { status: 'not-needed' };
       else if (!args || first.issue || !first.resultRevision) report = { status: 'skipped', reason: first.issue ? 'unverified' : reason };
       else {
-        report = { status: 'retried', afterDispatches: dispatches, checks: first.checks, resultRevision: first.resultRevision };
+        report = { status: 'retried', afterDispatches: dispatches, afterElapsedMs, checks: first.checks, resultRevision: first.resultRevision };
         return args;
       }
       return null;

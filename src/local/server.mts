@@ -362,6 +362,8 @@ export async function startLocalServer(opts: LocalServerOptions): Promise<LocalS
   }
 
   async function chat(req: IncomingMessage, res: ServerResponse, format: AgentFormat | null) {
+    const round = opts.task?.recovery?.round();
+    const sameRound = () => round !== null && round === opts.task?.recovery?.round();
     const arrived = performance.now();
     const at = new Date().toISOString();
     const msSince = (start: number) => Math.round(performance.now() - start);
@@ -383,7 +385,11 @@ export async function startLocalServer(opts: LocalServerOptions): Promise<LocalS
     };
     const block = opts.blocked?.();
     if (block) return refusePolicy('routing_blocked', block);
+    const refuseRound = () => refusePolicy('task_round', 'This request arrived outside the active task attempt.');
+    const refuseLimit = () => refusePolicy('task_limit', 'PHANTOM reached your task limit.');
     const bytes = await readCappedBody(req);
+    if (!sameRound()) return refuseRound();
+    if (opts.task && !opts.task.mayRoute()) return refuseLimit();
     if (bytes === OVER_BODY_CAP) return refuse(413, 'request_too_large', 'phantom takes a request body of up to 32 MB.');
     let agentBody: Json;
     try {
@@ -536,9 +542,10 @@ export async function startLocalServer(opts: LocalServerOptions): Promise<LocalS
       if (abort.signal.aborted) return finish(noAnswer('client-closed'));
       const blocked = opts.blocked?.();
       if (blocked) return refusePolicy('routing_blocked', blocked);
+      if (!sameRound()) return refuseRound();
       if (opts.task && (!planSession || planSession.kind === 'signed-in')) {
         const sequence = opts.task.admit();
-        if (sequence === null) return refusePolicy('task_limit', 'PHANTOM reached your task limit.');
+        if (sequence === null) return refuseLimit();
         dispatch = { sequence, started: performance.now(), decisionMs: firstDispatch ? decide : 0 };
         firstDispatch = false;
       }

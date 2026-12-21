@@ -156,6 +156,8 @@ it('rejects a different or absent main session before sending recovery work to t
     checks: [{ id: 'rates', criterion: 'Keep rates valid.', command: [process.execPath, checker] }] }));
   let out = '';
   const pick = vi.fn(async () => nextPick);
+  const opened = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
   const send = vi.fn(async () => Response.json({ model: CONFIG.tiers.standard.model }));
   const headers = { 'x-phantom-opencode-request-kind': 'primary', 'x-opencode-session-id': 'ses_original' };
   const code = await taskCommand({
@@ -164,14 +166,33 @@ it('rejects a different or absent main session before sending recovery work to t
   }, async ({ task }) => {
     await start(CONFIG, { task, opencode: 'edit-signals', picker: pick, fetchChatCompletions: send });
     await (await chat(simple, headers)).text();
-    const args = await task!.recovery!.next(0, async () => {});
+    pick.mockImplementationOnce(async () => {
+      opened.resolve();
+      await release.promise;
+      return nextPick;
+    });
+    const late = chat(simple, headers);
+    await opened.promise;
+    const during: number[] = [];
+    const args = await task!.recovery!.next(0, async () => {
+      for (const kind of ['primary', 'title']) {
+        const response = await chat(simple, { ...headers, 'x-phantom-opencode-request-kind': kind });
+        during.push(response.status);
+        await response.text();
+      }
+    });
+    release.resolve();
+    const response = await late;
+    await response.text();
     expect(args?.slice(0, 3)).toEqual(['run', '--session', 'ses_original']);
+    expect(during).toEqual([403, 403]);
+    expect(response.status).toBe(403);
     for (const id of ['', 'ses_other']) {
       const denied = await chat(simple, { ...headers, 'x-opencode-session-id': id });
       expect(denied.status).toBe(403);
       expect(await denied.text()).toContain('task_session');
     }
-    expect(pick).toHaveBeenCalledTimes(1);
+    expect(pick).toHaveBeenCalledTimes(2);
     expect(send).toHaveBeenCalledTimes(1);
     await (await chat(simple, headers)).text();
     return 0;
@@ -180,6 +201,28 @@ it('rejects a different or absent main session before sending recovery work to t
   expect(send).toHaveBeenCalledTimes(2);
   expect(JSON.parse(out)).toMatchObject({ dispatches: 2, recovery: { status: 'retried', afterDispatches: 1 } });
   expect(out + JSON.stringify(await saved())).not.toContain('ses_');
+});
+
+it('stops before sending more task messages to the tier service after the final allowed dispatch', async () => {
+  const pick = vi.fn(async () => nextPick);
+  const send = vi.fn(async () => Response.json({ model: CONFIG.tiers.standard.model }));
+  let out = '';
+  await taskCommand({
+    env, argv: ['task', PROMPT, '--json', '--max-requests', '1'], flags: {}, subcommand: undefined, table: false,
+    baseUrl: undefined, io: { stdout: s => { out += s; }, stderr: () => {} },
+  }, async ({ task }) => {
+    await start(CONFIG, { task, opencode: 'edit-signals', picker: pick, fetchChatCompletions: send });
+    await (await chat(simple, { 'x-phantom-opencode-request-kind': 'primary' })).text();
+    for (const kind of ['primary', 'title']) {
+      const denied = await chat(simple, { 'x-phantom-opencode-request-kind': kind });
+      expect(denied.status).toBe(403);
+      expect(await denied.text()).toContain('task_limit');
+    }
+    return 0;
+  });
+  expect(pick).toHaveBeenCalledTimes(1);
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(JSON.parse(out)).toMatchObject({ limit: 'request', dispatches: 1, verdict: 'unknown' });
 });
 
 it('records a retry and credential fallback once each under the same decision', async () => {

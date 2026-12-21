@@ -81,17 +81,23 @@ it('resumes the exact task once, retains the first failure and reruns all checks
     checks: [{grade:'pass'},{grade:'pass'}], unresolved: [],
     recovery: { status: 'retried', afterDispatches: 1, checks: [{grade:'pass'},{grade:'fail'}] } });
   expect(receipt.recovery.resultRevision).not.toBe(receipt.resultRevision);
+  expect(receipt.recovery.afterElapsedMs).toBeGreaterThanOrEqual(1);
+  expect(receipt.recovery.afterElapsedMs).toBeLessThanOrEqual(receipt.elapsedMs);
   expect(receipt.steps.map((s: {attemptId:string}) => s.attemptId)).toEqual([receipt.taskId + ':1',receipt.taskId + ':2']);
   const failed = await attempt();
   expect(failed.code).toBe(1);
   expect(failed.receipt.dispatches).toBe(2);
   expect(readFileSync(failed.calls,'utf8')).toBe('xx');
-  expect((await attempt({ text:true, fix:true })).out).toContain('Retried once');
+  const text = (await attempt({ text:true, fix:true })).out;
+  expect(text).toContain('Retried once');
+  expect(text).toMatch(/Retry added 1 provider call  ·  \d+ ms  ·  cost unknown/);
+  expect(text).toContain('2 provider attempts');
 });
 
 it('leaves default behavior unchanged and refuses an implicit retry or a third attempt', async () => {
   const legacy = await attempt({ enable:false });
   expect(legacy.receipt.recovery).toBeUndefined();
+  expect((await attempt({ enable:false, text:true })).out).not.toContain('Retry added');
   expect(legacy.receipt.dispatches).toBe(1);
   expect((await attempt({ passed:true })).receipt.recovery.status).toBe('not-needed');
   for (const flags of [[retry],[retry+'=1'],[retry,retry]]) {
@@ -125,6 +131,7 @@ it('invalidates intervening changes and requires successful main work in the sec
     expect(result.receipt.verdict).toBe('unknown');
     expect(result.code).toBe(2);
   }
+  expect((await attempt({ secondPrimary:false, text:true })).out).toContain('No successful main request during the retry.');
 });
 
 it('invalidates the cached result when the task stops before the receipt is final', async () => {
