@@ -60,10 +60,17 @@ export const COMMANDS: readonly CommandDefinition[] = [
     help: '  resume                            resume paused routing' },
   {
     name: 'task', handler: input => taskCommand(input, launchAgent), skipTelemetry: true,
-    flags: { kind: 'checked', names: ['max-requests', 'timeout-seconds', 'protect-check', 'contract', 'retry-on-failure'] },
-    help: `  phantom task "<goal>" [--max-requests N] [--timeout-seconds N] [--json]
+    flags: { kind: 'checked', names: ['max-usd', 'max-requests', 'timeout-seconds', 'protect-check', 'contract', 'retry-on-failure'] },
+    help: `  phantom task "<goal>" [--max-usd AMOUNT] [--max-requests N] [--timeout-seconds N] [--json]
     [--protect-check FILE] [-- program args...]
-  phantom task --contract FILE [--retry-on-failure] [--max-requests N] [--timeout-seconds N] [--json]
+  phantom task --contract FILE [--retry-on-failure] [--max-usd AMOUNT]
+    [--max-requests N] [--timeout-seconds N] [--json]
+  Use --max-usd 10 to cap routed model calls at published list prices.
+  Supports direct OpenAI text calls to GPT-5.4 mini (2026-03-17) and
+  GPT-5.4 (2026-03-05). With a cap, PHANTOM uses those snapshots and
+  reserves the full context and output allowance before each call.
+  Missing usage keeps the reserve. Unsupported requests stop the task.
+  This excludes external tools, taxes and account-specific fees.
   Add --retry-on-failure to give OpenCode one more attempt in the same session.
   PHANTOM sends the failed criteria and rechecks all results. Both attempts
   share your limits. A retry can cost more. Unknown checks stop the retry.

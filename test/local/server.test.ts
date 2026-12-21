@@ -145,6 +145,114 @@ async function taskReceipt(responses: Response[], maxRequests = 10) {
   return receipt;
 }
 
+const pinnedMini = 'gpt-5.4-mini-2026-03-17';
+const cappedConfig = {
+  accounts: { a: { kind:'openai', keyEnv:'OPENAI_API_KEY' }, b: { kind:'openai', keyEnv:'SECOND_API_KEY' } },
+  tiers: { standard: { account:'a', model:'gpt-5.4-mini' }, frontier: { account:'b', model:'gpt-5.4' } },
+};
+
+async function cappedTask(cap: string, send: NonNullable<LocalServerOptions['fetchChatCompletions']>,
+  run: () => Promise<void>, config: object = cappedConfig) {
+  let out = '';
+  const code = await taskCommand({
+    env, argv: ['task', PROMPT, '--json', '--max-usd', cap], flags: {}, subcommand: undefined, table:false,
+    baseUrl:undefined, io:{ stdout:line => { out += line; }, stderr:() => {} },
+  }, async ({ task }) => {
+    await start(config, { task, opencode:'edit-signals', wait:async () => {}, fetchChatCompletions:send });
+    await run();
+    return 0;
+  });
+  expect(code).toBe(2);
+  expect(out).not.toContain(PROMPT);
+  return JSON.parse(out);
+}
+
+it('limits direct OpenAI calls to the priced snapshot even with repeated input fields', async () => {
+  const served = vi.fn(async (_url: string, init: RequestInit) => {
+    expect(init.redirect).toBe('error');
+    expect(JSON.parse(String(init.body))).toMatchObject({ model:pinnedMini, max_completion_tokens:32000,
+      service_tier:'default', stream_options:{include_usage:true}, store:false, n:1 });
+    const chunk = { model:pinnedMini, usage:{prompt_tokens:12,completion_tokens:2}, service_tier:'default' };
+    return new Response('data: ' + JSON.stringify(chunk) + '\n\ndata: [DONE]\n\n', { headers:{'content-type':'text/event-stream'} });
+  });
+  const receipt = await cappedTask('0.444018', served, async () => {
+    const body = '{"model":"other","n":5,"stream":true,"max_completion_tokens":32000,"messages":[],"n":1}';
+    for (const kind of ['title','primary','primary']) {
+      const answer = await chat(body, { 'x-phantom-opencode-request-kind':kind });
+      await answer.text();
+    }
+  });
+  expect(served).toHaveBeenCalledTimes(2);
+  expect(receipt).toMatchObject({dispatches:2, listPriceMicroUsd:36, limit:'spending',
+    budget:{accountedMicroUsd:36, reservedMicroUsd:0, remainingMicroUsd:443982}});
+  expect(receipt.steps.map((s: { model:string })=>s.model)).toEqual([pinnedMini,pinnedMini]);
+});
+
+it.each([
+  ['automatic retry',503], ['account fallback',401],
+] as const)('reserves the original attempt and blocks an unaffordable %s', async (_, status) => {
+  const send = vi.fn(async () => new Response('', {status,headers:{'retry-after':'1'}}));
+  const receipt = await cappedTask('1',send,async () => {
+    const response = await chat(simple);
+    expect(response.status).toBe(403);
+    await response.text();
+  });
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(receipt).toMatchObject({dispatches:1, limit:'spending',listPriceMicroUsd:null,
+    budget:{accountedMicroUsd:0,reservedMicroUsd:876000,remainingMicroUsd:124000}});
+});
+
+it('shares one spend limit across parallel requests and stops before the next decision', async () => {
+  const entered = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const send = vi.fn(async () => {
+    entered.resolve();
+    await release.promise;
+    return Response.json({model:pinnedMini});
+  });
+  const decide = vi.fn(picker);
+  picker = decide;
+  const receipt = await cappedTask('1',send,async () => {
+    const first = chat(simple);
+    await entered.promise;
+    try {
+      for (const kind of ['title','primary']) {
+        const next = await chat(simple, {'x-phantom-opencode-request-kind':kind});
+        expect(next.status).toBe(403);
+        await next.text();
+      }
+    } finally {
+      release.resolve();
+      await (await first).text();
+    }
+  });
+  expect(decide).toHaveBeenCalledTimes(2);
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(receipt.budget.reservedMicroUsd).toBe(876000);
+});
+
+it('retains the entire reservation for incomplete streams and conflicting provider evidence', async () => {
+  const chunk = (count:number, service_tier = 'default') => 'data: ' + JSON.stringify({
+    model:pinnedMini,service_tier,usage:{prompt_tokens:8,completion_tokens:count},
+  }) + '\n\n';
+  const done = 'data: [DONE]\n\n';
+  const bodies = [chunk(1),chunk(1)+chunk(2)+done,chunk(1,'priority')+done];
+  const receipt = await cappedTask('3',async () => new Response(bodies.shift(),{headers:{'content-type':'text/event-stream'}}),async () => {
+    for (let i=0; i<3; i++) await (await chat(simple)).text();
+  });
+  expect(receipt).toMatchObject({dispatches:3,tokens:null,listPriceMicroUsd:null,
+    budget:{reservedMicroUsd:3*876000,accountedMicroUsd:0}});
+});
+
+it('never sends capped work through an unsupported gateway', async () => {
+  const send = vi.fn(async () => Response.json({}));
+  const receipt = await cappedTask('40',send,async () => {
+    expect((await chat(simple)).status).toBe(403);
+  }, CONFIG);
+  expect(send).not.toHaveBeenCalled();
+  expect(receipt).toMatchObject({dispatches:0,limit:'unpriced'});
+});
+
 it('rejects a different or absent main session before sending recovery work to the router', async () => {
   const root = tmp();
   const filename = path.join(root, 'task.json');

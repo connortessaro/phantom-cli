@@ -12,6 +12,7 @@ import { shown } from '../local/redact.mts';
 import type { RequestRecord } from '../local/request-log.mts';
 import { whyInWords } from '../local/status-line.mts';
 import { protectCheck, type ProtectedCheck } from './task-check.mts';
+import { quoteChat, readMicroUsd, taskBudget, type BudgetReceipt, type ChatQuote } from './task-budget.mts';
 import { loadContract, verifyContract } from './task-contract.mts';
 import { taskRecovery, recoveryText, type RecoveryReceipt } from './task-recovery.mts';
 import type { TypeCheck } from './type-checks.mts';
@@ -21,14 +22,15 @@ export type TaskSession = {
   contract?: boolean;
   recovery?: ReturnType<typeof taskRecovery>;
   mayRoute(): boolean;
-  admit(): number | null;
+  quote?: (provider: string, model: string, endpoint: string, body: Record<string, unknown>) => ChatQuote | null;
+  admit(quote?: ChatQuote | null): number | null;
   start(bin: string, args: string[], env: Env): Promise<number>;
   record(sequence: number, record: RequestRecord, actual: Tier, worker: WorkerName, kind: OpenCodeRequestKind | undefined,
     provider: string, editFailures: number | null, observedModel?: string | null, typeCheck?: TypeCheck): void;
 };
 
 function usage(): never {
-  die('Use phantom task "<goal>" [--max-requests N] [--timeout-seconds N] [--protect-check FILE] [--json] [-- program args...]. For one retry, use phantom task --contract FILE --retry-on-failure.', 'task_usage');
+  die('Use phantom task "<goal>" [--max-usd AMOUNT] [--max-requests N] [--timeout-seconds N] [--protect-check FILE] [--json] [-- program args...]. For one retry, use phantom task --contract FILE --retry-on-failure.', 'task_usage');
 }
 
 function options(input: string[]) {
@@ -51,12 +53,16 @@ function options(input: string[]) {
       protectedFiles.add(resolve(file));
       continue;
     }
-    const match = /^(--json|--table|--retry-on-failure|--max-requests|--timeout-seconds)(?:=(.*))?$/.exec(argv[i]);
+    const match = /^(--json|--table|--retry-on-failure|--max-usd|--max-requests|--timeout-seconds)(?:=(.*))?$/.exec(argv[i]);
     if (!match || flags.has(match[1])) usage();
     const [, key, inline] = match;
     const toggle = key === '--json' || key === '--table' || key === '--retry-on-failure';
     if (toggle && inline !== undefined) usage();
     const value = toggle ? '1' : inline ?? argv[++i];
+    if (key === '--max-usd') {
+      flags.set(key, readMicroUsd(value) ?? usage());
+      continue;
+    }
     if (!/^[1-9]\d{0,5}$/.test(value)) usage();
     flags.set(key, Number(value));
   }
@@ -64,7 +70,7 @@ function options(input: string[]) {
   const retry = flags.has('--retry-on-failure');
   if (retry && !contract) usage();
   return { goal, contract, check, retry, protectedFiles: contract?.protectedFiles ?? [...protectedFiles],
-    json: flags.has('--json'), maxRequests: flags.get('--max-requests'), seconds: flags.get('--timeout-seconds') };
+    json: flags.has('--json'), maxRequests: flags.get('--max-requests'), seconds: flags.get('--timeout-seconds'), capMicroUsd: flags.get('--max-usd') };
 }
 
 function checkEnv(env: Env): Env {
@@ -142,6 +148,7 @@ function listPrice(steps: Step[], count: number) {
 }
 
 function receiptText(report: ReturnType<typeof summarize>, files: string[] | null) {
+  const money = (amount: number) => '$' + (amount / 1e6).toFixed(6);
   const retry = report.recovery?.status === 'retried' ? report.recovery : null;
   const summary = recoveryText(report.recovery);
   if (retry) {
@@ -153,6 +160,8 @@ function receiptText(report: ReturnType<typeof summarize>, files: string[] | nul
   return [
     'PHANTOM  ·  ' + report.verdict.toUpperCase() + '  ·  ' + report.checkStatus,
     ...summary,
+    ...(report.budget ? ['  Model limit ' + money(report.budget.capMicroUsd) + '  ·  reserved ' + money(report.budget.reservedMicroUsd)
+      + '  ·  remaining ' + money(report.budget.remainingMicroUsd)] : []),
     ...(report.checks ?? []).map(c => '  ' + c.grade.toUpperCase() + '  ' + c.id + '  ·  ' + c.elapsedMs + ' ms'
       + (c.grade === 'pass' ? '' : c.exit !== null ? '  ·  exit ' + c.exit : '  ·  no exit status')),
     ...(report.unresolved?.length ? ['  Unresolved  ' + report.unresolved.join(', ')] : []),
@@ -164,7 +173,10 @@ function receiptText(report: ReturnType<typeof summarize>, files: string[] | nul
       + (step.picked === step.target ? '' : ' (fallback from ' + step.picked + ')') + (step.outcome === 'ok' ? '' : '  ·  ' + step.outcome)),
     ...(report.tokens ? ['  Tokens  ' + report.tokens.in + ' in  ·  ' + report.tokens.out + ' out'] : ['  Token usage incomplete']),
     ...(files ? ['  Working tree changes  ' + files.length, ...files.slice(0, 12).map(file => '    ' + shown(JSON.stringify(file)))] : ['  Working tree comparison unavailable']),
-    ...(report.limit ? [report.limit === 'interrupt' ? '  Interrupted.' : '  Stopped at the ' + report.limit + ' limit.'] : []),
+    ...(report.limit ? [report.limit === 'interrupt' ? '  Interrupted.'
+      : report.limit === 'unpriced' ? '  Stopped before a call without a reliable price. See phantom task --help.'
+      : report.limit === 'spending' ? '  Stopped before the next call. Its maximum price exceeds the remaining budget.'
+      : '  Stopped at the ' + report.limit + ' limit.'] : []),
     ...(!report.routed ? [retry ? '  No successful main request during the retry.' : '  No successful main request observed. Routing unverified.'] : []),
     ...(report.verdict === 'unknown' ? ['  Verify the work before accepting it.'] : []),
   ].join('\n') + '\n';
@@ -176,7 +188,7 @@ function routedMain(steps: Step[], after = 0) {
 
 function summarize(taskId: string, steps: Step[], dispatches: number, checkExit: number | null, requested: boolean,
   agentExit: number, limit: string | null, elapsedMs: number, files: string[] | null, protectedCheck?: ProtectedCheck,
-  evidence?: Awaited<ReturnType<typeof verifyContract>>, recovery?: RecoveryReceipt) {
+  evidence?: Awaited<ReturnType<typeof verifyContract>>, recovery?: RecoveryReceipt, budget?: BudgetReceipt) {
   const grade = evidence?.grade ?? (checkExit === null ? 'unknown' : checkExit === 0 ? 'pass' : 'fail');
   const verified = grade !== 'unknown';
   const routed = routedMain(steps, recovery?.status === 'retried' ? recovery.afterDispatches : 0);
@@ -189,6 +201,7 @@ function summarize(taskId: string, steps: Step[], dispatches: number, checkExit:
     ...(protectedCheck && { protectedCheck }),
     ...evidence,
     ...(recovery && { recovery }),
+    ...(budget && { budget }),
     grade, verdict, routed,
     changedPaths: files?.length ?? null, elapsedMs, limit, dispatches,
     tokens: complete && steps.every(s => s.tokens !== null)
@@ -200,7 +213,8 @@ function summarize(taskId: string, steps: Step[], dispatches: number, checkExit:
 
 export async function taskCommand(input: CommandInput, launch: (command: CommandInput) => Promise<number>) {
   const { env, io } = input;
-  const { goal, contract, check, retry, protectedFiles, json, maxRequests, seconds } = options(input.argv);
+  const { goal, contract, check, retry, protectedFiles, json, maxRequests, seconds, capMicroUsd } = options(input.argv);
+  const budget = capMicroUsd === undefined ? undefined : taskBudget(capMicroUsd);
   const started = performance.now();
   const elapsedMs = () => Math.round(performance.now() - started);
   const deadline = seconds ? started + seconds * 1000 : Infinity;
@@ -229,7 +243,16 @@ export async function taskCommand(input: CommandInput, launch: (command: Command
     signal: controller.signal,
     contract: Boolean(contract),
     mayRoute,
-    admit: () => mayRoute() ? ++dispatches : null,
+    quote: budget && ((...args) => quoteChat(catalog, ...args)),
+    admit(quote) {
+      if (!mayRoute()) return null;
+      const refusal = budget?.reserve(dispatches + 1, quote);
+      if (refusal) {
+        stop(refusal);
+        return null;
+      }
+      return ++dispatches;
+    },
     async start(bin, args, childEnv) {
       if (stopped()) return 1;
       return (await runProcess(bin, args, childEnv, json, controller.signal)) ?? 1;
@@ -241,7 +264,8 @@ export async function taskCommand(input: CommandInput, launch: (command: Command
       const servedModel = observedModel && (modelEvidence === 'matched' || findModel(catalog, provider, observedModel))
         ? shown(observedModel) : null;
       const price = findModel(catalog, provider, record.model)?.price;
-      const estimate = tokens && price && !price.varies && outcome === 'ok' && modelEvidence === 'matched'
+      const estimate = budget ? budget.settle(sequence, record, observedModel)
+        : tokens && price && !price.varies && outcome === 'ok' && modelEvidence === 'matched'
         ? Math.ceil(tokens.in * price.inputPerMillion + tokens.out * price.outputPerMillion) : null;
       steps.push({ sequence, attemptId: taskId + ':' + sequence, status: record.status, heldRequests: record.held_requests ?? null,
         ...(typeCheck && { typeCheck }),
@@ -277,7 +301,7 @@ export async function taskCommand(input: CommandInput, launch: (command: Command
     const recovery = task.recovery?.finish(stopped());
     const evidence = recovery?.evidence ?? await verify?.();
     const report = summarize(taskId, steps, dispatches, checkExit, Boolean(check.length), agentExit, limit,
-      elapsedMs(), files, guard?.result, evidence, recovery?.report);
+      elapsedMs(), files, guard?.result, evidence, recovery?.report, budget?.snapshot());
     io.stdout(json ? JSON.stringify(report) + '\n' : receiptText(report, files));
     return report.verdict === 'unknown' ? 2 : report.verdict === 'failed' ? 1 : 0;
   } finally {

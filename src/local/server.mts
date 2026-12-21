@@ -83,6 +83,7 @@ class UsageReader {
   usage: { in: number; out: number } | null = null;
   observedModel?: string | null;
   sawDone = false;
+  inconsistent = false;
 
   private readonly stream: boolean;
   private readonly observeModel: boolean;
@@ -112,14 +113,16 @@ class UsageReader {
 
   private read(json: string): void {
     if (json.trim() === '[DONE]') this.sawDone = true;
-    if (!json.includes('"usage"') && !(this.observeModel && json.includes('"model"'))) return;
+    if (!json.includes('"usage"') && !(this.observeModel && (json.includes('"model"') || json.includes('"service_tier"')))) return;
     try {
-      const { model, usage } = JSON.parse(json) as { model?: unknown; usage?: { prompt_tokens?: unknown; completion_tokens?: unknown } };
+      const { model, usage, service_tier } = JSON.parse(json) as { model?: unknown; service_tier?: unknown; usage?: { prompt_tokens?: unknown; completion_tokens?: unknown } };
+      if (service_tier != null && service_tier !== 'default') this.inconsistent = true;
       if (this.observeModel && typeof model === 'string' && model.length > 0 && model.length <= 256) {
         this.observedModel = this.observedModel === undefined || this.observedModel === model ? model : null;
       }
       if (typeof usage?.prompt_tokens === 'number' && Number.isSafeInteger(usage.prompt_tokens) && usage.prompt_tokens >= 0
         && typeof usage.completion_tokens === 'number' && Number.isSafeInteger(usage.completion_tokens) && usage.completion_tokens >= 0) {
+        if (this.usage && (this.usage.in !== usage.prompt_tokens || this.usage.out !== usage.completion_tokens)) this.inconsistent = true;
         this.usage = { in: usage.prompt_tokens, out: usage.completion_tokens };
       }
     } catch {
@@ -185,6 +188,7 @@ type Ended = { status: number | null; outcome: Outcome; firstByte: number | null
 
 type RelayContext = {
   observeModel: boolean;
+  capped: boolean;
   res: ServerResponse;
   target: Target;
   signal: AbortSignal;
@@ -271,7 +275,8 @@ async function relayAnswer(ctx: RelayContext, answer: Response): Promise<void> {
   if (outcome === 'stream-failed') res.destroy();
   else res.end();
   usage.done();
-  ctx.finish({ status: answer.status, outcome, firstByte: ctx.firstByte, tokens: usage.usage, observedModel: usage.observedModel });
+  const reliable = !ctx.capped || (!usage.inconsistent && (!ctx.received.sse || usage.sawDone));
+  ctx.finish({ status: answer.status, outcome, firstByte: ctx.firstByte, tokens: reliable ? usage.usage : null, observedModel: usage.observedModel });
 }
 
 async function relayPlan(ctx: RelayContext, answer: Response, wantsUsage: boolean): Promise<void> {
@@ -300,14 +305,15 @@ export async function startLocalServer(opts: LocalServerOptions): Promise<LocalS
   const inFlight = new Set<Promise<void>>();
   let pending = 0;
 
-  async function tryKeyAccount(target: Target, raw: string, accept: string | undefined, signal: AbortSignal, dispatch: ProviderDispatch): Promise<Attempt> {
+  async function tryKeyAccount(target: Target, raw: string, accept: string | undefined, signal: AbortSignal, dispatch: ProviderDispatch, cappedBody?: string): Promise<Attempt> {
     let answer: Response;
     try {
       const url = endpoints[formatTarget(target)];
       const init = {
         method: 'POST',
         headers: { 'content-type': 'application/json', accept: accept ?? 'application/json', 'user-agent': `phantom-local/${VERSION}`, authorization: `Bearer ${keys[target.account]}` },
-        body: withModel(raw, target.model),
+        body: cappedBody ?? withModel(raw, target.model),
+        ...(cappedBody && { redirect: 'error' as const }),
         signal,
       };
       answer = await (opts.fetchChatCompletions ? opts.fetchChatCompletions(url, init, dispatch) : fetch(url, init));
@@ -460,7 +466,7 @@ export async function startLocalServer(opts: LocalServerOptions): Promise<LocalS
       if (opts.trace) received.parts.push(text);
     };
 
-    let dispatch: { sequence: number; started: number; decisionMs: number } | undefined;
+    let dispatch: { sequence: number; started: number; decisionMs: number; model: string } | undefined;
     let firstDispatch = true;
     const requestRecord = (end: Ended): RequestRecord => {
       return {
@@ -478,7 +484,7 @@ export async function startLocalServer(opts: LocalServerOptions): Promise<LocalS
         ...(pick.heldRequests !== undefined && { held_requests: pick.heldRequests }),
         ...(pick.noTier && { because: pick.noTier.cause }),
         account: target.account,
-        model: target.model,
+        model: dispatch?.model ?? target.model,
         ...(end.code && { code: end.code }),
         status: end.status,
         outcome: end.outcome,
@@ -517,6 +523,7 @@ export async function startLocalServer(opts: LocalServerOptions): Promise<LocalS
 
     function send(attempt: Attempt, imagesLeftOut: boolean) {
       const ctx: RelayContext = {
+        capped: Boolean(opts.task?.quote),
         observeModel: Boolean(opts.task),
         res,
         target,
@@ -543,10 +550,11 @@ export async function startLocalServer(opts: LocalServerOptions): Promise<LocalS
       const blocked = opts.blocked?.();
       if (blocked) return refusePolicy('routing_blocked', blocked);
       if (!sameRound()) return refuseRound();
+      const quote = opts.task?.quote?.(account.provider, target.model, endpoints[formatTarget(target)], sentBody);
       if (opts.task && (!planSession || planSession.kind === 'signed-in')) {
-        const sequence = opts.task.admit();
+        const sequence = opts.task.admit(quote);
         if (sequence === null) return refuseLimit();
-        dispatch = { sequence, started: performance.now(), decisionMs: firstDispatch ? decide : 0 };
+        dispatch = { sequence, started: performance.now(), decisionMs: firstDispatch ? decide : 0, model: quote?.rate.snapshot ?? target.model };
         firstDispatch = false;
       }
       activity?.selected(tier, target.model, target.account);
@@ -554,7 +562,7 @@ export async function startLocalServer(opts: LocalServerOptions): Promise<LocalS
         ? await tryPlan(target, sentBody, abort.signal, planSession)
         : await tryKeyAccount(target, imagesLeftOut ? JSON.stringify(sentBody) : raw, accept, abort.signal, {
           requestId: id, workerId: worker, kind, shellExit: check,
-        }));
+        }, quote?.body));
       if (abort.signal.aborted) {
         if (attempt.kind !== 'reply') await attempt.answer.body?.cancel().catch(() => {});
         return finish(noAnswer('client-closed'));

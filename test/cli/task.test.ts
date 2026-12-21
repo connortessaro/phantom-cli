@@ -32,6 +32,23 @@ async function execute(args: string[], run: (task: TaskSession) => Promise<numbe
   return { code, out };
 }
 
+it('accepts an exact dollar cap and refuses a dispatch without a quote', async () => {
+  for (const value of ['0', '01', '0.0000001', '1.', '-1', '+2', '1e4', 'Infinity', '1,00', '1000000']) {
+    expect((await cli(['task', 'fix', '--max-usd=' + value], tenv())).error().code).toBe('task_usage');
+  }
+  for (const [value, capMicroUsd] of [['40', 40000000], ['1.23', 1230000], ['0.000001', 1]] as const) {
+    const { code, out } = await execute(['--json', '--max-usd=' + value], task => {
+      expect(task.admit()).toBeNull();
+      expect(task.mayRoute()).toBe(false);
+      return 1;
+    });
+    expect(code).toBe(2);
+    expect(JSON.parse(out)).toMatchObject({ dispatches: 0, limit: 'unpriced', budget: {
+      capMicroUsd, reservedMicroUsd: 0, accountedMicroUsd: 0, remainingMicroUsd: capMicroUsd,
+    } });
+  }
+});
+
 it('commits the task identity before launch and never reuses it for an identical goal', async () => {
   const identities = new Set<string>();
   for (let n = 0; n < 2; n++) {
