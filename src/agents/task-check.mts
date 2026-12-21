@@ -50,7 +50,7 @@ export async function watchFiles(files: string[], stopped: () => boolean) {
   const result: ProtectedCheck = { files: files.length, revision: start.revision, status: 'not-run' };
   return {
     result,
-    revisionForReview() {
+    revisionWithIdentity() {
       const identity = start.stamps.map(stamp => stamp.map(String));
       return createHash('sha256').update(JSON.stringify([files, identity, start.revision])).digest('hex');
     },

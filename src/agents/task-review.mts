@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import { lstatSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import { CliError, die } from '../core/errors.mts';
@@ -6,6 +5,7 @@ import type { CommandInput } from '../core/helpers.mts';
 import { loadPrivateRecord, lockPrivateRecord, savePrivateRecord } from '../core/private-record.mts';
 import { stateDir, type Env } from '../core/state.mts';
 import { shown } from '../local/redact.mts';
+import { taskIdPattern, projectFingerprint } from './task-identity.mts';
 import { watchFiles } from './task-check.mts';
 import type { CheckResult } from './task-contract.mts';
 
@@ -13,7 +13,6 @@ type Identity = { version: 1; taskId: string; project: string; gradeAtRun: Check
 type Review = Identity & ({ state: 'withdrawn' } |
   { state: 'pending' | 'accepted' | 'rejected'; files: string[]; revision: string });
 type Action = 'accept' | 'reject' | 'withdraw' | undefined;
-const project = () => createHash('sha256').update(realpathSync(process.cwd())).digest('hex');
 const recordPath = (env: Env, id: string) => path.join(stateDir(env), 'reviews', id + '.json');
 
 function validNames(names: string[]) {
@@ -50,7 +49,7 @@ export async function watchReview(names: string[], stopped: () => boolean) {
   const files = regularFiles(names, false);
   const snapshot = files && await watchFiles(files, stopped);
   if (!snapshot) return;
-  return async () => regularFiles(names, false) && await snapshot.matches() ? snapshot.revisionForReview() : undefined;
+  return async () => regularFiles(names, false) && await snapshot.matches() ? snapshot.revisionWithIdentity() : undefined;
 }
 
 export function openReview(env: Env, taskId: string, gradeAtRun: Identity['gradeAtRun'], files: string[], revision?: string) {
@@ -61,7 +60,7 @@ export function openReview(env: Env, taskId: string, gradeAtRun: Identity['grade
       const unlock = lockPrivateRecord(env, file);
       try {
         if (loadPrivateRecord(file) !== undefined) throw Error();
-        const review: Review = { version: 1, taskId, gradeAtRun, project: project(), state: 'pending', files, revision };
+        const review: Review = { version: 1, taskId, gradeAtRun, project: projectFingerprint(), state: 'pending', files, revision };
         savePrivateRecord(env, file, review);
         return { state: 'pending', files: files.length };
       } finally {
@@ -74,7 +73,7 @@ export function openReview(env: Env, taskId: string, gradeAtRun: Identity['grade
 
 function readReview(file: string, taskId: string) {
   const row = loadPrivateRecord(file) as Review;
-  if (row?.version !== 1 || row.taskId !== taskId || row.project !== project() ||
+  if (row?.version !== 1 || row.taskId !== taskId || row.project !== projectFingerprint() ||
     !['pass', 'fail', 'unknown'].includes(row.gradeAtRun)) throw Error();
   if (row.state !== 'withdrawn' && (!['pending', 'accepted', 'rejected'].includes(row.state) ||
     !validNames(row.files) || typeof row.revision !== 'string' || !/^[a-f0-9]{64}$/.test(row.revision))) throw Error();
@@ -111,7 +110,7 @@ export async function reviewCommand({ argv, io, env }: CommandInput) {
   const format = args.at(-1);
   if (format === '--table' || format === '--json') args.pop();
   const action = args[0];
-  if (!/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(taskId) ||
+  if (!taskIdPattern.test(taskId) ||
     args.length > 1 || (action !== undefined && action !== 'accept' && action !== 'reject' && action !== 'withdraw'))
     die('Use phantom task --review TASK_ID [accept|reject|withdraw] [--json].', 'task_usage', 2);
   if (env.PHANTOM_AGENT_TOKEN) die('Run the review in your own terminal outside the agent.', 'review_agent', 2);

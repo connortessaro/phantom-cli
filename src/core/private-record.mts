@@ -16,9 +16,9 @@ function checkFolder(folder: string) {
   if (info && !info.isDirectory()) throw Error();
 }
 
-function takeLock(folder: string) {
+function takeLock(folder: string, ownerPid: number) {
   checkFolder(folder);
-  const owner = process.pid + '-' + randomBytes(8).toString('hex');
+  const owner = ownerPid + '-' + randomBytes(8).toString('hex');
   const staged = folder + '-' + owner;
   mkdirSync(staged, { mode: 0o700 });
   const release = (dir: string, name: string) => {
@@ -51,11 +51,12 @@ function takeLock(folder: string) {
   return () => release(folder, owner);
 }
 
-export function lockPrivateRecord(env: Env, file: string) {
+export function lockPrivateRecord(env: Env, file: string, ownerPid = process.pid) {
+  if (!Number.isSafeInteger(ownerPid) || ownerPid < 1 || ownerPid > 2147483647) throw Error();
   const folder = path.dirname(file);
   checkFolder(folder);
   makePrivateFolder(env, folder);
-  return takeLock(file + '.lock');
+  return takeLock(file + '.lock', ownerPid);
 }
 
 export function savePrivateRecord(env: Env, file: string, record: object) {

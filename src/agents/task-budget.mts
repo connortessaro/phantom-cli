@@ -69,6 +69,12 @@ export function taskBudget(capMicroUsd: number) {
       reservedMicroUsd += maximumMicroUsd;
       return null;
     },
+    cancelUnsent(sequence: number) {
+      const hold = pending.get(sequence);
+      if (!hold) return;
+      pending.delete(sequence);
+      reservedMicroUsd -= hold.maximumMicroUsd;
+    },
     settle(sequence: number, record: RequestRecord, observed?: string | null) {
       const hold = pending.get(sequence);
       const usage = record.tokens;

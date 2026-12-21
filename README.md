@@ -115,6 +115,27 @@ Use `reject` if the result needs work. PHANTOM keeps your decision separate from
 
 The review command runs locally without a model call. PHANTOM keeps the relative filenames, a fingerprint of the files and your decision under `reviews/` in its state directory. Run `phantom task --review TASK_ID withdraw` to remove those details. The task ID, folder fingerprint, original grade and withdrawn status remain so a repeated command cannot restore the decision. Reviews do not affect routing. Anyone with write access to your local state can change them.
 
+## Check an interrupted OpenCode task
+
+Add `--checkpoint` when you start a task with a trusted contract. PHANTOM prints a task ID before the first check or model call.
+
+```sh
+phantom task --contract task.json --checkpoint
+```
+
+If you lose the terminal, open the same folder and run `phantom task --status`. It lists unfinished tasks, including any still running. Inspect a task with its ID.
+
+```sh
+phantom task --status TASK_ID
+phantom task --recover TASK_ID --contract task.json --timeout-seconds 60
+```
+
+After the original command and its child process stop, `--recover` runs the checks on the **current files**. Use checks you trust and can safely repeat. They run with your permissions. PHANTOM refuses a changed contract or protected checker. PHANTOM makes no model calls during recovery. The original grade stays unknown, even if the recheck passes. A second recovery returns the saved grade if the result files still match. If a check times out or gives an unknown result, you can retry it.
+
+Run `phantom task --abandon TASK_ID` to close an unfinished checkpoint permanently. This keeps your edits and any unresolved cost reservations. A new task has its own limits. Check pending charges before you start one.
+
+PHANTOM stores counts, cost estimates, reservations, grades and fingerprints under `checkpoints/` in its local state directory. It omits the conversation, file contents and commands. You need your original files to recover a task. Anyone who can write to your local state can change a checkpoint.
+
 ## Routing
 
 `phantom claude`, `codex`, `pi` and `opencode` start the agent with a token for a router that runs on your computer. For each request, the router asks PHANTOM which tier to use, then sends the request to that tier's account and model. The agent never holds your keys, and its own config files stay unchanged.

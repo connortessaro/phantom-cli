@@ -75,13 +75,21 @@ export const COMMANDS: readonly CommandDefinition[] = [
     help: '  resume                            resume paused routing' },
   {
     name: 'task', handler: input => taskCommand(input, launchAgent), skipTelemetry: true,
-    flags: { kind: 'checked', names: ['max-usd', 'max-requests', 'timeout-seconds', 'protect-check', 'contract', 'retry-on-failure', 'check-only', 'check-first', 'review-file', 'review'] },
+    flags: { kind: 'checked', names: ['max-usd', 'max-requests', 'timeout-seconds', 'protect-check', 'contract', 'retry-on-failure', 'check-only', 'check-first', 'review-file', 'review', 'checkpoint', 'status', 'recover', 'abandon'] },
     help: `  phantom task "<goal>" [--max-usd AMOUNT] [--max-requests N] [--timeout-seconds N] [--json]
     [--review-file FILE] [--protect-check FILE] [-- program args...]
   phantom task --review TASK_ID [accept|reject|withdraw] [--json]
   phantom task --contract FILE --check-only [--timeout-seconds N] [--json]
   phantom task --contract FILE [--check-first] [--retry-on-failure] [--max-usd AMOUNT]
-    [--max-requests N] [--timeout-seconds N] [--review-file FILE] [--json]
+    [--max-requests N] [--timeout-seconds N] [--review-file FILE] [--checkpoint] [--json]
+  phantom task --status [TASK_ID] [--json]
+  phantom task --recover TASK_ID --contract FILE [--timeout-seconds N] [--json]
+  phantom task --abandon TASK_ID [--json]
+  Use --checkpoint to save local counts and cost reservations as you work.
+  Use --status by itself to find unfinished tasks in this folder.
+  After an interruption, --recover runs your trusted checks on the current
+  files without calling a model. Unknown charges stay reserved. Use --abandon
+  to close an unfinished checkpoint permanently and keep the files as they are.
   Add --review-file for each result you want to judge after OpenCode exits.
   Run --review from this folder. Check the named files before you decide.
   Your decision stays local and leaves the automated grade unchanged.
