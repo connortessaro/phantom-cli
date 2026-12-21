@@ -51,9 +51,14 @@ export function taskRecovery(contract: ReturnType<typeof loadContract>, verify: 
         if (exhausted) { reason = 'request-limit'; return; }
         if (!session) { reason = 'no-session'; return; }
         afterElapsedMs = elapsedMs();
-        const failed = contract.criteria.filter((_, i) => checks[i].grade === 'fail');
+        const failed = contract.criteria.flatMap(({ criterion, failureHints }, i) => {
+          const { grade, exit } = checks[i];
+          if (grade !== 'fail' || exit === null) return [];
+          const hint = failureHints.get(exit);
+          return ['- ' + criterion + (hint ? '\n  ' + hint : '')];
+        });
         const prompt = ['Continue the same task from the current edits. The following acceptance criteria failed.',
-          ...failed.map(item => '- ' + item.criterion),
+          ...failed,
           'Keep the passing behavior intact. Correct the remaining work without changing the checks.'].join('\n');
         const resume = ['run', '--session', session, prompt];
         try {

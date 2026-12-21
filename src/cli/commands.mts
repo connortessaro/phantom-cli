@@ -82,6 +82,10 @@ export const COMMANDS: readonly CommandDefinition[] = [
   Protect every trusted checker and input. PHANTOM checks the named result
   files for changes during verification. This does not sandbox the commands.
   Exit 0 passes a check. Exit 1 fails it unless you specify failExitCodes.
+  An optional field on a check can supply a hint for a specific failure.
+  Example   "failureHints":{"1":"Check whether express shipping stayed paid."}
+  Only the matching hint goes to the model on retry. Keep hints free of
+  secrets. PHANTOM leaves check output out of the retry prompt.
   Other exits are unknown. Use short, non-sensitive check IDs in receipts.
   Run one OpenCode task in this folder, then run your optional trusted check.
   The check runs directly with your permissions on the edited files.

@@ -7,6 +7,15 @@ import { cleanDirs, cli, tenv, tmp } from '../helpers/env.ts';
 
 afterEach(cleanDirs);
 
+it('rejects hints for undeclared failures, blank values or invalid keys before launch',async()=>{
+  for (const failureHints of [null,[],{}, {2:'Undeclared.'},{'01':'Invalid.'},{1:''},{1:true},{constructor:'Invalid.'}]) {
+    const {file,contract} = fixture();
+    Object.assign(contract.checks[0],{failureHints});
+    writeFileSync(file,JSON.stringify(contract));
+    expect((await cli(['task','--contract',file],tenv())).error().code).toBe('task_contract');
+  }
+});
+
 function fixture() {
   const root = tmp();
   const file = join(root, 'contract.json');

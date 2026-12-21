@@ -5,7 +5,7 @@ import { isObject } from '../local/chat-answer.mts';
 import { shown } from '../local/redact.mts';
 import { watchFiles } from './task-check.mts';
 
-type AcceptanceCheck = { id: string; criterion: string; command: string[]; failExitCodes: number[] };
+type AcceptanceCheck = { id: string; criterion: string; command: string[]; failExitCodes: number[]; failureHints: Map<number, string> };
 export type CheckResult = { id: string; grade: 'pass' | 'fail' | 'unknown'; exit: number | null; elapsedMs: number };
 
 function invalid(): never {
@@ -21,12 +21,21 @@ function strings(value: unknown): value is string[] {
 }
 
 function check(item: unknown): AcceptanceCheck {
-  if (!isObject(item) || Object.keys(item).some(key => !['id','criterion','command','failExitCodes'].includes(key))) invalid();
+  if (!isObject(item) || Object.keys(item).some(key => !['id','criterion','command','failExitCodes','failureHints'].includes(key))) invalid();
   const { id, criterion, command, failExitCodes = [1] } = item;
   if (!text(id) || !/^[a-z][a-z0-9-]{0,39}$/.test(id) || shown(id) !== id || !text(criterion) ||
       !strings(command) || !Array.isArray(failExitCodes) || !failExitCodes.length ||
       !failExitCodes.every(n => Number.isInteger(n) && n > 0 && n < 126)) invalid();
-  return { id, criterion, command, failExitCodes };
+  const failureHints = new Map<number, string>();
+  if (item.failureHints !== undefined) {
+    if (!isObject(item.failureHints) || !Object.keys(item.failureHints).length) invalid();
+    for (const [key, hint] of Object.entries(item.failureHints)) {
+      const exit = Number(key);
+      if (String(exit) !== key || !failExitCodes.includes(exit) || !text(hint) || shown(hint) !== hint) invalid();
+      failureHints.set(exit, hint);
+    }
+  }
+  return { id, criterion, command, failExitCodes, failureHints };
 }
 
 function read(file: string) {

@@ -14,6 +14,7 @@ async function attempt(options: {
   fix?: boolean; passed?: boolean; unknown?: boolean; sessions?: (string | null)[]; max?: number;
   agentExit?: number; preflight?: 'refused' | 'changed' | 'tamper'; text?: boolean; secondPrimary?: boolean;
   changeCheck?: boolean; helperOnly?: boolean; secondExit?: number; enable?: boolean; stopAfterCheck?: boolean;
+  hints?: boolean; budget?: string;
 } = {}) {
   const root = tmp();
   const contract = join(root, 'trusted.json');
@@ -25,8 +26,10 @@ async function attempt(options: {
   writeFileSync(contract, JSON.stringify({
     version: 1, goal: 'private-goal', files: [file], protect: [checker],
     checks: [
-      { id: 'types', criterion: 'Keep the types valid.', command: options.unknown ? ['cannot-find-this-check'] : [process.execPath,'-e','process.exit(0)'] },
-      { id: 'behavior', criterion: 'Keep discounts intact.', command: [process.execPath, checker, calls, file] },
+      { id: 'types', criterion: 'Keep the types valid.', command: options.unknown ? ['cannot-find-this-check'] : [process.execPath,'-e','process.exit(0)'],
+        ...(options.hints && {failureHints:{1:'Only when types fail.'}}) },
+      { id: 'behavior', criterion: 'Keep discounts intact.', command: [process.execPath, checker, calls, file],
+        ...(options.hints && {failExitCodes:[1,3],failureHints:{1:'Check the expiry date.',3:'Check currency conversion.'}}) },
     ],
   }));
   let out = '';
@@ -34,12 +37,21 @@ async function attempt(options: {
   let starts = 0;
   const argv = ['task', '--contract', contract, ...(options.enable === false ? [] : [retry]), '--max-requests', String(options.max ?? 6)];
   if (!options.text) argv.push('--json');
+  if (options.budget) argv.push('--max-usd',options.budget);
   const code = await taskCommand({
     env: tenv({ PATH: process.env.PATH }), argv, flags: {}, subcommand: undefined, table: false, baseUrl: undefined,
     io: { stdout: text => { out += text; }, stderr: () => {}, onTaskStart: async () => { starts++; } },
   }, async input => {
     const task = input.task!;
-    const record = () => task.record(task.admit()!, requestRecord(), 'standard', options.helperOnly ? 'Helpers' : 'Main', 'primary', 'zai', 0);
+    expect(input.argv.at(-1)).not.toMatch(/expiry date|currency conversion|Only when types|private-output/);
+    const record = () => {
+      const quote = task.quote?.('openai','gpt-5.4-mini','https://api.openai.com/v1/chat/completions',{ messages:[] });
+      const sequence = task.admit(quote);
+      if (sequence === null) return;
+      const model = quote?.rate.snapshot;
+      task.record(sequence, requestRecord(model ? {model,tokens:{in:100,out:10}} : {}), 'standard',
+        options.helperOnly ? 'Helpers' : 'Main', 'primary', model ? 'openai' : 'zai', 0, model);
+    };
     for (const id of options.sessions ?? [session]) task.recovery?.observe(id);
     record();
     if (options.changeCheck) writeFileSync(checker, 'process.exit(0)');
@@ -59,6 +71,8 @@ async function attempt(options: {
     expect(next.at(-1)).not.toContain('Keep the types valid.');
     expect(next.at(-1)).not.toContain(root);
     expect(next.at(-1)).not.toContain('private-output');
+    expect(next.at(-1)).not.toMatch(/Only when types|currency conversion/);
+    if (options.hints) expect(next.at(-1)).toContain('Check the expiry date.');
     expect(readFileSync(file, 'utf8')).toBe('partial');
     expect(task.recovery.observe(session)).toBe(true);
     expect(task.recovery.observe('ses_another')).toBe(false);
@@ -67,11 +81,28 @@ async function attempt(options: {
     return options.secondExit ?? 0;
   });
   expect(starts).toBe(1);
+  expect(out).not.toMatch(/expiry date|currency conversion|Only when types/);
   for (const privateValue of [session, root, 'private-output', 'private-goal', 'Keep discounts', 'private refusal']) {
     expect(out).not.toContain(privateValue);
   }
   return { code, resume, out, receipt: options.text ? undefined : JSON.parse(out), calls };
 }
+
+it('shares only the prewritten hint for the failed criterion and its exact exit code',async()=>{
+  const result = await attempt({hints:true,fix:true});
+  expect(result.resume).not.toBeNull();
+  expect(result.receipt.verdict).toBe('verified');
+  expect((await attempt({hints:true,unknown:true})).resume).toBeNull();
+});
+
+it('does not give the recovery attempt a fresh model allowance', async()=>{
+  const denied = await attempt({budget:'0.876119'});
+  expect(denied.receipt).toMatchObject({limit:'spending',dispatches:1,verdict:'unknown',
+    budget:{accountedMicroUsd:120,reservedMicroUsd:0,remainingMicroUsd:875999}});
+  const allowed = await attempt({budget:'0.876120',fix:true});
+  expect(allowed.receipt).toMatchObject({limit:null,dispatches:2,verdict:'verified',
+    budget:{accountedMicroUsd:240,reservedMicroUsd:0,remainingMicroUsd:875880}});
+});
 
 it('resumes the exact task once, retains the first failure and reruns all checks under one identity', async () => {
   const { receipt, code, calls } = await attempt({ fix: true, max: 2 });
