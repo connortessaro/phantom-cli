@@ -80,10 +80,10 @@ export function parseSince(text: string, now: Date): Date {
   die('--since takes hours or days back, such as 1h, 1d or 7d, or a date such as 2026-11-28.', 'local_report_since');
 }
 
-type Role = RequestOrigin['role'] | 'unknown';
+type Role = RequestOrigin['role'];
 
 const roleNames: Record<Role, string> = {
-  main: 'Main', worker: 'Workers', helper: 'Helpers', title: 'Titles', compaction: 'Compaction', generate: 'Generation', unknown: 'Unknown',
+  main: 'Main', worker: 'Workers', helper: 'Helpers', side: 'Side chats', title: 'Titles', compaction: 'Compaction', generate: 'Generation', unknown: 'Unknown',
 };
 
 function hasIdentifier(value: unknown): value is string {

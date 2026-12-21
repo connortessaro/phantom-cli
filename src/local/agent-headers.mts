@@ -42,6 +42,7 @@ function identifier(value: string | null): string | null {
 }
 
 export type OpenCodeRequestKind = 'primary' | 'title' | 'compaction' | 'generate';
+export type RequestKind = OpenCodeRequestKind | 'side' | 'unknown';
 
 export function openCodeRequestKind(headers: Headers): OpenCodeRequestKind | undefined {
   const kind = headers.get('x-phantom-opencode-request-kind');
@@ -66,15 +67,32 @@ function text(value: unknown): string | null {
   return typeof value === 'string' && value.trim() ? value.trim() : null;
 }
 
+export function codexRequestKind(headers: Headers, version?: string): 'title' | 'compaction' | 'side' | 'unknown' | undefined {
+  const turn = codexTurn(headers);
+  const source = turn.thread_source;
+  if (source !== 'thread_title' && source !== 'tui_side_chat' && turn.request_kind !== 'compaction') return;
+  const thread = identifier(headers.get('thread-id'));
+  if (version !== '0.179.0' || !thread || thread !== turn.thread_id || thread !== turn.session_id
+    || thread !== headers.get('session-id') || headers.has('x-openai-subagent') || headers.has('x-codex-parent-thread-id')
+    || turn.subagent_kind != null || turn.parent_thread_id != null) return 'unknown';
+  if (source === 'thread_title') return turn.request_kind === 'turn' ? 'title' : 'unknown';
+  if (source === 'tui_side_chat') {
+    const parent = typeof turn.forked_from_thread_id === 'string' && identifier(turn.forked_from_thread_id);
+    if (!parent || parent === thread) return 'unknown';
+    if (turn.request_kind === 'turn') return 'side';
+  }
+  return turn.request_kind === 'compaction' && (source === 'user' || source === 'tui_side_chat') ? 'compaction' : 'unknown';
+}
+
 export type WorkerName = 'Main' | 'Helpers' | `Agent ${number}`;
 
 export type RequestOrigin =
   | { role: 'worker'; worker: number }
-  | { role: 'main' | 'helper' | Exclude<OpenCodeRequestKind, 'primary'>; worker?: never };
+  | { role: 'main' | 'helper' | Exclude<RequestKind, 'primary'>; worker?: never };
 
 export const maximumWorkers = 64;
 
-export function requestOrigin(worker: WorkerName, kind?: OpenCodeRequestKind): RequestOrigin {
+export function requestOrigin(worker: WorkerName, kind?: RequestKind): RequestOrigin {
   if (kind && kind !== 'primary') return { role: kind };
   if (worker === 'Main') return { role: 'main' };
   if (worker === 'Helpers') return { role: 'helper' };

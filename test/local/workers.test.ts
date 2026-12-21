@@ -12,6 +12,19 @@ const child = (id: string) => new Headers({
 });
 const messages = [{ role: 'user', content: 'same' }];
 
+it('keeps ambiguous auxiliary calls out of the primary routing history and retry cache', async () => {
+  const askForTier = vi.fn(async () => ({ tier: 'frontier' as const, reason: 'fixture', heldRequests: 2 }));
+  const pick = phantomPicker({ askForTier, warn: () => {} });
+  const headers = new Headers({ 'x-phantom-session': 'do-not-forward', 'thread-id': 'thread' });
+  const scope = { worker: 'Main' as const, independent: true };
+  await pick(headers, messages, scope);
+  for (let n = 0; n < 2; n++) await pick(headers, messages, { ...scope, kind: 'unknown' });
+  await pick(headers, [...messages, { role:'assistant', content:'next' }], scope);
+  expect(askForTier.mock.calls.map((args: unknown[]) => [args[1], args[3]])).toEqual([
+    ['do-not-forward',0], [null,0], [null,0], ['do-not-forward',2],
+  ]);
+});
+
 it('uses stable worker aliases only for verified Codex requests and groups ambiguous workers', () => {
   const identify = createWorkerResolver({ agent: 'codex', codexVersion: '0.179.0' });
   expect(identify(new Headers())).toBe('Main');

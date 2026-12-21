@@ -482,6 +482,45 @@ afterEach(async () => {
 });
 
 describe('local/server: where each request goes', () => {
+  it('separates two Codex side threads with identical messages from titles, compaction and the main turn', async () => {
+    const askForTier = vi.fn(async () => ({ tier: 'frontier' as const, reason: 'fixture', heldRequests: 2 }));
+    const observe = vi.fn();
+    await start(CONFIG, {
+      agent: 'codex', codexVersion: '0.179.0', independent: true,
+      picker: phantomPicker({ askForTier, warn: () => {} }), learning: { observe, save: () => {} },
+    });
+    const send = async (source: string, thread: string, kind = 'turn', more = false) => {
+      const turn = { thread_source: source, thread_id: thread, session_id: thread, request_kind: kind,
+        ...(source === 'tui_side_chat' && { forked_from_thread_id: 'private-root' }) };
+      const body = JSON.parse(simple);
+      if (more) body.messages.push({ role: 'assistant', content: 'next' });
+      const response = await chat(JSON.stringify(body), {
+        'thread-id': thread, 'session-id': thread, 'x-codex-turn-metadata': JSON.stringify(turn),
+      });
+      expect(response.status).toBe(200);
+      await response.text();
+    };
+    await send('user', 'private-root');
+    await send('thread_title', 'private-title');
+    await send('tui_side_chat', 'private-one');
+    await send('tui_side_chat', 'private-two');
+    await send('tui_side_chat', 'private-one');
+    await send('tui_side_chat', 'private-one', 'turn', true);
+    await send('user', 'private-root', 'compaction');
+    await send('user', 'private-root', 'turn', true);
+    const records = await saved();
+    expect(records.map(r => r.origin?.role)).toEqual(['main','title','side','side','side','side','compaction','main']);
+    expect(records[1]).toMatchObject({ picked: 'standard', reason: 'helper' });
+    expect(askForTier.mock.calls.map((args: unknown[]) => [args[1], args[3]])).toEqual([
+      [null,0], [null,0], [null,0], [null,2], [null,0], [null,2],
+    ]);
+    expect(observe).toHaveBeenCalledTimes(2);
+    expect(new Set(records.map(r => r.conversation)).size).toBe(5);
+    expect(new Set(records.map(r => r.execution?.conditions)).size).toBe(4);
+    expect(JSON.stringify(records)).not.toContain('private-');
+    expect([...gateway.seen, ...zai.seen].every(request => !JSON.stringify(request).includes('private-'))).toBe(true);
+  });
+
   it('keeps unlabeled Pi calls out of parent routing and sends only the selected provider data upstream', async () => {
     const askForTier = vi.fn(async () => ({ tier: 'frontier' as const, reason: 'router:auto', heldRequests: 2 }));
     const observe = vi.fn(() => undefined);

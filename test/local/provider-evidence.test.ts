@@ -11,9 +11,9 @@ const first = row({choices:[{delta:{role:'assistant',content:'',reasoning:'priva
 const last = row({usage, service_tier:'default', choices:[]}) + 'data: [DONE]\r\n\r\n';
 
 it('does not pool parent, worker, auxiliary or older unscoped feedback under identical settings', () => {
-  const actor = (role: 'main' | 'worker' | 'title') => learningConditions({ ...config, role });
-  const keys = [learningConditions(config),actor('main'),actor('worker'),actor('title')];
-  expect(new Set(keys).size).toBe(4);
+  const actor = (role: Settings['role']) => learningConditions({ ...config, role });
+  const keys = [learningConditions(config),actor('main'),actor('worker'),actor('title'),actor('side'),actor('compaction')];
+  expect(new Set(keys).size).toBe(keys.length);
   expect(keys.every(key=>key?.length===64)).toBe(true);
   expect(actor('worker')).toBe(actor('worker'));
 });
@@ -65,6 +65,9 @@ it('separates inference route, model, effort, tools, agent and version without e
   }
   expect(agentVersion('codex','opencode/2.5.1')).toBeUndefined();
   expect(agentVersion('codex','codex_exec/0.179.0 (private platform)')).toBe('0.179.0');
+  expect(agentVersion('codex','codex-tui/0.179.0 (private platform)')).toBe('0.179.0');
+  expect(agentVersion('codex','codex-tui/0.179.0-extra')).toBeUndefined();
+  expect(agentVersion('codex','codex-tui/0.179.0','0.180.0')).toBe('0.180.0');
   expect(agentVersion('codex','codex_exec/0.179.0-extra')).toBeUndefined();
   expect(agentVersion('codex','codex_exec/0.179.0','0.180.0')).toBe('0.180.0');
   expect(agentVersion('codex','codex_cli_rs/0.179.0')).toBe('0.179.0');

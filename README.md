@@ -86,6 +86,8 @@ Run `phantom status --local` to see which connections need a worker review. Olde
 
 Run `phantom report` to see how many requests came from the main conversation, workers, helpers and background jobs. A retry adds another provider attempt to the same request. **Unknown** means the log lacks a usable role. A routing history can belong to a worker, so its count cannot tell you how many tasks a person finished.
 
+In the Codex 0.179.0 terminal, `/btw` starts a separate routing history for each side chat. In OpenCode 2.5.1, `/btw` appears under **Generation**. Both clients let PHANTOM distinguish compaction requests and titles. Titles start on Standard. Side questions and compaction use the router without changing what PHANTOM learns from the main task. A client that sends no role marker can make a side question look like main chat.
+
 With **Balanced** and local logging on, PHANTOM can favor Frontier sooner after repeated failed checks. It looks for a test, build, type check or lint command with a clear exit code and a rerun of the same command after Standard responds. It takes one result per kind of check per run. If at least three and at least 60% of the last eight observed Standard retries failed in the last 30 days, PHANTOM requests **More** for that kind of failure. Your saved preset stays the same. Clients that omit the command or exit code may provide no usable evidence.
 
 The local learning file stores only the check category, time and whether the retry failed. It keeps up to 128 results per project and routing configuration. Set `PHANTOM_LEARNING=0` before launching an agent to skip reading and writing this file. Turning off the local request log also disables learning on subsequent launches.

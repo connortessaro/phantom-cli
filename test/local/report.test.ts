@@ -33,19 +33,22 @@ it('separates request roles, aliases and runs, preserving unknowns and the extra
     {...worker,picked:'frontier' as const}, {...worker,run:'run_00000002'}, {...worker,origin:{role:'worker' as const,worker:2}},
     {...request,origin:{role:'helper' as const},conversation:null}, {...request,origin:{role:'title' as const}},
     {...request,origin:{role:'generate' as const}}, {...request,origin:{role:'compaction' as const}},
+    {...request,origin:{role:'side' as const}},
   ];
   const result = summarize(rows,null);
   expect(result.byRole).toMatchObject([
     {role:'main',requests:1,attempts:1}, {role:'worker',requests:4,attempts:5,standard:3,frontier:1,workers:3},
-    {role:'helper',requests:1,attempts:1}, {role:'title',requests:1,attempts:1}, {role:'compaction',requests:1,attempts:1},
+    {role:'helper',requests:1,attempts:1}, {role:'side',requests:1,attempts:1},
+    {role:'title',requests:1,attempts:1}, {role:'compaction',requests:1,attempts:1},
     {role:'generate',requests:1,attempts:1}, {role:'unknown',requests:1,attempts:1},
   ]);
-  expect(result.conversations).toMatchObject({count:8,moved_up:1,came_back_down:0});
-  expect(result.providerEvidence?.coverage.attempts).toBe(11);
+  expect(result.conversations).toMatchObject({count:9,moved_up:1,came_back_down:0});
+  expect(result.providerEvidence?.coverage.attempts).toBe(12);
   expect(result.providerEvidence?.groups.filter(g=>g.role==='worker').map(g=>g.coverage.attempts).sort()).toEqual([1,4]);
   const printed = reportText(result);
   expect(printed).toContain('Routing histories');
   expect(printed).toContain('Workers');
+  expect(printed).toContain('Side chats');
   expect(printed).not.toContain('message you typed');
   expect(summarize(rows.slice().reverse(),null).byRole).toEqual(result.byRole);
 });

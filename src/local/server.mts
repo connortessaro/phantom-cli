@@ -21,7 +21,7 @@ import type { Outcome, RequestRecord } from './request-log.mts';
 import { MAX_WAIT_MS, pause, retryAfterMs } from './retry-after.mts';
 import { isUsageLimit, limitReply } from './limits.mts';
 import { KEY_FIX, keyRefusedNote, problemNotice, statusLine, type KeyRefusal } from './status-line.mts';
-import { createWorkerResolver, openCodeCheckExit, openCodeRequestKind, requestOrigin, type OpenCodeRequestKind, type WorkerName } from './agent-headers.mts';
+import { codexRequestKind, createWorkerResolver, openCodeCheckExit, openCodeRequestKind, requestOrigin, type RequestKind, type WorkerName } from './agent-headers.mts';
 import type { createProjectLearning } from './learning.mts';
 import type { trackSession } from '../bridge/live.mts';
 import type { TraceInput } from './traces.mts';
@@ -34,7 +34,7 @@ export type LocalServer = {
 export type ProviderDispatch = {
   requestId: string;
   workerId: WorkerName;
-  kind?: OpenCodeRequestKind;
+  kind?: RequestKind;
   shellExit?: ReturnType<typeof openCodeCheckExit>;
 };
 
@@ -372,7 +372,8 @@ export async function startLocalServer(opts: LocalServerOptions): Promise<LocalS
     const version = agentVersion(opts.agent, headers.get('user-agent'), opts.codexVersion);
     const worker = resolveWorker(headers, version);
     const independent = Boolean(opts.independent);
-    const kind = opts.opencode ? openCodeRequestKind(headers) : undefined;
+    const openCodeKind = opts.opencode ? openCodeRequestKind(headers) : undefined;
+    const kind = opts.agent === 'codex' && worker === 'Main' ? codexRequestKind(headers, version) : openCodeKind;
     const origin = opts.agent || opts.opencode ? requestOrigin(worker, kind) : undefined;
     const requestedTier = opts.task?.recovery?.requestedTier;
     if (requestedTier && !kind) return refusePolicy('task_retry', 'PHANTOM could not identify this request during the retry.');
@@ -478,7 +479,7 @@ export async function startLocalServer(opts: LocalServerOptions): Promise<LocalS
       dispatch = undefined;
       const firstByte = end.firstByte === null ? null : Math.max(0, end.firstByte - Math.round(started - arrived));
       const ms = { decide: decisionMs, first_byte: firstByte, total: msSince(started) };
-      opts.task.record(sequence, { ...record, ms }, tier, worker, kind, account.provider, history ? failedEdits : null, end.evidence?.observedModel, types?.typeCheck);
+      opts.task.record(sequence, { ...record, ms }, tier, worker, openCodeKind, account.provider, history ? failedEdits : null, end.evidence?.observedModel, types?.typeCheck);
     };
     const finishIntermediate = (status: number) => {
       const end: Ended = { status, outcome: 'upstream-error', firstByte: msSince(arrived), tokens: null };

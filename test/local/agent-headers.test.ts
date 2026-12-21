@@ -1,9 +1,32 @@
 import { describe, it, expect } from 'vitest';
-import { agentSession, isHelperAgent } from '../../src/local/agent-headers.mts';
+import { agentSession, codexRequestKind, isHelperAgent } from '../../src/local/agent-headers.mts';
 
 const codexTurn = (metadata: unknown) => ({ 'x-codex-turn-metadata': JSON.stringify(metadata) });
 
 describe('agent headers', () => {
+  it('recognizes Codex auxiliary work only with matching version, source, thread and session', () => {
+    const side = { thread_source: 'tui_side_chat', request_kind: 'turn', thread_id: 'side', session_id: 'side', forked_from_thread_id: 'root' };
+    const headers = (changes: object = {}, extra: Record<string, string> = {}) => new Headers({
+      'thread-id': 'side', 'session-id': 'side', ...codexTurn({ ...side, ...changes }), ...extra,
+    });
+    const kind = (changes: object, extra?: Record<string, string>) => codexRequestKind(headers(changes, extra), '0.179.0');
+    expect(kind({})).toBe('side');
+    expect(kind({ thread_source: 'user' })).toBeUndefined();
+    expect(kind({ thread_source: 'thread_title', forked_from_thread_id: undefined })).toBe('title');
+    expect(kind({ thread_source: 'user', request_kind: 'compaction' })).toBe('compaction');
+    expect(kind({ request_kind: 'compaction' })).toBe('compaction');
+    expect(codexRequestKind(headers(), '0.180.0')).toBe('unknown');
+    expect(codexRequestKind(headers())).toBe('unknown');
+    for (const changes of [
+      { session_id: 'other' }, { thread_id: 'other' }, { forked_from_thread_id: 'side' },
+      { forked_from_thread_id: null }, { forked_from_thread_id: 'a'.repeat(129) },
+      { subagent_kind: 'review' }, { parent_thread_id: 'root' }, { request_kind: 'unrecognized' },
+      { thread_source: 'thread_title', request_kind: 'compaction' }, { thread_source: 'future', request_kind: 'compaction' },
+    ]) expect(kind(changes)).toBe('unknown');
+    for (const name of ['thread-id','session-id','x-openai-subagent','x-codex-parent-thread-id']) {
+      expect(kind({}, { [name]: 'other' })).toBe('unknown');
+    }
+  });
   const helper = (entries: Record<string, string>) => isHelperAgent(new Headers(entries));
 
   it('treats only an explicit Pi main marker as a parent among Pi requests', () => {
