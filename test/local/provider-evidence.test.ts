@@ -49,6 +49,9 @@ it('separates inference route, model, effort, tools, agent and version without e
   expect(learningConditions({...config,provider:'openrouter',endpoint:'https://openrouter.ai/api/v1/chat/completions'})).toBeNull();
   expect(agentVersion('opencode','opencode/2.5.1 private')).toBe('2.5.1');
   expect(agentVersion('opencode','opencode/latest/2.5.1')).toBe('2.5.1');
+  expect(agentVersion('opencode','opencode/latest/2.5.1/cli')).toBe('2.5.1');
+  expect(agentVersion('opencode','opencode/latest/2.5.1/private')).toBeUndefined();
+  expect(agentVersion('claude','claude-cli/2.5.1/cli')).toBeUndefined();
   for (const header of ['opencode/private/2.5.1','opencode/latest/2.5.1secret','opencode/latest/2.5.1.2','opencode/latest/2.5.111111']) {
     expect(agentVersion('opencode',header)).toBeUndefined();
   }

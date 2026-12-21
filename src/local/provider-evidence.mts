@@ -32,7 +32,8 @@ export function agentVersion(agent: Agent | undefined, value: string | null, ver
   if (agent === 'codex' && verifiedCodex && /^\d{1,5}\.\d{1,5}\.\d{1,5}$/.test(verifiedCodex)) return verifiedCodex;
   if (!value || !agent) return;
   const pattern = { opencode: 'opencode(?:/latest)?', claude: 'claude-cli', codex: 'codex_cli_rs', pi: 'pi' }[agent];
-  return new RegExp('^' + pattern + '/(\\d{1,5}\\.\\d{1,5}\\.\\d{1,5})(?:\\s|$)', 'i').exec(value)?.[1];
+  const suffix = agent === 'opencode' ? '(?:/cli)?' : '';
+  return new RegExp('^' + pattern + '/(\\d{1,5}\\.\\d{1,5}\\.\\d{1,5})' + suffix + '(?:\\s|$)', 'i').exec(value)?.[1];
 }
 
 function upstream(value: unknown): Upstream | null {
