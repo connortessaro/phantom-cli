@@ -56,6 +56,8 @@ export function whyInWords(pick: TierPick, fallback = pick.reason): string {
   switch (pick.reason) {
     case 'helper':
       return 'a helper agent';
+    case 'retry-choice':
+      return 'your retry choice';
     case 'said-failed':
       return 'you said it failed';
     case 'agent-failed':

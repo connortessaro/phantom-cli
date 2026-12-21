@@ -26,6 +26,7 @@ const REASON_LABEL_MIN = 12;
 const TITLE_MARK_WIDTH = 2;
 
 const REASON_WORDS: Record<string, string> = {
+  'retry-choice': 'Your retry choice',
   helper: "helper agent's side job",
   'too-large': 'too large to move up',
   image: 'has an image',

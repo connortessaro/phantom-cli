@@ -8,7 +8,7 @@ import { networkInterfaces } from 'node:os';
 import type { AddressInfo } from 'node:net';
 import { startLocalServer, type LocalServer, type LocalServerOptions } from '../../src/local/server.mts';
 import { parseLocalConfig, type LocalConfig } from '../../src/local/config.mts';
-import type { Picker, TierPick } from '../../src/local/decide.mts';
+import { phantomPicker, type Picker, type TierPick } from '../../src/local/decide.mts';
 import { requestLog, requestLogPaths, type RequestLog, type RequestRecord } from '../../src/local/request-log.mts';
 import { stateDir, type Env } from '../../src/core/state.mts';
 import { tenv, cleanDirs, tmp } from '../helpers/env.ts';
@@ -251,6 +251,68 @@ it('never sends capped work through an unsupported gateway', async () => {
   }, CONFIG);
   expect(send).not.toHaveBeenCalled();
   expect(receipt).toMatchObject({dispatches:0,limit:'unpriced'});
+});
+
+async function fixedRecovery(tier: 'standard' | 'frontier', outcome: 'ok' | 'refused' | 'image' | 'large' | 'cost' | 'unclassified' = 'ok') {
+  const root = tmp();
+  const filename = path.join(root, 'task.json');
+  const answer = path.join(root, 'answer');
+  const checker = path.join(root, 'check.cjs');
+  writeFileSync(answer, 'initial');
+  writeFileSync(checker, 'process.exit(require("node:fs").readFileSync(process.argv[2],"utf8")==="fixed"?0:1)');
+  writeFileSync(filename, JSON.stringify({ version:1, goal:PROMPT, files:[answer], protect:[checker],
+    checks:[{id:'behavior',criterion:'Fix it',command:[process.execPath,checker,answer]}] }));
+  const startTier = tier === 'standard' ? 'frontier' : 'standard';
+  const askForTier = vi.fn(async () => ({ tier:startTier, reason:'router:dimensions', heldRequests:2 } as const));
+  const sent: string[] = [];
+  const headers = { 'x-phantom-opencode-request-kind':'primary', 'x-opencode-session-id':'ses_original' };
+  const argv = ['task','--contract',filename,'--retry-on-failure='+tier,'--json'];
+  if (outcome === 'cost') argv.push('--max-usd','1');
+  let out = '';
+  await taskCommand({ env,argv,flags:{},subcommand:undefined,table:false,baseUrl:undefined,
+    io:{stdout:s=>{out+=s;},stderr:()=>{}} }, async ({task})=>{
+    await start(cappedConfig, {task, opencode:'edit-signals',
+      picker:phantomPicker({askForTier,warn:()=>{},maxMoveUpTokens:200,
+        imageReaders:async()=>({standard:true,frontier:false})}),
+      fetchChatCompletions:async (_url,init)=>{
+        const model = JSON.parse(String(init.body)).model;
+        sent.push(model);
+        if (outcome==='refused' && model==='gpt-5.4') return new Response('',{status:401});
+        return Response.json({model,usage:{prompt_tokens:100,completion_tokens:20}});
+      },
+    });
+    await (await chat(simple,headers)).text();
+    expect(await task!.recovery!.next(0,async()=>{})).not.toBeNull();
+    if (outcome==='ok') await (await chat(simple, {...headers,'x-phantom-opencode-request-kind':'title'})).text();
+    const content = outcome==='image' ? [{type:'image_url',image_url:{url:'data:image/png;base64,YQ=='}}]
+      : outcome==='large' ? 'x'.repeat(6000) : undefined;
+    const body = content ? JSON.stringify({messages:[{role:'user',content}]}) : simple;
+    const response = await chat(body,outcome==='unclassified'?{}:headers);
+    await response.text();
+    expect(response.status).toBe(outcome==='ok'?200:outcome==='refused'?401:403);
+    if (outcome==='ok') {
+      await (await chat(simple,headers)).text();
+      writeFileSync(answer,'fixed');
+    }
+    return response.ok?0:1;
+  });
+  expect(askForTier).toHaveBeenCalledTimes(1);
+  return {sent,receipt:JSON.parse(out)};
+}
+
+it.each(['frontier','standard'] as const)('pins only the verified primary retry to %s, leaving the title on Standard',async tier=>{
+  const {sent,receipt}=await fixedRecovery(tier);
+  const model=cappedConfig.tiers[tier].model;
+  expect(sent).toEqual([tier==='frontier'?'gpt-5.4-mini':'gpt-5.4','gpt-5.4-mini',model,model]);
+  expect(receipt).toMatchObject({verdict:'verified',recovery:{status:'retried',requestedTier:tier}});
+  expect(receipt.steps.slice(2)).toMatchObject([{target:tier,reason:'your retry choice'},{target:tier,reason:'your retry choice'}]);
+});
+
+it.each(['refused','image','large','cost','unclassified'] as const)('stops a pinned retry without switching accounts or relaxing limits for %s',async outcome=>{
+  const {sent,receipt}=await fixedRecovery('frontier',outcome);
+  expect(sent).toEqual(outcome==='refused'?['gpt-5.4-mini','gpt-5.4']:[outcome==='cost'?pinnedMini:'gpt-5.4-mini']);
+  expect(receipt.routed).toBe(false);
+  if (outcome==='cost') expect(receipt.limit).toBe('spending');
 });
 
 it('rejects a different or absent main session before sending recovery work to the router', async () => {

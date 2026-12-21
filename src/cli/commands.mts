@@ -72,6 +72,9 @@ export const COMMANDS: readonly CommandDefinition[] = [
   Missing usage keeps the reserve. Unsupported requests stop the task.
   This excludes external tools, taxes and account-specific fees.
   Add --retry-on-failure to give OpenCode one more attempt in the same session.
+  Use --retry-on-failure=frontier or --retry-on-failure=standard to choose
+  the tier for the main agent during that retry. Helpers route as usual.
+  If that tier is unavailable, PHANTOM stops the main request.
   PHANTOM sends the failed criteria and rechecks all results. Both attempts
   share your limits. A retry can cost more. Unknown checks stop the retry.
   Supply a trusted JSON file to verify several criteria in this folder.

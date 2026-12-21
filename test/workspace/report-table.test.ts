@@ -44,6 +44,8 @@ describe('the TUI Report tables', () => {
   });
 
   it('puts the cause under each reason that has one, and reads a reason in words', () => {
+    const manual = { ...BUSY_REPORT, reasons: [{ reason: 'retry-choice', requests: 1 }] };
+    expect(reportTableLines(manual, 110, 'UTC').some(row => row.text.includes('Your retry choice'))).toBe(true);
     const all = texts(110).join('\n');
     expect(all).toContain('failure words');
     expect(all).toContain('router: frontier');

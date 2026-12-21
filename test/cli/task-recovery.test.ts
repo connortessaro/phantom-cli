@@ -14,7 +14,7 @@ async function attempt(options: {
   fix?: boolean; passed?: boolean; unknown?: boolean; sessions?: (string | null)[]; max?: number;
   agentExit?: number; preflight?: 'refused' | 'changed' | 'tamper'; text?: boolean; secondPrimary?: boolean;
   changeCheck?: boolean; helperOnly?: boolean; secondExit?: number; enable?: boolean; stopAfterCheck?: boolean;
-  hints?: boolean; budget?: string;
+  hints?: boolean; budget?: string; tier?: 'frontier' | 'standard';
 } = {}) {
   const root = tmp();
   const contract = join(root, 'trusted.json');
@@ -35,7 +35,8 @@ async function attempt(options: {
   let out = '';
   let resume: string[] | null = null;
   let starts = 0;
-  const argv = ['task', '--contract', contract, ...(options.enable === false ? [] : [retry]), '--max-requests', String(options.max ?? 6)];
+  const flag = options.tier ? retry + '=' + options.tier : retry;
+  const argv = ['task', '--contract', contract, ...(options.enable === false ? [] : [flag]), '--max-requests', String(options.max ?? 6)];
   if (!options.text) argv.push('--json');
   if (options.budget) argv.push('--max-usd',options.budget);
   const code = await taskCommand({
@@ -57,13 +58,16 @@ async function attempt(options: {
     if (options.changeCheck) writeFileSync(checker, 'process.exit(0)');
     const exit = options.agentExit ?? 0;
     if (!task.recovery) return exit;
+    expect(task.recovery.requestedTier).toBeUndefined();
     const next = await task.recovery.next(exit, async args => {
+      expect(task.recovery!.requestedTier).toBeUndefined();
       expect(args.slice(0, 3)).toEqual(['run', '--session', session]);
       if (options.preflight === 'refused') throw Error('private refusal');
       if (options.preflight === 'changed') writeFileSync(file, 'intervening change');
       if (options.preflight === 'tamper') writeFileSync(checker, 'process.exit(0)');
     });
     expect(await task.recovery.next(exit, async () => { throw Error('duplicate preflight'); })).toBeNull();
+    expect(task.recovery.requestedTier).toBe(next ? options.tier : undefined);
     if (options.stopAfterCheck) expect(task.admit()).toBeNull();
     if (!next) return exit;
     resume = next;
@@ -87,6 +91,13 @@ async function attempt(options: {
   }
   return { code, resume, out, receipt: options.text ? undefined : JSON.parse(out), calls };
 }
+
+it('activates a requested tier only for the matching verified retry',async()=>{
+  expect((await attempt({tier:'frontier',passed:true})).receipt.recovery).toEqual({status:'not-needed'});
+  expect((await attempt({tier:'standard',unknown:true})).receipt.recovery).toEqual({status:'skipped',reason:'unverified'});
+  expect((await attempt({tier:'standard',text:true})).out).toContain('Standard requested');
+  expect((await attempt({tier:'frontier',text:true})).out).toContain('Frontier requested');
+});
 
 it('shares only the prewritten hint for the failed criterion and its exact exit code',async()=>{
   const result = await attempt({hints:true,fix:true});
@@ -131,7 +142,7 @@ it('leaves default behavior unchanged and refuses an implicit retry or a third a
   expect((await attempt({ enable:false, text:true })).out).not.toContain('Retry added');
   expect(legacy.receipt.dispatches).toBe(1);
   expect((await attempt({ passed:true })).receipt.recovery.status).toBe('not-needed');
-  for (const flags of [[retry],[retry+'=1'],[retry,retry]]) {
+  for (const flags of [[retry],[retry+'=1'],[retry,retry],[retry+'=frontier'],[retry+'=other'],[retry+'=frontier',retry+'=standard']]) {
     expect((await cli(['task','repair',...flags,'--json'],tenv())).error().code).toBe('task_usage');
   }
 });

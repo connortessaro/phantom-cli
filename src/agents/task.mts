@@ -44,6 +44,7 @@ function options(input: string[]) {
   const check = split < 0 ? [] : argv.slice(split + 1);
   if (split >= 0 && (contract || !check[0]?.trim())) usage();
   const flags = new Map<string, number>();
+  let retryTier: Tier | undefined;
   const protectedFiles = new Set<string>();
   for (let i = 2; i < (split < 0 ? argv.length : split); i++) {
     const guard = /^--protect-check(?:=(.*))?$/.exec(argv[i]);
@@ -56,7 +57,13 @@ function options(input: string[]) {
     const match = /^(--json|--table|--retry-on-failure|--max-usd|--max-requests|--timeout-seconds)(?:=(.*))?$/.exec(argv[i]);
     if (!match || flags.has(match[1])) usage();
     const [, key, inline] = match;
-    const toggle = key === '--json' || key === '--table' || key === '--retry-on-failure';
+    if (key === '--retry-on-failure') {
+      if (inline !== undefined && inline !== 'standard' && inline !== 'frontier') usage();
+      retryTier = inline;
+      flags.set(key, 1);
+      continue;
+    }
+    const toggle = key === '--json' || key === '--table';
     if (toggle && inline !== undefined) usage();
     const value = toggle ? '1' : inline ?? argv[++i];
     if (key === '--max-usd') {
@@ -69,7 +76,7 @@ function options(input: string[]) {
   if (flags.has('--json') && flags.has('--table')) usage();
   const retry = flags.has('--retry-on-failure');
   if (retry && !contract) usage();
-  return { goal, contract, check, retry, protectedFiles: contract?.protectedFiles ?? [...protectedFiles],
+  return { goal, contract, check, retry, retryTier, protectedFiles: contract?.protectedFiles ?? [...protectedFiles],
     json: flags.has('--json'), maxRequests: flags.get('--max-requests'), seconds: flags.get('--timeout-seconds'), capMicroUsd: flags.get('--max-usd') };
 }
 
@@ -213,7 +220,7 @@ function summarize(taskId: string, steps: Step[], dispatches: number, checkExit:
 
 export async function taskCommand(input: CommandInput, launch: (command: CommandInput) => Promise<number>) {
   const { env, io } = input;
-  const { goal, contract, check, retry, protectedFiles, json, maxRequests, seconds, capMicroUsd } = options(input.argv);
+  const { goal, contract, check, retry, retryTier, protectedFiles, json, maxRequests, seconds, capMicroUsd } = options(input.argv);
   const budget = capMicroUsd === undefined ? undefined : taskBudget(capMicroUsd);
   const started = performance.now();
   const elapsedMs = () => Math.round(performance.now() - started);
@@ -285,7 +292,7 @@ export async function taskCommand(input: CommandInput, launch: (command: Command
       task.recovery = taskRecovery(contract, verify, elapsedMs, () => ({
         dispatches, routed: steps.length === dispatches && routedMain(steps),
         exhausted: maxRequests !== undefined && dispatches >= maxRequests,
-      }));
+      }), retryTier);
     }
     const before = stopped() ? null : workingChanges(env, deadline);
     if (!stopped()) await io.onTaskStart?.(taskId);

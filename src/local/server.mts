@@ -411,6 +411,9 @@ export async function startLocalServer(opts: LocalServerOptions): Promise<LocalS
     const worker = resolveWorker(headers);
     const independent = Boolean(opts.independent);
     const kind = opts.opencode ? openCodeRequestKind(headers) : undefined;
+    const requestedTier = opts.task?.recovery?.requestedTier;
+    if (requestedTier && !kind) return refusePolicy('task_retry', 'PHANTOM could not identify this request during the retry.');
+    const retryTier = kind === 'primary' && worker === 'Main' ? requestedTier : undefined;
     if (kind === 'primary' && worker === 'Main' && opts.task?.recovery &&
         !opts.task.recovery.observe(headers.get('x-opencode-session-id'))) {
       return refusePolicy('task_session', 'PHANTOM could not confirm the original OpenCode session.');
@@ -440,7 +443,8 @@ export async function startLocalServer(opts: LocalServerOptions): Promise<LocalS
     const types = opts.task?.contract && kind === 'primary' && Array.isArray(body.messages)
       ? typeCheckHistory(history ?? body.messages, check) : undefined;
     try {
-      pick = await opts.picker(headers, types?.messages ?? history ?? body.messages, { worker, independent, sensitivity, ...(kind && { kind }) });
+      pick = await opts.picker(headers, types?.messages ?? history ?? body.messages, { worker, independent, sensitivity, ...(kind && { kind }), ...(retryTier && { retryTier }) });
+      if (retryTier && pick.tier !== retryTier) return refusePolicy('task_retry', 'The requested retry tier is unavailable for this request.');
     } catch (error) {
       if (error instanceof CliError && error.code === 'routing_blocked') return refusePolicy(error.code, error.message);
       throw error;
@@ -570,7 +574,7 @@ export async function startLocalServer(opts: LocalServerOptions): Promise<LocalS
       const refusedStatus = keyRefusalStatus(attempt);
       const otherTier: Tier = tier === 'standard' ? 'frontier' : 'standard';
       const other = config.tiers[otherTier];
-      if (!opts.connected && refusedStatus !== null && (keyRefusedBy || other.account !== target.account)) {
+      if (!retryTier && !opts.connected && refusedStatus !== null && (keyRefusedBy || other.account !== target.account)) {
         if (attempt.kind !== 'reply') await attempt.answer.body?.cancel().catch(() => {});
         const refusal: KeyRefusal = { account: target.account, tier, status: refusedStatus };
         if (keyRefusedBy) {

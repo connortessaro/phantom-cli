@@ -1,4 +1,5 @@
 import type { CheckResult, loadContract, verifyContract } from './task-contract.mts';
+import type { Tier } from '../local/config.mts';
 
 const skipped = {
   'unverified': 'a check or file could not be verified',
@@ -11,24 +12,28 @@ const skipped = {
 export type RecoveryReceipt =
   | { status: 'not-needed' }
   | { status: 'skipped'; reason: keyof typeof skipped }
-  | { status: 'retried'; afterDispatches: number; afterElapsedMs: number; checks: CheckResult[]; resultRevision: string };
+  | { status: 'retried'; requestedTier?: Tier; afterDispatches: number; afterElapsedMs: number; checks: CheckResult[]; resultRevision: string };
 
 export function recoveryText(recovery?: RecoveryReceipt) {
   if (!recovery || recovery.status === 'not-needed') return [];
   if (recovery.status === 'skipped') return ['  Retry skipped  ·  ' + skipped[recovery.reason]];
-  return ['  Retried once  ·  First attempt failed  ' + recovery.checks.filter(c => c.grade === 'fail').map(c => c.id).join(', ')];
+  const tier = recovery.requestedTier === 'frontier' ? '  ·  Frontier requested' : recovery.requestedTier === 'standard' ? '  ·  Standard requested' : '';
+  return ['  Retried once  ·  First attempt failed  ' + recovery.checks.filter(c => c.grade === 'fail').map(c => c.id).join(', ') + tier];
 }
 
 type Verification = Awaited<ReturnType<typeof verifyContract>>;
 type Verify = (prepareRetry?: Parameters<typeof verifyContract>[4]) => Promise<Verification>;
 
 export function taskRecovery(contract: ReturnType<typeof loadContract>, verify: Verify, elapsedMs: () => number,
-  state: () => { dispatches: number; routed: boolean; exhausted: boolean }) {
+  state: () => { dispatches: number; routed: boolean; exhausted: boolean }, requestedTier?: Tier) {
   let session: string | null | undefined;
   let first: Verification | undefined;
   let report: RecoveryReceipt | undefined;
   let started = false;
   return {
+    get requestedTier() {
+      return report?.status === 'retried' ? report.requestedTier : undefined;
+    },
     round(): 1 | 2 | null {
       if (!started) return 1;
       return report?.status === 'retried' ? 2 : null;
@@ -71,7 +76,7 @@ export function taskRecovery(contract: ReturnType<typeof loadContract>, verify: 
       if (first.grade === 'pass') report = { status: 'not-needed' };
       else if (!args || first.issue || !first.resultRevision) report = { status: 'skipped', reason: first.issue ? 'unverified' : reason };
       else {
-        report = { status: 'retried', afterDispatches: dispatches, afterElapsedMs, checks: first.checks, resultRevision: first.resultRevision };
+        report = { status: 'retried', ...(requestedTier && { requestedTier }), afterDispatches: dispatches, afterElapsedMs, checks: first.checks, resultRevision: first.resultRevision };
         return args;
       }
       return null;

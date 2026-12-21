@@ -41,6 +41,9 @@ describe('connected session activity', () => {
       expect(current()).toContain('Idle');
       expect(current()).toContain('Request failed');
       expect(current()).toContain('a routine step');
+      first.record(requestRecord({ model: 'chosen-retry', reason: 'retry-choice', picked: 'frontier' }), 'frontier');
+      expect(localActivity(env).sessions.find(({ last }) => last?.model === 'chosen-retry')?.last?.explanation)
+        .toBe('You chose Frontier for the retry after a failed check.');
       first.record(requestRecord({ model: 'fixture-frontier', reason: 'router:dimensions' }), 'frontier');
       expect(localActivity(env).sessions.find(({ last }) => last?.model === 'fixture-frontier')?.last).toMatchObject({
         tier: 'Frontier',

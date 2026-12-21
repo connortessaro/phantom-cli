@@ -20,7 +20,7 @@ export type ReadsImages = boolean | 'unknown';
 
 export type ImageReaders = Record<Tier, ReadsImages>;
 
-export type RoutingScope = { worker: WorkerName; independent: boolean; sensitivity?: Sensitivity; kind?: OpenCodeRequestKind };
+export type RoutingScope = { worker: WorkerName; independent: boolean; sensitivity?: Sensitivity; kind?: OpenCodeRequestKind; retryTier?: Tier };
 export type Picker = (headers: Headers, messages: unknown, scope?: RoutingScope) => Promise<TierPick>;
 
 export const MAX_MOVE_UP_TOKENS = 40_000;
@@ -178,10 +178,14 @@ export function phantomPicker(opts: {
     const hasImages = taskHasImages(messages);
     let pick = fixedPick ?? await firstPick(headers, messages, convo, scope);
     const carryHold = pick.heldRequests !== undefined;
-    if (opts.imageReaders && hasImages) pick = pickForImages(pick, await opts.imageReaders());
+    if (hasImages && scope?.retryTier) {
+      const readers = await opts.imageReaders?.();
+      if (readers?.[scope.retryTier] !== true) throw new CliError('The chosen retry model needs confirmed image support.', 'routing_blocked');
+    } else if (opts.imageReaders && hasImages) pick = pickForImages(pick, await opts.imageReaders());
     const onFrontier = convo !== null && lastTier.get(convo) === 'frontier';
     const waitsOnSize = pick.tier === 'frontier' && !onFrontier && !MOVES_UP_AT_ANY_SIZE.has(pick.reason);
     if (waitsOnSize && conversationTokens(messages) > maxMoveUpTokens) pick = { tier: 'standard', reason: 'too-large' };
+    if (scope?.retryTier && pick.tier !== scope.retryTier) throw new CliError('The conversation is too long to move to the requested retry tier.', 'routing_blocked');
     if (convo) remember(lastTier, convo, pick.tier);
     if (step && carryHold) remember(completed, step, { pick, expires: Date.now() + ROUTING_MEMORY_MS });
     return pick;
@@ -194,6 +198,9 @@ export function phantomPicker(opts: {
     const helper = scope ? scope.worker === 'Helpers' || (scope.worker !== 'Main' && !scope.independent) : isHelperAgent(headers);
     if (helper || scope?.kind === 'title') {
       return decide(headers, messages, convo, scope, undefined, { tier: 'standard', reason: 'helper' });
+    }
+    if (scope?.retryTier && scope.worker === 'Main' && scope.kind === 'primary') {
+      return decide(headers, messages, convo, scope, undefined, { tier: scope.retryTier, reason: 'retry-choice' });
     }
     if (!convo) return decide(headers, messages, convo, scope);
     const step = convo + createHmac('sha256', SALT).update(JSON.stringify(messages)).digest('hex');

@@ -60,6 +60,8 @@ function explainRoute(record: RequestRecord, actualTier: Tier): string | undefin
     return `The ${selected} provider refused its key, so PHANTOM tried ${TIER_NAME[actualTier]}.`;
   }
   switch (record.reason) {
+    case 'retry-choice':
+      return `You chose ${selected} for the retry after a failed check.`;
     case 'router:dimensions':
       return `Chat and tool activity favored ${selected}.`;
     case 'router:fall_open':
