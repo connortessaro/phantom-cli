@@ -154,5 +154,5 @@ export async function verifyContract(contract: ReturnType<typeof loadContract>,
       : issue === 'result-files-changed-or-missing' ? 'result files changed or unavailable'
       : issue === 'inconsistent-check' ? 'checks disagree on unchanged files'
       : (checks.length - unresolved.length) + '/' + checks.length + ' checks passed',
-  };
+  } as const;
 }

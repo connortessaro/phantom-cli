@@ -16,6 +16,7 @@ import { protectCheck, type ProtectedCheck } from './task-check.mts';
 import { quoteChat, readMicroUsd, taskBudget, type BudgetReceipt, type ChatQuote } from './task-budget.mts';
 import { loadContract, verifyContract, nextCheckAction, type CheckHistory, type CheckResult } from './task-contract.mts';
 import { taskRecovery, recoveryText, type RecoveryReceipt } from './task-recovery.mts';
+import { openReview, reviewCommand, validateReviewFiles, watchReview } from './task-review.mts';
 import type { TypeCheck } from './type-checks.mts';
 
 export type TaskSession = {
@@ -47,7 +48,13 @@ function options(input: string[]) {
   const flags = new Map<string, number>();
   let retryTier: Tier | undefined;
   const protectedFiles = new Set<string>();
+  const reviewFiles: string[] = [];
   for (let i = 2; i < (split < 0 ? argv.length : split); i++) {
+    const review = /^--review-file(?:=(.*))?$/s.exec(argv[i]);
+    if (review) {
+      reviewFiles.push(review[1] ?? argv[++i]);
+      continue;
+    }
     const guard = /^--protect-check(?:=(.*))?$/.exec(argv[i]);
     if (guard) {
       const file = guard[1] ?? argv[++i];
@@ -78,9 +85,10 @@ function options(input: string[]) {
   const retry = flags.has('--retry-on-failure');
   const checkOnly = flags.has('--check-only');
   const checkFirst = flags.has('--check-first');
-  if (((retry || checkFirst || checkOnly) && !contract) || (checkOnly && (retry || checkFirst))) usage();
+  if (((retry || checkFirst || checkOnly) && !contract) || (checkOnly && (retry || checkFirst || reviewFiles.length))) usage();
+  if (reviewFiles.length) validateReviewFiles(reviewFiles);
   const mode = checkOnly ? 'check-only' : checkFirst ? 'check-first' : undefined;
-  return { goal, contract, check, mode, retry, retryTier, protectedFiles: contract?.protectedFiles ?? [...protectedFiles],
+  return { goal, contract, check, mode, retry, retryTier, reviewFiles, protectedFiles: contract?.protectedFiles ?? [...protectedFiles],
     json: flags.has('--json'), maxRequests: flags.get('--max-requests'), seconds: flags.get('--timeout-seconds'), capMicroUsd: flags.get('--max-usd') };
 }
 
@@ -212,7 +220,7 @@ function routedMain(steps: Step[], after = 0) {
 function summarize(taskId: string, steps: Step[], dispatches: number, checkExit: number | null, requested: boolean,
   agentExit: number, limit: string | null, elapsedMs: number, files: string[] | null, protectedCheck?: ProtectedCheck,
   evidence?: Awaited<ReturnType<typeof verifyContract>>, recovery?: RecoveryReceipt, budget?: BudgetReceipt) {
-  const grade = evidence?.grade ?? (checkExit === null ? 'unknown' : checkExit === 0 ? 'pass' : 'fail');
+  const grade: CheckResult['grade'] = evidence?.grade ?? (checkExit === null ? 'unknown' : checkExit === 0 ? 'pass' : 'fail');
   const verified = grade !== 'unknown';
   const routed = routedMain(steps, recovery?.status === 'retried' ? recovery.afterDispatches : 0);
   const verdict = grade === 'fail' ? 'failed' : !verified || agentExit !== 0 || limit || !routed ? 'unknown' : 'verified';
@@ -237,7 +245,8 @@ function summarize(taskId: string, steps: Step[], dispatches: number, checkExit:
 
 export async function taskCommand(input: CommandInput, launch: (command: CommandInput) => Promise<number>) {
   const { env, io } = input;
-  const { goal, contract, check, mode, retry, retryTier, protectedFiles, json, maxRequests, seconds, capMicroUsd } = options(input.argv);
+  if (input.argv[1] === '--review') return reviewCommand(input);
+  const { goal, contract, check, mode, retry, retryTier, protectedFiles, reviewFiles, json, maxRequests, seconds, capMicroUsd } = options(input.argv);
   const budget = capMicroUsd === undefined ? undefined : taskBudget(capMicroUsd);
   const started = performance.now();
   const elapsedMs = () => Math.round(performance.now() - started);
@@ -335,6 +344,7 @@ export async function taskCommand(input: CommandInput, launch: (command: Command
     const agentExit = stopped() ? 1 : await launch({ ...input, task, argv: ['opencode', '--', 'run', prompt], subcommand: undefined });
     const after = workingChanges(env, deadline);
     const files = before && after ? [...new Set([...before.keys(), ...after.keys()])].filter(key => before.get(key) !== after.get(key)) : null;
+    const snapshot = reviewFiles.length && !agentExit && !stopped() ? await watchReview(reviewFiles, stopped) : undefined;
     let checkExit = null;
     if (check.length && !stopped() && (!guard || await guard.matches())) {
       checkExit = await runProcess(check[0], check.slice(1), checkEnv(env), json, controller.signal);
@@ -343,10 +353,14 @@ export async function taskCommand(input: CommandInput, launch: (command: Command
     if (stopped()) checkExit = null;
     const recovery = task.recovery?.finish(stopped());
     const evidence = recovery?.evidence ?? await verify?.();
+    const revision = await snapshot?.();
     const report = summarize(taskId, steps, dispatches, checkExit, Boolean(check.length), agentExit, limit,
       elapsedMs(), files, guard?.result, evidence, recovery?.report, budget?.snapshot());
-    const receipt = initial ? { ...report, version: 4, mode, initialCheck: initial } : report;
-    io.stdout(json ? JSON.stringify(receipt) + '\n' : receiptText(report, files, contract, initial));
+    const review = openReview(env, taskId, report.grade, reviewFiles, report.routed && !limit ? revision : undefined);
+    const receipt = { ...report, ...(initial && { version: 4, mode, initialCheck: initial }), ...(review && { review }) };
+    const hint = !review ? '' : review.state === 'pending' ? '  Review pending  ·  phantom task --review ' + taskId + '\n'
+      : '  Review unavailable. Check the task, named files and local state.\n';
+    io.stdout(json ? JSON.stringify(receipt) + '\n' : receiptText(report, files, contract, initial) + hint);
     return report.verdict === 'unknown' ? 2 : report.verdict === 'failed' ? 1 : 0;
   } finally {
     clearTimeout(timer);

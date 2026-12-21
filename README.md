@@ -94,6 +94,25 @@ With **Balanced** and local logging on, PHANTOM can favor Frontier sooner after 
 
 The local learning file stores only the check category, time and whether the retry failed. It keeps up to 128 results per project and routing configuration. Set `PHANTOM_LEARNING=0` before launching an agent to skip reading and writing this file. Turning off the local request log also disables learning on subsequent launches.
 
+## Review an OpenCode result
+
+Use `--review-file` when you want to judge the result yourself. Repeat it for each file, up to 32. Choose regular files under the folder where you start the task.
+
+```sh
+phantom task "Clarify the first setup step" --review-file README.md
+```
+
+Read the changes, then run the command from the receipt in the same folder. Replace `TASK_ID` with the ID it printed.
+
+```sh
+phantom task --review TASK_ID
+phantom task --review TASK_ID accept
+```
+
+Use `reject` if the result needs work. PHANTOM keeps your decision separate from the automated grade. Without a check, that grade stays **unknown** and the original task exits with code 2. A change to a reviewed file or its metadata can make the decision **stale**. Start a new task to review a new revision.
+
+The review command runs locally without a model call. PHANTOM keeps the relative filenames, a fingerprint of the files and your decision under `reviews/` in its state directory. Run `phantom task --review TASK_ID withdraw` to remove those details. The task ID, folder fingerprint, original grade and withdrawn status remain so a repeated command cannot restore the decision. Reviews do not affect routing. Anyone with write access to your local state can change them.
+
 ## Routing
 
 `phantom claude`, `codex`, `pi` and `opencode` start the agent with a token for a router that runs on your computer. For each request, the router asks PHANTOM which tier to use, then sends the request to that tier's account and model. The agent never holds your keys, and its own config files stay unchanged.

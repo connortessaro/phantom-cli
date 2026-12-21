@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { makePrivateFolder, stateDir, writePrivate, type Env } from '../core/state.mts';
+import { loadPrivateRecord, lockPrivateRecord, savePrivateRecord } from '../core/private-record.mts';
+import { stateDir, type Env } from '../core/state.mts';
 
 export const categories = ['tests', 'build', 'types', 'lint'] as const;
 export type Category = typeof categories[number];
@@ -21,60 +21,13 @@ export function learningScope(project: string, fingerprint: string): LearningSco
   return { project: digest(project), policy: digest(digest(JSON.stringify([project, fingerprint]))) };
 }
 
-function load(file: string): unknown {
-  const info = lstatSync(file, { throwIfNoEntry: false });
-  if (!info) return undefined;
-  if (!info.isFile() || info.nlink !== 1 || info.size > 131072) throw Error();
-  return JSON.parse(readFileSync(file, 'utf8'));
-}
-
-function checkFolder(folder: string) {
-  const info = lstatSync(folder, { throwIfNoEntry: false });
-  if (info && !info.isDirectory()) throw Error();
-}
-
-function takeLock(folder: string) {
-  checkFolder(folder);
-  const owner = process.pid + '-' + randomId();
-  const staged = folder + '-' + owner;
-  mkdirSync(staged, { mode: 0o700 });
-  const release = (dir: string, name: string) => {
-    unlinkSync(path.join(dir, name));
-    rmdirSync(dir);
-  };
-  try {
-    writeFileSync(path.join(staged, owner), '', { flag: 'wx', mode: 0o600 });
-    try {
-      renameSync(staged, folder);
-    } catch (error) {
-      checkFolder(folder);
-      const entries = readdirSync(folder);
-      const match = entries.length === 1 && /^([1-9]\d{0,9})-[a-f0-9]{16}$/.exec(entries[0]);
-      if (!match) throw error;
-      try {
-        process.kill(Number(match[1]), 0);
-        throw error;
-      } catch (cause) {
-        if ((cause as NodeJS.ErrnoException).code !== 'ESRCH') throw cause;
-      }
-      release(folder, entries[0]);
-      renameSync(staged, folder);
-    }
-  } catch (error) {
-    if (lstatSync(path.join(staged, owner), { throwIfNoEntry: false })) release(staged, owner);
-    else rmdirSync(staged);
-    throw error;
-  }
-  return () => release(folder, owner);
-}
-
 function validSample(row: Sample) {
   return row && categories.includes(row.category) && typeof row.failed === 'boolean'
     && Number.isSafeInteger(row.time) && row.time >= 0;
 }
 
 function readState(file: string, now: number): State {
-  const state = load(file) as State | undefined;
+  const state = loadPrivateRecord(file) as State | undefined;
   if (state === undefined) return { version: 1, revision: 'initial', enabled: true, imported: [], samples: [] };
   if (state?.version !== 1 || typeof state.enabled !== 'boolean' || typeof state.revision !== 'string' ||
     (state.revision !== 'initial' && !idPattern.test(state.revision)) ||
@@ -91,7 +44,7 @@ function readState(file: string, now: number): State {
 
 function includeLegacy(folder: string, state: State, policy: string, now: number) {
   if (!state.imported || state.imported.includes(policy)) return;
-  const prior = load(path.join(folder, policy + '.json'));
+  const prior = loadPrivateRecord(path.join(folder, policy + '.json'));
   if (prior === undefined) return;
   if (!Array.isArray(prior) || prior.length > 128) throw Error();
   const samples: Sample[] = [];
@@ -121,9 +74,7 @@ export function learningStore(env: Env, scope: LearningScope) {
   if (!hashPattern.test(project) || !hashPattern.test(policy)) throw Error();
   const folder = path.join(stateDir(env), 'learning');
   const file = path.join(folder, 'p-' + project + '.json');
-  const lock = file + '.lock';
   function projectState(now: number) {
-    checkFolder(folder);
     return readState(file, now);
   }
   function read(now: number) {
@@ -132,13 +83,10 @@ export function learningStore(env: Env, scope: LearningScope) {
     return state;
   }
   function change(now: number, apply: (state: State) => boolean) {
-    checkFolder(folder);
-    makePrivateFolder(env, folder);
-    const unlock = takeLock(lock);
+    const unlock = lockPrivateRecord(env, file);
     try {
       const state = read(now);
-      if (lstatSync(file + '.' + process.pid + '.tmp', { throwIfNoEntry: false })) throw Error();
-      if (apply(state)) writePrivate(env, file, JSON.stringify(state));
+      if (apply(state)) savePrivateRecord(env, file, state);
     } finally {
       unlock();
     }

@@ -75,12 +75,17 @@ export const COMMANDS: readonly CommandDefinition[] = [
     help: '  resume                            resume paused routing' },
   {
     name: 'task', handler: input => taskCommand(input, launchAgent), skipTelemetry: true,
-    flags: { kind: 'checked', names: ['max-usd', 'max-requests', 'timeout-seconds', 'protect-check', 'contract', 'retry-on-failure', 'check-only', 'check-first'] },
+    flags: { kind: 'checked', names: ['max-usd', 'max-requests', 'timeout-seconds', 'protect-check', 'contract', 'retry-on-failure', 'check-only', 'check-first', 'review-file', 'review'] },
     help: `  phantom task "<goal>" [--max-usd AMOUNT] [--max-requests N] [--timeout-seconds N] [--json]
-    [--protect-check FILE] [-- program args...]
+    [--review-file FILE] [--protect-check FILE] [-- program args...]
+  phantom task --review TASK_ID [accept|reject|withdraw] [--json]
   phantom task --contract FILE --check-only [--timeout-seconds N] [--json]
   phantom task --contract FILE [--check-first] [--retry-on-failure] [--max-usd AMOUNT]
-    [--max-requests N] [--timeout-seconds N] [--json]
+    [--max-requests N] [--timeout-seconds N] [--review-file FILE] [--json]
+  Add --review-file for each result you want to judge after OpenCode exits.
+  Run --review from this folder. Check the named files before you decide.
+  Your decision stays local and leaves the automated grade unchanged.
+  Withdraw to clear the decision, relative filenames and file fingerprint.
   Use --check-only to run trusted checks without starting a model.
   Use --check-first for repairs to existing files. OpenCode starts only
   after a confirmed failure with no unknown results. It sees which criteria
