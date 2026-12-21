@@ -332,7 +332,7 @@ export const AGENTS: Record<Agent, AgentSpec> = {
         ],
         providers: {
           [OPENCODE_PROVIDER]: {
-            name: 'PHANTOM',
+            name: 'Standard ↔ Frontier',
             package: '@opencode/ai/providers/openai-compatible',
             env: ['PHANTOM_AGENT_TOKEN'],
             settings: { baseURL: `${proxy}/v1` },

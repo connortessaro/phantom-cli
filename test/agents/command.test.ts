@@ -889,7 +889,7 @@ describe('agents/command', () => {
         ],
         providers: {
           [relay]: {
-            name: 'PHANTOM',
+            name: 'Standard ↔ Frontier',
             package: '@opencode/ai/providers/openai-compatible',
             env: ['PHANTOM_AGENT_TOKEN'],
             settings: { baseURL: expect.stringMatching(/^http:\/\/127\.0\.0\.1:\d+\/v1$/) },
