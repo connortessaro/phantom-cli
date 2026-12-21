@@ -56,6 +56,10 @@ it('separates inference route, model, effort, tools, agent and version without e
     expect(agentVersion('opencode',header)).toBeUndefined();
   }
   expect(agentVersion('codex','opencode/2.5.1')).toBeUndefined();
+  expect(agentVersion('codex','codex_exec/0.179.0 (private platform)')).toBe('0.179.0');
+  expect(agentVersion('codex','codex_exec/0.179.0-extra')).toBeUndefined();
+  expect(agentVersion('codex','codex_exec/0.179.0','0.180.0')).toBe('0.180.0');
+  expect(agentVersion('codex','codex_cli_rs/0.179.0')).toBe('0.179.0');
   expect(agentVersion('codex',null,'0.184.1')).toBe('0.184.1');
   expect(agentVersion('pi','pi/private')).toBeUndefined();
 });
