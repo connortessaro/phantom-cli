@@ -1,3 +1,5 @@
+import type { Agent } from '../agents/command.mts';
+
 /**
  * Codex's helper kinds that carry delegated work. Other kinds (`compact`,
  * `memory_consolidation`) are upkeep and route as usual. The list matches
@@ -82,11 +84,28 @@ function openCodeWorker(headers: Headers): string | null {
   return session && parent && session !== parent ? session : null;
 }
 
-export function createWorkerResolver(codexVersion?: string, opencode = false) {
+function claudeWorker(headers: Headers, version?: string): string | null {
+  const session = headers.get('x-claude-code-session-id');
+  const worker = headers.get('x-claude-code-agent-id');
+  if (version !== '2.1.353' || !session || !worker || !/^a[0-9a-f]{16}$/.test(worker)
+    || !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(session)
+    || headers.has('x-opencode-parent-session-id') || headers.has('x-openai-subagent')
+    || headers.has('x-codex-turn-metadata') || headers.has('x-codex-parent-thread-id')) return null;
+  return session + ':' + worker;
+}
+
+type WorkerLaunch = { agent?: Agent; codexVersion?: string; independent?: boolean; opencode?: 'default' | 'edit-signals' };
+
+export function createWorkerResolver({ agent, codexVersion, independent, opencode }: WorkerLaunch = {}) {
   const workers = new Map<string, WorkerName>();
-  return (headers: Headers): WorkerName => {
-    if (!isHelperAgent(headers)) return 'Main';
-    const thread = opencode ? openCodeWorker(headers) : codexWorker(headers, codexVersion);
+  return (headers: Headers, version?: string): WorkerName => {
+    const claude = headers.has('x-claude-code-agent-id');
+    if (!claude && !isHelperAgent(headers)) return 'Main';
+    let thread: string | null = null;
+    if (claude) {
+      if (agent === 'claude' && independent) thread = claudeWorker(headers, version);
+    } else if (agent === 'opencode' || (!agent && opencode)) thread = openCodeWorker(headers);
+    else if (agent === 'codex') thread = codexWorker(headers, codexVersion);
     if (!thread) return 'Helpers';
     const known = workers.get(thread);
     if (known) return known;

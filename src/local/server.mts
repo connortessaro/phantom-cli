@@ -259,7 +259,7 @@ const wantsUsage = (options: unknown): boolean => typeof options === 'object' &&
 export async function startLocalServer(opts: LocalServerOptions): Promise<LocalServer> {
   const { config, keys, endpoints } = opts;
   const token = Buffer.from(opts.token);
-  const resolveWorker = createWorkerResolver(opts.codexVersion, Boolean(opts.opencode));
+  const resolveWorker = createWorkerResolver(opts);
   const run = `run_${randomBytes(4).toString('hex')}`;
   let port = 0;
   const inFlight = new Set<Promise<void>>();
@@ -369,7 +369,8 @@ export async function startLocalServer(opts: LocalServerOptions): Promise<LocalS
     const body: { messages?: unknown; tools?: unknown; stream?: unknown; stream_options?: unknown } = translated ? translated.chat : agentBody;
     const raw = translated ? JSON.stringify(translated.chat) : bytes.toString('utf8');
     const headers = headersOf(req);
-    const worker = resolveWorker(headers);
+    const version = agentVersion(opts.agent, headers.get('user-agent'), opts.codexVersion);
+    const worker = resolveWorker(headers, version);
     const independent = Boolean(opts.independent);
     const kind = opts.opencode ? openCodeRequestKind(headers) : undefined;
     const requestedTier = opts.task?.recovery?.requestedTier;
@@ -383,13 +384,12 @@ export async function startLocalServer(opts: LocalServerOptions): Promise<LocalS
     const convo = conversationId(headers, body.messages, worker, kind);
     const stopped = opts.blocked?.();
     if (stopped) return refusePolicy('routing_blocked', stopped);
-    const version = agentVersion(opts.agent, headers.get('user-agent'), opts.codexVersion);
     const executionSettings = (target: Target, body: Json, model = target.model): Settings => {
       const { provider } = config.accounts[target.account];
       const endpoint = provider === CHATGPT_PLAN.provider ? CHATGPT_PLAN.responsesUrl : endpoints[formatTarget(target)];
       return { agent: opts.agent, agentVersion: version, model, provider, endpoint, body };
     };
-    const learning = (!kind || kind === 'primary') && (worker === 'Main' || independent)
+    const learning = (!kind || kind === 'primary') && (worker === 'Main' || (worker !== 'Helpers' && independent))
       ? opts.learning?.observe(convo, body.messages, check, learningConditions(executionSettings(config.tiers.standard, body)))
       : undefined;
     const adjustment = learning?.adjustment;

@@ -262,7 +262,10 @@ describe('agents/command', () => {
     const approval = path.join(connections, readdirSync(connections)[0]);
     const fingerprint = readFileSync(approval, 'utf8').split(':')[0];
     writeFileSync(approval, fingerprint + ':0:legacy-approval');
-    expect((await cli(['status', '--local', '--json'], env)).json().enabled_here).toEqual(['claude']);
+    expect((await cli(['status', '--local', '--json'], env)).json()).toMatchObject({
+      enabled_here: ['claude'], needs_review_here: ['claude'], worker_review_here: ['claude'],
+    });
+    expect((await cli(['status', '--local', '--table'], env)).out).toContain('Review worker routing · claude');
 
     const fetch = stubFetch((url) => url === BASE + '/tier' ? json({ tier: 'frontier', reason: 'router:override' }) : json({ id: 'reply', choices: [{ message: { role: 'assistant', content: 'ok' } }] }));
     const results: number[] = [];

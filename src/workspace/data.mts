@@ -65,7 +65,7 @@ export function readWorkspaceActivity(env: Env): WorkspaceActivity {
   try {
     return { ...activity, ...folderConnections(env), approvalsUnavailable: false };
   } catch {
-    return { ...activity, approvedHere: [], needsReview: [], projectName: label(path.basename(process.cwd())), projectKey: '', approvalsUnavailable: true };
+    return { ...activity, enabledHere: [], approvedHere: [], needsReview: [], projectName: label(path.basename(process.cwd())), projectKey: '', approvalsUnavailable: true };
   }
 }
 

@@ -60,7 +60,14 @@ function approvalFor(env: Env, agent: Agent, project: string) {
   return { file, approval: readApproval(file) };
 }
 
-const OPENCODE_WORKER_APPROVAL = ':opencode-workers-v1:';
+function workerMarker(agent: Agent) {
+  return agent === 'opencode' || agent === 'claude' ? agent + '-workers-v1' : null;
+}
+
+function reviewedWorkers(agent: Agent, approval: string) {
+  const required = workerMarker(agent);
+  return !required || approval.split(':')[2] === required;
+}
 
 export function projectLearningContext(env: Env) {
   const root = projectRoot(env);
@@ -70,7 +77,7 @@ export function projectLearningContext(env: Env) {
   const store = learningStore(env, learningScope(root, fingerprint));
   const approved = settings ? ROUTES_HERE.filter(agent => {
     const { approval } = approvalFor(env, agent, root);
-    return approval?.startsWith(fingerprint + ':adaptive-v1:') && (agent !== 'opencode' || approval.includes(OPENCODE_WORKER_APPROVAL));
+    return approval?.startsWith(fingerprint + ':adaptive-v1:');
   }) : [];
   const blocked = !settings ? 'Choose both models with phantom settings.'
     : env.PHANTOM_LEARNING === '0' ? 'PHANTOM_LEARNING=0 disables learning for this launch.'
@@ -82,6 +89,7 @@ export function projectLearningContext(env: Env) {
 
 export function folderConnections(env: Env) {
   const project = projectRoot(env);
+  const enabledHere: Agent[] = [];
   const approvedHere: Agent[] = [];
   const needsReview: Agent[] = [];
   const saved = ROUTES_HERE.flatMap((agent) => {
@@ -92,11 +100,12 @@ export function folderConnections(env: Env) {
     const settings = savedOrNothing(env);
     const fingerprint = hasTiers(settings) ? policy(env, projectConfig(env, project, settings)) + ':' : null;
     for (const { agent, approval } of saved) {
-      const workersReviewed = agent !== 'opencode' || approval.includes(OPENCODE_WORKER_APPROVAL);
-      (fingerprint && approval.startsWith(fingerprint) && workersReviewed ? approvedHere : needsReview).push(agent);
+      const enabled = fingerprint && approval.startsWith(fingerprint);
+      if (enabled) enabledHere.push(agent);
+      (enabled && reviewedWorkers(agent, approval) ? approvedHere : needsReview).push(agent);
     }
   }
-  return { approvedHere, needsReview, projectName: label(path.basename(project) || project), projectKey: folderKey(project) };
+  return { enabledHere, approvedHere, needsReview, projectName: label(path.basename(project) || project), projectKey: folderKey(project) };
 }
 
 export type ConnectionReview = {
@@ -149,7 +158,9 @@ export function approveConnection(env: Env, reviewed: ConnectionReview): void {
   }
   if (!current.shared) {
     const shared = readApproval(approvalFile(env, current.agent, projectRoot(env), true));
-    if (shared && !shared.startsWith(current.fingerprint + ':')) die('Review the changed project with phantom connect --project.', 'connection_changed');
+    if (shared && (!shared.startsWith(current.fingerprint + ':') || !reviewedWorkers(current.agent, shared))) {
+      die('Review the changed project with phantom connect --project.', 'connection_changed');
+    }
   }
   if (recommendation) {
     if (current.standard !== formatTarget(recommendation.tiers.standard) || current.frontier !== formatTarget(recommendation.tiers.frontier)) {
@@ -159,8 +170,8 @@ export function approveConnection(env: Env, reviewed: ConnectionReview): void {
   }
   for (const agent of current.shared ? ROUTES_HERE : [current.agent]) {
     const file = approvalFile(env, agent, current.project, current.shared);
-    const approval = current.fingerprint + (current.adaptiveChecks ? ':adaptive-v1' : ':workers-v1')
-      + (agent === 'opencode' ? OPENCODE_WORKER_APPROVAL : ':');
+    const marker = workerMarker(agent);
+    const approval = current.fingerprint + (current.adaptiveChecks ? ':adaptive-v1:' : ':workers-v1:') + (marker ? marker + ':' : '');
     if (!readApproval(file)?.startsWith(approval)) writePrivate(env, file, approval + randomUUID());
     if (!current.shared) {
       const shared = approvalFile(env, agent, projectRoot(env), true);
@@ -234,8 +245,8 @@ export async function connectionCommand(input: CommandInput): Promise<number> {
     ...(connection.recommended ? ['  Save these models as your defaults.'] : []),
     '  PHANTOM sends message history and tool results, including workers, to',
     '  ' + connection.routingOrigin + ' for routing. Both tiers may incur charges.',
-    ...(shared || agent === 'opencode' || agent === 'codex' ? [
-      '  ' + (shared ? 'Codex and OpenCode' : subject) + ' workers can use either tier. Parallel calls can cost more.',
+    ...(shared || agent !== 'pi' ? [
+      '  ' + (shared ? 'Claude Code, Codex and OpenCode' : subject) + ' workers can use either tier. Parallel calls can cost more.',
     ] : []),
     ...(connection.adaptiveChecks ? ['  Balanced learns locally from failed checks and may use Frontier sooner.'] : []),
     '  ' + (connection.improveAiModel ? p.yellow('Improve AI model is on. Check trace sharing in phantom settings.') : 'Improve AI model is off.'),
@@ -256,7 +267,8 @@ export async function connectionCommand(input: CommandInput): Promise<number> {
       standard: connection.standard,
       frontier: connection.frontier,
       routing_origin: connection.routingOrigin,
-      route_codex_workers: true,
+      route_codex_workers: shared || agent === 'codex',
+      route_claude_workers: shared || agent === 'claude',
       route_opencode_workers: shared || agent === 'opencode',
       adaptive_checks: connection.adaptiveChecks,
       sensitivity: connection.sensitivity,
@@ -346,8 +358,9 @@ export async function shellCommand(input: CommandInput): Promise<number> {
   }, (line) => io.stderr(line + '\n'), version);
   try {
     if (io.isTTY) startMenu(env, io.stderr);
-    const adaptive = approval.includes(':adaptive-v1:');
-    const workers = agent === 'opencode' ? approval.includes(OPENCODE_WORKER_APPROVAL) : adaptive || approval.includes(':workers-v1:');
+    const mode = approval.split(':')[1];
+    const adaptive = mode === 'adaptive-v1';
+    const workers = agent !== 'pi' && (adaptive || mode === 'workers-v1') && reviewedWorkers(agent, approval);
     return await routeOnThisComputer(agent, args, input, session, {
       ...session, project: realpathSync(process.cwd()), verify,
       codexVersion: version,

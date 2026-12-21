@@ -47,11 +47,15 @@ export const shortCommit = (commit: string) => commit.slice(0, 7);
 export async function statusCommand(input: CommandInput): Promise<number> {
   if (input.flags.local) {
     const activity = localActivity(input.env);
-    const { approvedHere, needsReview } = folderConnections(input.env);
-    const scope = 'Enabled here · ' + (approvedHere.join(', ') || 'none');
-    const review = needsReview.length ? '\n  Review again · ' + needsReview.join(', ') : '';
+    const { enabledHere, needsReview } = folderConnections(input.env);
+    const workers = needsReview.filter(agent => enabledHere.includes(agent));
+    const changed = needsReview.filter(agent => !enabledHere.includes(agent));
+    const scope = 'Enabled here · ' + (enabledHere.join(', ') || 'none');
+    const review = (changed.length ? '\n  Review again · ' + changed.join(', ') : '')
+      + (workers.length ? '\n  Review worker routing · ' + workers.join(', ') + ' · phantom connect --project' : '');
     const p = paint(input.env, colorOn(input.env, input.io.stdoutIsTTY));
-    out({ ...activity, enabled_here: approvedHere, needs_review_here: needsReview }, input.table, () => activityText(activity, p) + '\n  ' + scope + review, input.io.stdout);
+    out({ ...activity, enabled_here: enabledHere, needs_review_here: needsReview, worker_review_here: workers }, input.table,
+      () => activityText(activity, p) + '\n  ' + scope + review, input.io.stdout);
     return 0;
   }
   const service = await checkService(input.baseUrl, STATUS_TIMEOUT_MS);

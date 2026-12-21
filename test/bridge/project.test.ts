@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { approveConnection, folderConnections, reviewConnection } from '../../src/bridge/connection.mts';
+import { approveConnection, folderConnections, projectLearningContext, reviewConnection } from '../../src/bridge/connection.mts';
 import { projectConfig, projectRoot } from '../../src/bridge/project.mts';
 import { localConfigPath, readLocalConfig } from '../../src/local/config.mts';
 import { readWorkspace } from '../../src/workspace/data.mts';
@@ -126,24 +126,42 @@ it('binds learning consent to the project review and keeps worker-only approvals
   expect(reviewConnection(plansEnv({}, { ...PLANS, sensitivity: 'strict' }), 'codex', true).adaptiveChecks).toBe(false);
 });
 
-it('records approval for OpenCode workers when a project is reviewed again', () => {
+it.each(['opencode', 'claude'] as const)('records approval for %s workers when a project is reviewed again', (agent) => {
   const env = plansEnv();
-  const review = reviewConnection(env, 'opencode', true);
+  const review = reviewConnection(env, agent, true);
   approveConnection(env, review);
   const directory = path.join(env.PHANTOM_STATE_DIR!, 'connections', 'project-' + folderConnections(env).projectKey);
-  const file = path.join(directory, 'opencode');
+  const file = path.join(directory, agent);
   const codex = path.join(directory, 'codex');
   const codexApproval = readFileSync(codex, 'utf8');
-  const previousFormat = readFileSync(file, 'utf8').replace(':opencode-workers-v1:', ':');
+  const marker = ':' + agent + '-workers-v1:';
+  const previousFormat = readFileSync(file, 'utf8').replace(marker, ':');
   writeFileSync(file, previousFormat);
-  expect(folderConnections(env).needsReview).toEqual(['opencode']);
-  expect(folderConnections(env).approvedHere).toEqual(['pi', 'claude', 'codex']);
+  expect(folderConnections(env).needsReview).toEqual([agent]);
+  expect(projectLearningContext(env).approved).toContain(agent);
+  expect(folderConnections(env).approvedHere).toEqual(['pi', 'opencode', 'claude', 'codex'].filter(name => name !== agent));
+  expect(() => approveConnection(env, reviewConnection(env, agent))).toThrow('phantom connect --project');
+  expect(readFileSync(file, 'utf8')).toBe(previousFormat);
   approveConnection(env, review);
   const updated = readFileSync(file, 'utf8');
-  expect(updated).toContain(':opencode-workers-v1:');
+  expect(updated).toContain(marker);
   expect(updated).not.toBe(previousFormat);
   expect(folderConnections(env).needsReview).toEqual([]);
   approveConnection(env, review);
   expect(readFileSync(file, 'utf8')).toBe(updated);
   expect(readFileSync(codex, 'utf8')).toBe(codexApproval);
+});
+
+it.each(['pi', 'codex', 'opencode', 'claude', '--project'])('discloses only the workers covered by connect %s', async (selection) => {
+  const env = plansEnv();
+  const covered = (agent: string) => selection === '--project' || agent === selection;
+  const preview = await cli(['connect', selection, '--json'], env);
+  expect(preview.json()).toMatchObject({
+    approved: false, route_codex_workers: covered('codex'), route_opencode_workers: covered('opencode'),
+    route_claude_workers: covered('claude'),
+  });
+  const text = (await cli(['connect', selection, '--table'], env)).out;
+  expect(text.includes('Claude Code')).toBe(covered('claude'));
+  expect(text.includes('Parallel calls')).toBe(selection !== 'pi');
+  expect(folderConnections(env).approvedHere).toEqual([]);
 });

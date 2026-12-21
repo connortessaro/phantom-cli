@@ -69,9 +69,11 @@ Press `o` on Home or run `phantom off` to block new routed requests across all p
 
 ## Workers and project learning
 
-After project approval, Codex workers can use either model. PHANTOM sends their message history and tool results to the same routing service as the parent. Each worker keeps its own routing history. Parallel calls can increase usage on your accounts.
+When you approve worker routing, Claude Code, Codex and OpenCode workers can use either model. PHANTOM sends their message history and tool results to the same routing service as the parent. Each worker keeps its own routing history. Parallel calls can increase usage on your accounts.
 
-The CLI recognizes up to 64 workers per run from Codex CLI 0.179.0. It groups other recognized helpers under **Helpers** and starts them on Standard. If a client omits all helper metadata, PHANTOM sees an ordinary request. Earlier approvals keep their original behavior until you review the project again with `phantom connect --project`.
+PHANTOM recognizes up to 64 workers per run. We tested Claude Code 2.1.353, Codex CLI 0.179.0 and OpenCode 2.5.1. Claude Code and Codex need those specific versions. OpenCode needs distinct parent and child session IDs. PHANTOM groups unrecognized worker IDs under **Helpers** and starts them on Standard. If a client omits all worker metadata, PHANTOM sees an ordinary request.
+
+Run `phantom status --local` to see which connections need a worker review. Older approvals keep routing the main conversation. Review the project with `phantom connect --project` to enable the new workers.
 
 With **Balanced** and local logging on, PHANTOM can favor Frontier sooner after repeated failed checks. It looks for a test, build, type check or lint command with a clear exit code and a rerun of the same command after Standard responds. It takes one result per kind of check per run. If at least three and at least 60% of the last eight observed Standard retries failed in the last 30 days, PHANTOM requests **More** for that kind of failure. Your saved preset stays the same. Clients that omit the command or exit code may provide no usable evidence.
 

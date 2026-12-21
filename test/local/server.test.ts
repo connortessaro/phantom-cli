@@ -482,6 +482,36 @@ afterEach(async () => {
 });
 
 describe('local/server: where each request goes', () => {
+  it.each([true, false])('routes and learns only from individually identified and approved Claude Code workers (approved %s)', async (independent) => {
+    const session = '01234567-890a-4bcd-9876-543210fedcba';
+    const first = 'a1234567890abcdef';
+    const second = 'aaa0123456789abcd';
+    const askForTier = vi.fn(async () => ({ tier: 'frontier' as const, reason: 'router:auto', heldRequests: 2 }));
+    const observe = vi.fn(() => undefined);
+    await start(CONFIG, { agent: 'claude', independent, connected: true, picker: phantomPicker({ askForTier, warn: vi.fn() }),
+      learning: { observe, save: vi.fn() } });
+    const steps = [simple, JSON.stringify({ messages: [...JSON.parse(simple).messages, { role: 'tool', content: 'step' }] })];
+    const send = async (worker: string, step = 0, version = '2.1.353') => {
+      const response = await chat(steps[step], {
+        'x-claude-code-agent-id': worker, 'x-claude-code-session-id': session, 'user-agent': 'claude-cli/' + version,
+      });
+      await response.text();
+      return response.headers.get('x-phantom-local-tier');
+    };
+    expect(await send('malformed')).toBe('standard');
+    expect(await send(first, 0, '2.1.354')).toBe('standard');
+    expect(observe).not.toHaveBeenCalled();
+    for (const [id, step] of [[first, 0], [second, 0], [first, 0], [first, 1]] as const) {
+      expect(await send(id, step)).toBe(independent ? 'frontier' : 'standard');
+    }
+    expect(askForTier.mock.calls.map((args: unknown[]) => [args[1], args[3]])).toEqual(independent ? [[null, 0], [null, 0], [null, 2]] : []);
+    const tasks = observe.mock.calls.map((args: unknown[]) => args[0]);
+    expect(new Set(tasks).size).toBe(independent ? 2 : 0);
+    if (independent) expect(tasks).toEqual([tasks[0], tasks[1], tasks[0], tasks[0]]);
+    const external = JSON.stringify([await saved(), logs, gateway.seen, zai.seen]);
+    for (const id of [session, first, second]) expect(external).not.toContain(id);
+  });
+
   it('each request goes to the tier phantom picks: Standard to its account and model, Frontier to its own', async () => {
     await start();
     nextPick = { tier: 'standard', reason: 'router:auto' };

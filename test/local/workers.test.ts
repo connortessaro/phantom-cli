@@ -13,7 +13,7 @@ const child = (id: string) => new Headers({
 const messages = [{ role: 'user', content: 'same' }];
 
 it('uses stable worker aliases only for verified Codex requests and groups ambiguous workers', () => {
-  const identify = createWorkerResolver('0.179.0');
+  const identify = createWorkerResolver({ agent: 'codex', codexVersion: '0.179.0' });
   expect(identify(new Headers())).toBe('Main');
   expect(identify(child('abc'))).toBe('Agent 1');
   expect(identify(child('xyz'))).toBe('Agent 2');
@@ -23,11 +23,35 @@ it('uses stable worker aliases only for verified Codex requests and groups ambig
   conflict.set('thread-id', 'xyz');
   expect(identify(conflict)).toBe('Helpers');
   expect(identify(child('a'.repeat(300)))).toBe('Helpers');
-  expect(createWorkerResolver('0.180.0')(child('abc'))).toBe('Helpers');
+  expect(createWorkerResolver({ agent: 'codex', codexVersion: '0.180.0' })(child('abc'))).toBe('Helpers');
   expect(identify(new Headers({'x-claude-code-agent-id': 'abc'}))).toBe('Helpers');
   for (let i = 3; i <= 64; i++) expect(identify(child(String(i)))).toBe('Agent ' + i);
   expect(identify(child('more'))).toBe('Helpers');
   expect(identify(child('abc'))).toBe('Agent 1');
+});
+
+it('scopes Claude Code workers to an approved launch, session, version and worker ID', () => {
+  const identify = createWorkerResolver({ agent: 'claude', independent: true });
+  const id = 'a1234567890abcdef';
+  const worker = (agent = id, session = '01234567-890a-4bcd-9876-543210fedcba') => new Headers({
+    'x-claude-code-agent-id': agent, 'x-claude-code-session-id': session,
+  });
+  expect(identify(worker(), '2.1.353')).toBe('Agent 1');
+  expect(identify(worker('aaa0123456789abcd'), '2.1.353')).toBe('Agent 2');
+  expect(identify(worker(), '2.1.353')).toBe('Agent 1');
+  expect(identify(worker(id, '01234567-890a-4bcd-9876-543210fedcbb'), '2.1.353')).toBe('Agent 3');
+  expect(identify(worker(), '2.1.354')).toBe('Helpers');
+  expect(identify(worker())).toBe('Helpers');
+  expect(identify(worker(id, ''), '2.1.353')).toBe('Helpers');
+  expect(identify(worker(id, 'not-a-session'), '2.1.353')).toBe('Helpers');
+  for (const invalid of ['', id.slice(1), id + '0', 'b' + id.slice(1), id + ',' + id]) {
+    expect(identify(worker(invalid), '2.1.353')).toBe('Helpers');
+  }
+  const conflict = worker();
+  conflict.set('x-opencode-parent-session-id', 'parent');
+  expect(identify(conflict, '2.1.353')).toBe('Helpers');
+  expect(createWorkerResolver({ agent: 'pi', independent: true })(worker(), '2.1.353')).toBe('Helpers');
+  expect(createWorkerResolver({ agent: 'claude' })(worker(), '2.1.353')).toBe('Helpers');
 });
 
 it('isolates holds across identical prompts and coalesces simultaneous decisions for the same step', async () => {
@@ -57,7 +81,7 @@ it('separates OpenCode roles and uses the session ID rather than the shared affi
     ...(parent && { 'x-opencode-parent-session-id': parent }),
   });
   const askForTier = vi.fn(async () => ({ tier: 'frontier' as const, reason: 'fixture', heldRequests: 2 }));
-  const identify = createWorkerResolver(undefined, true);
+  const identify = createWorkerResolver({ agent: 'opencode' });
   const pick = phantomPicker({ askForTier, warn: vi.fn() });
   const main = headers('parent', 'primary');
   const worker = headers('child', 'primary', 'parent');
