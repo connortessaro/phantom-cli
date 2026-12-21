@@ -167,6 +167,40 @@ async function cappedTask(cap: string, send: NonNullable<LocalServerOptions['fet
   return JSON.parse(out);
 }
 
+it.each([
+  { name: 'no limits', flags: [] },
+  { name: 'time only', flags: ['--timeout-seconds', '60'] },
+  { name: 'cost only', flags: ['--max-usd', '1'] },
+  { name: 'time and cost', flags: ['--timeout-seconds', '60', '--max-usd', '1'] },
+])('delivers and grades a task with $name through the proxy', async ({ flags }) => {
+  const send = vi.fn(async () => Response.json({
+    model: pinnedMini, usage: { prompt_tokens: 12, completion_tokens: 2 }, service_tier: 'default',
+    choices: [{ message: { role: 'assistant', content: 'synthetic-result' }, finish_reason: 'stop' }],
+  }));
+  let out = '';
+  const code = await taskCommand({
+    env, argv: ['task', PROMPT, '--json', ...flags, '--', process.execPath, '-e', 'process.exit(0)'],
+    flags: {}, subcommand: undefined, table: false, baseUrl: undefined,
+    io: { stdout: line => { out += line; }, stderr: () => {} },
+  }, async ({ task }) => {
+    await start(cappedConfig, { task, opencode: 'edit-signals', fetchChatCompletions: send });
+    const result = await chat(simple, { 'x-phantom-opencode-request-kind': 'primary' });
+    expect(await result.text()).toContain('synthetic-result');
+    return 0;
+  });
+  expect(code).toBe(0);
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(out).not.toContain(PROMPT);
+  expect(out).not.toContain('synthetic-result');
+  const receipt = JSON.parse(out);
+  expect(receipt).toMatchObject({ routed: true, dispatches: 1, verdict: 'verified', grade: 'pass', limit: null });
+  if (flags.includes('--max-usd')) {
+    expect(receipt.budget).toMatchObject({ capMicroUsd: 1_000_000, accountedMicroUsd: 18, reservedMicroUsd: 0, remainingMicroUsd: 999_982 });
+  } else {
+    expect(receipt).not.toHaveProperty('budget');
+  }
+});
+
 it('limits direct OpenAI calls to the priced snapshot even with repeated input fields', async () => {
   const served = vi.fn(async (_url: string, init: RequestInit) => {
     expect(init.redirect).toBe('error');

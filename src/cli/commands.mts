@@ -137,6 +137,9 @@ export const COMMANDS: readonly CommandDefinition[] = [
   The request limit includes workers and retries. Provider charges still apply.
   The timeout covers agent work and verification. Without a check, the result
   is unknown. Exit 0 means verified work, 1 a failure, 2 unverified.
+  The receipt compares Git-visible changes during the agent run. Concurrent
+  edits can appear. One path can have both staged and unstaged changes.
+  If the Git base changes, the comparison is unavailable.
   Use --json for a local receipt without prompts, file names or tool output.`,
   },
   ...AGENTS_IN_HELP.map((agent): CommandDefinition => ({ name: agent, handler: launchAgent, help: AGENTS[agent].help, flags: { kind: 'passed-to-agent' } })),

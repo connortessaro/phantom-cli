@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import { taskCommand, type TaskSession } from '../../src/agents/task.mts';
 import { requestRecord } from '../helpers/request-record.ts';
+import { pricedRequest } from '../helpers/priced-request.ts';
 import { cli, cleanDirs, tenv, tmp } from '../helpers/env.ts';
 
 afterEach(cleanDirs);
@@ -75,6 +76,41 @@ function success(task: TaskSession) {
   task.record(attempt!, requestRecord({ model: 'gpt-4o-mini', tokens: { in: 100, out: 10 } }), 'standard', 'Main', 'primary', 'openai', 0, 'gpt-4o-mini');
   return 0;
 }
+
+it('separates priced work from unreported and unpriced attempts without inventing a total', async () => {
+  const mixed = (task: TaskSession) => {
+    const quote = task.quote!('openai', 'gpt-5.4-mini', 'https://api.openai.com/v1/chat/completions', { messages: [] })!;
+    const model = quote.rate.snapshot;
+    task.record(task.admit(quote)!, pricedRequest(model, 100, 10), 'standard', 'Main', 'primary', 'openai', 0, model);
+    task.record(task.admit(quote)!, requestRecord({ model, tokens: null }), 'standard', 'Main', 'primary', 'openai', 0, model);
+    task.admit(quote);
+    return 1;
+  };
+  const args = ['--max-usd', '3'];
+  const json = JSON.parse((await execute([...args, '--json'], mixed)).out);
+  expect(json).toMatchObject({ listPriceMicroUsd: null, dispatches: 3,
+    budget: { accountedMicroUsd: 120, reservedMicroUsd: 1_752_000 },
+    costCoverage: { pricedAttempts: 1, unknownAttempts: 2, knownListPriceMicroUsd: 120 } });
+  expect((await execute(args, mixed)).out).toContain('estimated list price $0.000120 for 1/3 attempts');
+});
+
+it('keeps the unconfirmed maximum visible after a cap blocks another request', async () => {
+  const run = (task: TaskSession) => {
+    const quote = task.quote!('openai', 'gpt-5.4-mini', 'https://api.openai.com/v1/chat/completions', { messages: [] });
+    expect(task.admit(quote)).toBe(1);
+    expect(task.admit(quote)).toBeNull();
+    return 1;
+  };
+  const args = ['--max-usd', '1'];
+  const result = await execute(args, run);
+  expect(result.out).toContain('reserved $0.876000');
+  expect(result.out).toContain('remaining $0.124000');
+  expect(result.out).toContain('Reserved amounts cover unconfirmed charges.');
+  expect(result.out).toContain('Review the current files');
+  const json = JSON.parse((await execute([...args, '--json'], run)).out);
+  expect(json.costCoverage).toEqual({ pricedAttempts: 0, unknownAttempts: 1, knownListPriceMicroUsd: null });
+  expect(json.budget).toMatchObject({ capMicroUsd: 1_000_000, accountedMicroUsd: 0, reservedMicroUsd: 876_000, remainingMicroUsd: 124_000 });
+});
 
 it('runs a trusted program with literal arguments, isolated keys and no command output in the receipt', async () => {
   const verify = 'console.log("private-fixture"); process.exit(process.argv[1] === "$HOME" && !process.env.OPENAI_API_KEY && !process.env.PHANTOM_AGENT_TOKEN ? 0 : 1)';

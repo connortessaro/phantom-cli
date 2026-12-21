@@ -111,6 +111,11 @@ it('does not give the recovery attempt a fresh model allowance', async()=>{
   const denied = await attempt({budget:'0.876119'});
   expect(denied.receipt).toMatchObject({limit:'spending',dispatches:1,verdict:'unknown',
     budget:{accountedMicroUsd:120,reservedMicroUsd:0,remainingMicroUsd:875999}});
+  const stopped = await attempt({budget:'0.876119',text:true});
+  expect(stopped.out).toContain('estimated $0.000120');
+  expect(stopped.out).toContain('remaining $0.875999');
+  expect(stopped.out).toContain('phantom task --contract FILE --check-only');
+  expect(stopped.out).not.toContain('--max-usd');
   const allowed = await attempt({budget:'0.876120',fix:true});
   expect(allowed.receipt).toMatchObject({limit:null,dispatches:2,verdict:'verified',
     budget:{accountedMicroUsd:240,reservedMicroUsd:0,remainingMicroUsd:875880}});

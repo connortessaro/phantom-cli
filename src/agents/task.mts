@@ -1,6 +1,5 @@
-import { spawn, spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { lstatSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { findModel, loadCatalog } from '../catalog/catalog.mts';
 import { die } from '../core/errors.mts';
@@ -18,6 +17,7 @@ import { loadContract, verifyContract, nextCheckAction, type CheckHistory, type 
 import { taskRecovery, recoveryText, type RecoveryReceipt } from './task-recovery.mts';
 import { openReview, reviewCommand, validateReviewFiles, watchReview } from './task-review.mts';
 import { beginCheckpoint, checkpointChild, checkpointCommand } from './task-checkpoint.mts';
+import { compareWorkspace, workspaceLines, workspaceSnapshot, type WorkspaceComparison } from './task-changes.mts';
 import { taskIdPattern } from './task-identity.mts';
 import type { TypeCheck } from './type-checks.mts';
 
@@ -100,27 +100,6 @@ function checkEnv(env: Env): Env {
   return { PATH: env.PATH, HOME: env.HOME, TMPDIR: env.TMPDIR, LANG: env.LANG, SystemRoot: env.SystemRoot };
 }
 
-function workingChanges(env: Env, deadline: number) {
-  const entries = new Map<string, string>();
-  for (const args of [['ls-files', '-mo', '--exclude-standard'], ['diff', '--cached', '--name-only', '--relative']]) {
-    const timeout = Math.min(3000, Math.ceil(deadline - performance.now()));
-    if (timeout <= 0) return null;
-    const git = spawnSync('git', ['-c', 'core.fsmonitor=false', ...args, '-z', '--', '.'],
-      { env: checkEnv(env), encoding: 'utf8', timeout, maxBuffer: 2_000_000 });
-    if (git.status !== 0) return null;
-    for (const file of git.stdout.split('\0')) {
-      if (!file) continue;
-      try {
-        const info = lstatSync(file, { throwIfNoEntry: false });
-        entries.set(file, info ? [info.ino, info.size, info.ctimeMs].join('/') : 'deleted');
-      } catch {
-        return null;
-      }
-    }
-  }
-  return entries;
-}
-
 function runProcess(bin: string, args: string[], env: Env, quiet: boolean, signal: AbortSignal,
   track?: (pid: number) => () => void): Promise<number | null> {
   if (signal.aborted) return Promise.resolve(null);
@@ -179,13 +158,16 @@ function modelLabel({ model, modelEvidence, servedModel }: Step): string {
   }
 }
 
-function priceText(microUsd: number | null) {
-  return microUsd === null ? 'cost unknown' : 'estimated list price $' + (microUsd / 1e6).toFixed(6);
+function costCoverage(steps: Step[], attempts: number) {
+  const priced = steps.flatMap(step => step.listPriceMicroUsd === null ? [] : [step.listPriceMicroUsd]);
+  return { pricedAttempts: priced.length, unknownAttempts: attempts - priced.length,
+    knownListPriceMicroUsd: priced.length ? priced.reduce((sum, value) => sum + value, 0) : null };
 }
 
-function listPrice(steps: Step[], count: number) {
-  if (!count || steps.length !== count || steps.some(step => step.listPriceMicroUsd === null)) return null;
-  return steps.reduce((sum, step) => sum + step.listPriceMicroUsd!, 0);
+function priceText({ knownListPriceMicroUsd, pricedAttempts, unknownAttempts }: ReturnType<typeof costCoverage>) {
+  if (knownListPriceMicroUsd === null) return unknownAttempts ? 'cost unknown' : 'no routed charges recorded';
+  const estimate = 'estimated list price $' + (knownListPriceMicroUsd / 1e6).toFixed(6);
+  return unknownAttempts ? 'total unknown  ·  ' + estimate + ' for ' + pricedAttempts + '/' + (pricedAttempts + unknownAttempts) + ' attempts' : estimate;
 }
 
 function checkLines(checks: CheckResult[], contract?: ReturnType<typeof loadContract>) {
@@ -199,13 +181,13 @@ function checkLines(checks: CheckResult[], contract?: ReturnType<typeof loadCont
 
 type Verification = Awaited<ReturnType<typeof verifyContract>>;
 
-function receiptText(report: ReturnType<typeof summarize>, files: string[] | null, contract?: ReturnType<typeof loadContract>, initial?: Verification) {
+function receiptText(report: ReturnType<typeof summarize>, changes: WorkspaceComparison, contract?: ReturnType<typeof loadContract>, initial?: Verification) {
   const money = (amount: number) => '$' + (amount / 1e6).toFixed(6);
   const retry = report.recovery?.status === 'retried' ? report.recovery : null;
   const summary = recoveryText(report.recovery);
   if (retry) {
     const calls = report.dispatches - retry.afterDispatches;
-    const price = listPrice(report.steps.filter(step => step.sequence > retry.afterDispatches), calls);
+    const price = costCoverage(report.steps.filter(step => step.sequence > retry.afterDispatches), calls);
     summary.push('  Retry added ' + calls + ' provider call' + (calls === 1 ? '' : 's') + '  ·  ' +
       (report.elapsedMs - retry.afterElapsedMs) + ' ms  ·  ' + priceText(price));
   }
@@ -213,25 +195,31 @@ function receiptText(report: ReturnType<typeof summarize>, files: string[] | nul
     'PHANTOM  ·  ' + report.verdict.toUpperCase() + '  ·  ' + report.checkStatus,
     ...(initial ? ['  Before OpenCode  ·  ' + initial.checkStatus] : []),
     ...summary,
-    ...(report.budget ? ['  Model limit ' + money(report.budget.capMicroUsd) + '  ·  reserved ' + money(report.budget.reservedMicroUsd)
+    ...(report.budget ? ['  Model limit ' + money(report.budget.capMicroUsd) + '  ·  estimated ' + money(report.budget.accountedMicroUsd)
+      + '  ·  reserved ' + money(report.budget.reservedMicroUsd)
       + '  ·  remaining ' + money(report.budget.remainingMicroUsd)] : []),
+    ...(report.budget?.reservedMicroUsd ? ['  Reserved amounts cover unconfirmed charges.'] : []),
     ...checkLines(report.checks ?? [], contract),
     ...(report.unresolved?.length ? ['  Unresolved  ' + report.unresolved.join(', ')] : []),
-    '  OpenCode ' + report.agentStatus + '  ·  ' + report.dispatches + ' provider attempts  ·  ' + report.elapsedMs + ' ms  ·  ' + priceText(report.listPriceMicroUsd),
+    '  OpenCode ' + report.agentStatus + '  ·  ' + report.dispatches + ' provider attempt' + (report.dispatches === 1 ? '' : 's')
+      + '  ·  ' + report.elapsedMs + ' ms  ·  ' + priceText(report.costCoverage),
     ...report.steps.map(step => '  ' + (step.kind === 'primary' ? step.worker : step.kind) + '  ' + (step.target === 'standard' ? 'Standard' : 'Frontier') + '  ' + modelLabel(step) + '  ·  ' + step.reason
       + (step.editFailures ? ' · ' + step.editFailures + ' failed edit' + (step.editFailures === 1 ? '' : 's') + ' in context' : '')
       + (step.typeCheck ? ' · TypeScript ' + step.typeCheck.state + ' · errors ' +
         (step.typeCheck.previousErrors === undefined ? '' : step.typeCheck.previousErrors + ' → ') + step.typeCheck.errors : '')
       + (step.picked === step.target ? '' : ' (fallback from ' + step.picked + ')') + (step.outcome === 'ok' ? '' : '  ·  ' + step.outcome)),
     ...(report.tokens ? ['  Tokens  ' + report.tokens.in + ' in  ·  ' + report.tokens.out + ' out'] : ['  Token usage incomplete']),
-    ...(files ? ['  Working tree changes  ' + files.length, ...files.slice(0, 12).map(file => '    ' + shown(JSON.stringify(file)))] : ['  Working tree comparison unavailable']),
+    ...workspaceLines(changes),
     ...(report.limit ? [report.limit === 'interrupt' ? '  Interrupted.'
       : report.limit === 'checkpoint' ? '  PHANTOM could not update the checkpoint. Further calls stopped. Check the saved amounts before retrying.'
       : report.limit === 'unpriced' ? '  Stopped before a call without a reliable price. See phantom task --help.'
       : report.limit === 'spending' ? '  Stopped before the next call. Its maximum price exceeds the remaining budget.'
       : '  Stopped at the ' + report.limit + ' limit.'] : []),
     ...(!report.routed ? [retry ? '  No successful main request during the retry.' : '  No successful main request observed. Routing unverified.'] : []),
-    ...(report.verdict === 'unknown' ? ['  Verify the work before accepting it.'] : []),
+    ...(report.limit ? [
+      '  Review the current files. PHANTOM left any edits in place.',
+      ...(contract ? ['  Recheck without starting a model with phantom task --contract FILE --check-only.'] : []),
+    ] : report.verdict === 'unknown' ? ['  Verify the work before accepting it.'] : []),
   ].join('\n') + '\n';
 }
 
@@ -240,13 +228,14 @@ function routedMain(steps: Step[], after = 0) {
 }
 
 function summarize(taskId: string, steps: Step[], dispatches: number, checkExit: number | null, requested: boolean,
-  agentExit: number, limit: string | null, elapsedMs: number, files: string[] | null, protectedCheck?: ProtectedCheck,
+  agentExit: number, limit: string | null, elapsedMs: number, changes: WorkspaceComparison, protectedCheck?: ProtectedCheck,
   evidence?: Awaited<ReturnType<typeof verifyContract>>, recovery?: RecoveryReceipt, budget?: BudgetReceipt) {
   const grade: CheckResult['grade'] = evidence?.grade ?? (checkExit === null ? 'unknown' : checkExit === 0 ? 'pass' : 'fail');
   const verified = grade !== 'unknown';
   const routed = routedMain(steps, recovery?.status === 'retried' ? recovery.afterDispatches : 0);
   const verdict = grade === 'fail' ? 'failed' : !verified || agentExit !== 0 || limit || !routed ? 'unknown' : 'verified';
   const complete = dispatches > 0 && dispatches === steps.length;
+  const costs = costCoverage(steps, dispatches);
   return {
     version: evidence ? 3 : 2, taskId, agent: 'opencode', agentExit, agentStatus: agentExit ? 'interrupted or failed' : 'exited normally',
     checkExit, checkStatus: protectedCheck?.status === 'changed' ? 'check files changed or unavailable' :
@@ -256,11 +245,14 @@ function summarize(taskId: string, steps: Step[], dispatches: number, checkExit:
     ...(recovery && { recovery }),
     ...(budget && { budget }),
     grade, verdict, routed,
-    changedPaths: files?.length ?? null, elapsedMs, limit, dispatches,
+    changedPaths: changes.state === 'observed' ? changes.count : null,
+    workspace: changes.state === 'observed' ? changes.summary : changes,
+    elapsedMs, limit, dispatches,
     coverage: coverage(steps, dispatches),
     tokens: complete && steps.every(s => s.tokens !== null)
       ? steps.reduce((total, s) => ({ in: total.in + s.tokens!.in, out: total.out + s.tokens!.out }), { in: 0, out: 0 }) : null,
-    listPriceMicroUsd: listPrice(steps, dispatches),
+    costCoverage: costs,
+    listPriceMicroUsd: costs.unknownAttempts ? null : costs.knownListPriceMicroUsd,
     steps: steps.toSorted((a, b) => a.sequence - b.sequence),
   };
 }
@@ -388,12 +380,12 @@ export async function taskCommand(input: CommandInput, launch: (command: Command
         exhausted: maxRequests !== undefined && dispatches >= maxRequests,
       }), retryTier);
     }
-    const before = stopped() ? null : workingChanges(env, deadline);
+    const snapshotWorkspace = () => workspaceSnapshot(checkEnv(env), deadline, controller.signal);
+    const before = stopped() ? null : await snapshotWorkspace();
     if (!stopped()) await io.onTaskStart?.(taskId);
     const prompt = initial && contract ? contract.prompt(initial.checks) : goal;
     const agentExit = stopped() ? 1 : await launch({ ...input, task, argv: ['opencode', '--', 'run', prompt], subcommand: undefined });
-    const after = workingChanges(env, deadline);
-    const files = before && after ? [...new Set([...before.keys(), ...after.keys()])].filter(key => before.get(key) !== after.get(key)) : null;
+    const changes = compareWorkspace(before, before ? await snapshotWorkspace() : null);
     const snapshot = reviewFiles.length && !agentExit && !stopped() ? await watchReview(reviewFiles, stopped) : undefined;
     let checkExit = null;
     if (check.length && !stopped() && (!guard || await guard.matches())) {
@@ -405,14 +397,14 @@ export async function taskCommand(input: CommandInput, launch: (command: Command
     const evidence = recovery?.evidence ?? await verify?.();
     const revision = await snapshot?.();
     const report = summarize(taskId, steps, dispatches, checkExit, Boolean(check.length), agentExit, limit,
-      elapsedMs(), files, guard?.result, evidence, recovery?.report, budget?.snapshot());
+      elapsedMs(), changes, guard?.result, evidence, recovery?.report, budget?.snapshot());
     const review = openReview(env, taskId, report.grade, reviewFiles, report.routed && !limit ? revision : undefined);
     const saved = journal?.finish(!limit && !agentExit && report.routed && steps.length === dispatches ? evidence : undefined);
     const receipt = { ...report, ...(initial && { version: 4, mode, initialCheck: initial }), ...(review && { review }), ...(saved && { checkpoint: saved }) };
     const hint = !review ? '' : review.state === 'pending' ? '  Review pending  ·  phantom task --review ' + taskId + '\n'
       : '  Review unavailable. Check the task, named files and local state.\n';
     const status = saved ? '  Checkpoint ' + saved + '  ·  phantom task --status ' + taskId + '\n' : '';
-    io.stdout(json ? JSON.stringify(receipt) + '\n' : receiptText(report, files, contract, initial) + hint + status);
+    io.stdout(json ? JSON.stringify(receipt) + '\n' : receiptText(report, changes, contract, initial) + hint + status);
     return report.verdict === 'unknown' ? 2 : report.verdict === 'failed' ? 1 : 0;
   } finally {
     clearTimeout(timer);
