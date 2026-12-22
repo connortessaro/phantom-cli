@@ -1,8 +1,9 @@
+import { Sessions } from './sessions.tsx';
 import { Box, Text } from './colors.tsx';
 import { usageChart } from './chart.mts';
 import { USAGE_DAYS, type UsageDays } from './data.mts';
 import { ChartBlock } from './parts.tsx';
-import { compactCount, type ReportLine } from './report-table.mts';
+import { compactCount, percentOf, type ReportLine } from './report-table.mts';
 import { reportLayout, reportRows, reportWidth } from './layout.mts';
 import { usageReport } from './report-tab.mts';
 import type { TabState } from './state.mts';
@@ -36,6 +37,7 @@ function ReportLineText({ line }: { line: ReportLine }) {
 
 export function UsageTab({ state }: { state: TabState<'report'> }) {
   const focus = state.focus;
+  if (focus.at === 'live') return <Sessions state={state} focus={focus} />;
   const rangeFocused = focus.at === 'range';
   const scrolling = focus.at === 'lines';
   const top = focus.at === 'lines' ? focus.top : 0;
@@ -46,7 +48,7 @@ export function UsageTab({ state }: { state: TabState<'report'> }) {
   const report = state.data.usage[state.usageDays];
   const measured = report.models.reduce((sum, m) => sum + m.measured_requests, 0);
   const tokens = report.models.reduce((sum, m) => sum + (m.tokens_in ?? 0) + (m.tokens_out ?? 0), 0);
-  const frontierPct = report.requests ? `${Math.round((100 * report.tiers.frontier) / report.requests)}%` : '–';
+  const frontierPct = percentOf(report.tiers.frontier, report.requests);
 
   const chart = layout.chartHeight > 0 && report.requests > 0 ? usageChart(state.data.charts[state.usageDays], innerWidth, layout.chartHeight, state.usageDays) : null;
   const lines = usageReport(state);

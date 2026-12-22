@@ -9,8 +9,112 @@ import { localConfigPath } from '../../src/local/config.mts';
 import { tracesFolder } from '../../src/local/traces.mts';
 import { STARTER_FILE } from '../helpers/fixtures.ts';
 import { requestRecord } from '../helpers/request-record.ts';
+import { ProviderReader, profile, type Execution, type Settings } from '../../src/local/provider-evidence.mts';
 
 afterEach(cleanDirs);
+
+const standard: Settings = { agent:'opencode', agentVersion:'2.5.1', provider:'openai', model:'mini',
+  endpoint:'https://api.openai.com/v1/chat/completions', body:{reasoning_effort:'none'} };
+
+function measured() {
+  const reader = new ProviderReader(true, () => 34);
+  reader.feed('data: ' + JSON.stringify({model:'mini', service_tier:'default',choices:[{delta:{content:'private-text'}}],
+    usage:{prompt_tokens:1,completion_tokens:1,prompt_tokens_details:{cached_tokens:0},completion_tokens_details:{reasoning_tokens:0}}}) + '\n\ndata: [DONE]\n\n');
+  reader.done();
+  return profile(standard,reader,'ok',80);
+}
+
+it('separates request roles, aliases and runs, preserving unknowns and the extra provider attempt', () => {
+  const request = requestRecord({stream:true,model:'mini',execution:measured()});
+  const worker = { ...request, origin: { role:'worker' as const, worker:1 } };
+  const rows = [
+    request, {...request, origin:{role:'main' as const}},
+    {...worker, priorAttempts:[{status:429,target:'standard' as const,elapsedMs:10,execution:profile(standard,undefined,'upstream-error',10)}]},
+    {...worker,picked:'frontier' as const}, {...worker,run:'run_00000002'}, {...worker,origin:{role:'worker' as const,worker:2}},
+    {...request,origin:{role:'helper' as const},conversation:null}, {...request,origin:{role:'title' as const}},
+    {...request,origin:{role:'generate' as const}}, {...request,origin:{role:'compaction' as const}},
+    {...request,origin:{role:'side' as const}},
+  ];
+  const result = summarize(rows,null);
+  expect(result.byRole).toMatchObject([
+    {role:'main',requests:1,attempts:1}, {role:'worker',requests:4,attempts:5,standard:3,frontier:1,workers:3},
+    {role:'helper',requests:1,attempts:1}, {role:'side',requests:1,attempts:1},
+    {role:'title',requests:1,attempts:1}, {role:'compaction',requests:1,attempts:1},
+    {role:'generate',requests:1,attempts:1}, {role:'unknown',requests:1,attempts:1},
+  ]);
+  expect(result.conversations).toMatchObject({count:9,moved_up:1,came_back_down:0});
+  expect(result.providerEvidence?.coverage.attempts).toBe(12);
+  expect(result.providerEvidence?.groups.filter(g=>g.role==='worker').map(g=>g.coverage.attempts).sort()).toEqual([1,4]);
+  const printed = reportText(result);
+  expect(printed).toContain('Routing histories');
+  expect(printed).toContain('Workers');
+  expect(printed).toContain('Side chats');
+  expect(printed).not.toContain('message you typed');
+  expect(summarize(rows.slice().reverse(),null).byRole).toEqual(result.byRole);
+});
+
+it('keeps malformed or private worker metadata out of role summaries', () => {
+  const request = requestRecord({execution:measured()});
+  const rows = [null, 'private-worker', {}, {role:'private-worker'}, {role:['main']}, {role:'main',worker:4},
+    ...[-1,0,1.5,65,'private-worker'].map(worker=>({role:'worker',worker}))].map(origin=>JSON.parse(JSON.stringify({...request,origin})));
+  for (const run of [undefined, '', null, { invalid: 'private-worker' }]) {
+    rows.push({ ...request, run, origin: { role: 'worker', worker: 1 } });
+  }
+  const result = summarize(rows,null);
+  expect(result.byRole).toMatchObject([{role:'unknown',requests:rows.length,attempts:rows.length}]);
+  expect(result.providerEvidence?.groups).toMatchObject([{role:'unknown'}]);
+  expect(JSON.stringify(result)).not.toContain('private-worker');
+});
+
+it('excludes invalid identities from routing history while counting every request', () => {
+  const request = requestRecord();
+  const invalid = JSON.parse(JSON.stringify({ ...request, conversation: ['private-worker'] }));
+  const result = summarize([request, { ...request, run: '' }, invalid], null);
+  expect(result.requests).toBe(3);
+  expect(result.conversations.count).toBe(1);
+});
+
+it('reports all known attempts including earlier failed dispatches and keeps old logs in the denominator',async()=>{
+  const previous=profile(standard,undefined,'upstream-error',18);
+  const one=requestRecord({stream:true,model:'mini',execution:measured(),priorAttempts:[{status:429,target:'standard',elapsedMs:18,execution:previous}]});
+  const two=requestRecord({stream:true,model:'mini',execution:{...measured(),conditions:'b'.repeat(64),effort:'high'}});
+  const env=tenv();
+  const {current}=requestLogPaths(env);
+  mkdirSync(path.dirname(current), {recursive:true});
+  writeFileSync(current,[one,two,requestRecord()].map(row=>JSON.stringify(row)).join('\n'));
+  const saved=readRequests(env);
+  const result=summarize(saved,null);
+  expect(result.providerEvidence?.coverage).toMatchObject({attempts:4,observed:3,full:2,insufficient:1,missing:1,
+    streamed:2,firstOutput:2,cached:2,reasoning:2,matched:2});
+  expect(result.providerEvidence?.groups).toHaveLength(3);
+  expect(result.providerEvidence?.groups.map(g=>[g.requestedModel,g.service,g.effort])).toEqual([
+    ['mini','default','none'],[null,null,'none'],['mini','default','high'],
+  ]);
+  expect(result.providerEvidence?.firstOutputMs).toEqual({p50:34,p95:34});
+  expect(result.providerEvidence?.reportedCachedInputTokens).toBe(0);
+  expect(result.providerEvidence?.reportedReasoningTokens).toBe(0);
+  const json=(await cli(['report','--json'],env)).json();
+  expect(json.providerEvidence).toEqual(result.providerEvidence);
+  const human=(await cli(['report','--table'],env)).out;
+  expect(human).toContain('3/4');
+  expect(human).toContain('First output');
+  expect(human).toContain('34 ms');
+  expect(human+JSON.stringify(json)).not.toMatch(/private-text|api.openai/);
+  expect(summarize(saved,new Date('2026-12-01')).providerEvidence).toBeUndefined();
+});
+
+it('excludes malformed provider data and never converts missing usage to a zero',()=>{
+  const invalid=[{via:'private-vendor'}, {agentVersion:'private-version'}, {conditions:'private-key'},
+    {firstOutputMs:-3},{firstOutputMs:300},{cachedInputTokens:400},{reasoningTokens:2},{stream:false}];
+  for(const value of invalid) {
+    const record=requestRecord({execution:{...measured(),...value} as Execution});
+    const result=summarize([record],null);
+    expect(result.providerEvidence?.coverage).toMatchObject({attempts:1,observed:0,missing:1});
+    expect(result.providerEvidence?.reportedCachedInputTokens).toBeNull();
+    expect(result.providerEvidence?.reportedReasoningTokens).toBeNull();
+    expect(JSON.stringify(result)+reportText(result)).not.toContain('private-');
+  }
+});
 
 const FIXTURES = path.join(import.meta.dirname, 'fixtures');
 const SONNET = 'anthropic/claude-sonnet-5.5';
@@ -35,6 +139,7 @@ describe('phantom report', () => {
       from: '2026-11-26T12:00:00.000Z',
       to: '2026-11-28T10:08:00.000Z',
       tiers: { standard: 8, frontier: 4 },
+      byRole: [{role:'unknown',requests:12,attempts:12,standard:8,frontier:4,interrupted:1}],
       models: [
         { account: 'gw', model: SONNET, requests: 6, measured_requests: 4, tokens_in: 430, tokens_out: 43, total_ms_p50: 3000, total_ms_p95: 3300, first_byte_ms_p50: 310 },
         { account: 'zai', model: 'glm-5.4', requests: 5, measured_requests: 3, tokens_in: 450, tokens_out: 45, total_ms_p50: 1000, total_ms_p95: 1200, first_byte_ms_p50: 110 },

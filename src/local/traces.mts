@@ -75,7 +75,7 @@ export type TraceLog = {
   idle: () => Promise<void>;
 };
 
-export function traceLog(opts: { env: Env; warn: (line: string) => void; capBytes?: number; onWritten?: (trace: TraceLine) => void }): TraceLog {
+export function traceLog(opts: { env: Env; warn: (line: string) => void; capBytes?: number; onWritten?: (trace: TraceLine) => void; canSave?: () => boolean }): TraceLog {
   const folder = tracesFolder(opts.env);
   const cap = opts.capBytes ?? TRACES_CAP_BYTES;
   let queue = Promise.resolve();
@@ -98,6 +98,7 @@ export function traceLog(opts: { env: Env; warn: (line: string) => void; capByte
     const file = path.join(folder, `${input.record.at.slice(0, 10)}.${input.record.run}.jsonl`);
     if (file !== current.file) current = { file, size: 0, ids: new Set(), idByStart: new Map() };
     const size = await sizeOf(file);
+    if (opts.canSave && !opts.canSave()) return;
     const fileChangedSinceLastWrite = size !== current.size;
     if (fileChangedSinceLastWrite) current.idByStart = new Map();
     const idWrittenBefore = current.ids.has(id);
@@ -109,7 +110,7 @@ export function traceLog(opts: { env: Env; warn: (line: string) => void; capByte
     await appendFile(file, text, { mode: 0o600 });
     current.size = size + Buffer.byteLength(text);
     if (!idWrittenBefore) current.idByStart.set(key, id);
-    opts.onWritten?.(wholeTrace);
+    if (!opts.canSave || opts.canSave()) opts.onWritten?.(wholeTrace);
     total += Buffer.byteLength(text);
     if (total > cap) await trim(input.record.run);
   }

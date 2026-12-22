@@ -4,7 +4,7 @@ import { apiBase } from '../core/request.mts';
 import type { Env } from '../core/state.mts';
 import { VERSION } from '../core/version.mts';
 import { isPlanAccount, type LocalConfig } from './config.mts';
-import { IMPROVE_AI_MODEL_TRACES_PATH, readSharingStartedAt } from './improve-ai-model.mts';
+import { doNotTrack, improveAiModelSaved, IMPROVE_AI_MODEL_TRACES_PATH, readSharingConsent } from './improve-ai-model.mts';
 import { resolveKey } from './keys.mts';
 import { redactSecrets } from './redact.mts';
 import type { TraceLine } from './traces.mts';
@@ -29,12 +29,14 @@ export type TraceUploaderOptions = {
   timing?: UploadTiming;
 };
 
-type UploadAnswer = { kind: 'stored' } | { kind: 'refused-batch' } | { kind: 'try-later' } | { kind: 'refused-key' } | { kind: 'stop'; status: number } | { kind: 'closed' };
+type UploadAnswer = { kind: 'stored' } | { kind: 'refused-batch' } | { kind: 'try-later' } | { kind: 'refused-key' } | { kind: 'stop'; status: number } | { kind: 'closed' } | { kind: 'consent-changed' }
+  | { kind: 'deleted' } | { kind: 'unverified-version' } | { kind: 'different-key' };
 
-type PreparedTrace = { writtenAt: number; json: string; bytes: number };
+type PreparedTrace = { consentId: string; json: string; bytes: number };
 
 function answerOf(status: number): UploadAnswer {
   if (status >= 200 && status < 300) return { kind: 'stored' };
+  if (status === 409) return { kind: 'deleted' };
   if (status === 401) return { kind: 'refused-key' };
   if (status === 400 || status === 413) return { kind: 'refused-batch' };
   if (status === 408 || status === 429 || status >= 500) return { kind: 'try-later' };
@@ -47,7 +49,8 @@ export function traceUploader(opts: TraceUploaderOptions): TraceUploader {
   const bodyStart = `{"cli_version":${JSON.stringify(VERSION)},"traces":[`;
   const emptyBodyBytes = Buffer.byteLength(`${bodyStart}]}`);
   const closing = new AbortController();
-  let arrived: TraceLine[] = [];
+  let version: { consentId: string; key: string; number: number } | undefined;
+  let arrived: { consentId: string; trace: TraceLine }[] = [];
   let prepared: PreparedTrace[] = [];
   let preparedBytes = 0;
   let tracesToSendAlone = 0;
@@ -66,6 +69,7 @@ export function traceUploader(opts: TraceUploaderOptions): TraceUploader {
 
   const stop = () => {
     stopped = true;
+    version = undefined;
     arrived = [];
     prepared = [];
   };
@@ -86,14 +90,22 @@ export function traceUploader(opts: TraceUploaderOptions): TraceUploader {
     return pumping;
   }
 
-  async function prepareArrived(): Promise<void> {
+  function activeConsent() {
+    return doNotTrack(opts.env) || !improveAiModelSaved(opts.env) ? null : readSharingConsent(opts.env);
+  }
+
+  function prepareArrived(consentId: string): void {
+    prepared = prepared.filter((entry) => entry.consentId === consentId);
+    preparedBytes = prepared.reduce((sum, entry) => sum + entry.bytes, 0);
+    tracesToSendAlone = Math.min(tracesToSendAlone, prepared.length);
     const traces = arrived;
     arrived = [];
-    for (const trace of traces) {
-      const json = JSON.stringify(redactSecrets(trace, opts.secretValues));
+    for (const entry of traces) {
+      if (entry.consentId !== consentId) continue;
+      const json = JSON.stringify(redactSecrets(entry.trace, opts.secretValues));
       const bytes = Buffer.byteLength(json);
       if (emptyBodyBytes + bytes > MOST_UPLOAD_BODY_BYTES) continue;
-      prepared.push({ writtenAt: Date.parse(trace.at), json, bytes });
+      prepared.push({ consentId, json, bytes });
       preparedBytes += bytes;
     }
     while (prepared.length > MOST_WAITING_TRACES || preparedBytes > MOST_WAITING_BYTES) {
@@ -117,15 +129,34 @@ export function traceUploader(opts: TraceUploaderOptions): TraceUploader {
     return batch;
   }
 
-  async function send(batch: PreparedTrace[]): Promise<UploadAnswer> {
+  async function send(batch: PreparedTrace[], consentId: string): Promise<UploadAnswer> {
     try {
       const phantomKey = await opts.phantomKey.get();
+      if (closing.signal.aborted) return { kind: 'closed' };
+      if (activeConsent()?.id !== consentId) return { kind: 'consent-changed' };
+      const headers = { authorization: `Bearer ${phantomKey}`, 'user-agent': `phantom-local/${VERSION}` };
+      const signal = AbortSignal.any([closing.signal, AbortSignal.timeout(UPLOAD_TIMEOUT_MS)]);
+      if (version?.consentId !== consentId) {
+        const response = await fetch(url, { method: 'GET', headers, redirect: 'error', cache: 'no-store', signal });
+        if (!response.ok) {
+          await response.body?.cancel().catch(() => {});
+          const error = answerOf(response.status);
+          return error.kind === 'try-later' || error.kind === 'refused-key' ? error : { kind: 'unverified-version' };
+        }
+        const result: { upload_version?: unknown } | null = await response.json().catch(() => null);
+        const number = result?.upload_version;
+        if (typeof number !== 'number' || !Number.isInteger(number) || number < 0 || number > 2147483647) return { kind: 'unverified-version' };
+        if (closing.signal.aborted) return { kind: 'closed' };
+        if (activeConsent()?.id !== consentId) return { kind: 'consent-changed' };
+        version = { consentId, key: phantomKey, number };
+      }
+      if (version.key !== phantomKey) return { kind: 'different-key' };
       const answer = await fetch(url, {
         method: 'POST',
-        headers: { authorization: `Bearer ${phantomKey}`, 'content-type': 'application/json', 'user-agent': `phantom-local/${VERSION}` },
+        headers: { ...headers, 'content-type': 'application/json', 'x-phantom-trace-version': String(version.number) },
         body: `${bodyStart}${batch.map((trace) => trace.json).join(',')}]}`,
         redirect: 'error',
-        signal: AbortSignal.any([closing.signal, AbortSignal.timeout(UPLOAD_TIMEOUT_MS)]),
+        signal,
       });
       await answer.body?.cancel().catch(() => {});
       return answerOf(answer.status);
@@ -142,19 +173,33 @@ export function traceUploader(opts: TraceUploaderOptions): TraceUploader {
 
   async function pump(): Promise<void> {
     while (!stopped && !closing.signal.aborted) {
-      const sharingStartedAt = readSharingStartedAt(opts.env);
-      if (sharingStartedAt === null) return stop();
-      await prepareArrived();
-      prepared = prepared.filter((trace) => trace.writtenAt >= sharingStartedAt);
-      preparedBytes = prepared.reduce((sum, trace) => sum + trace.bytes, 0);
+      const consent = activeConsent();
+      if (!consent) return stop();
+      prepareArrived(consent.id);
       if (!prepared.length) return;
       const batch = nextBatch();
-      const answer = await send(batch);
+      const answer = await send(batch, consent.id);
       switch (answer.kind) {
+        case 'consent-changed':
         case 'stored':
           retryMs = timing.firstRetryMs;
           settled(batch);
           break;
+        case 'deleted':
+          version = undefined;
+          prepared = [];
+          preparedBytes = 0;
+          arrived = arrived.filter(entry => entry.consentId !== consent.id);
+          tracesToSendAlone = 0;
+          retryMs = timing.firstRetryMs;
+          warnOnce('Shared traces were deleted. PHANTOM dropped pending uploads. New requests can still be shared.');
+          break;
+        case 'unverified-version':
+          warnOnce('PHANTOM could not confirm the shared trace version. Sharing stopped for this run.');
+          return stop();
+        case 'different-key':
+          warnOnce('The PHANTOM key changed. Sharing stopped for this run.');
+          return stop();
         case 'refused-batch':
           if (batch.length === 1) settled(batch);
           else tracesToSendAlone = batch.length;
@@ -183,21 +228,28 @@ export function traceUploader(opts: TraceUploaderOptions): TraceUploader {
   return {
     add(trace) {
       if (stopped || closed) return;
-      arrived.push(trace);
+      const consent = activeConsent();
+      if (!consent) return stop();
+      const writtenAt = Date.parse(trace.at);
+      if (!Number.isFinite(writtenAt) || writtenAt < consent.startedAt) return;
+      arrived.push({ consentId: consent.id, trace });
       schedule(timing.waitBeforeUploadMs);
     },
     async close() {
+      if (closing.signal.aborted) return;
       closed = true;
       if (timer) clearTimeout(timer);
       timer = null;
+      const expired = new Promise<void>((resolve) => closing.signal.addEventListener('abort', () => resolve(), { once: true }));
       const deadline = setTimeout(() => closing.abort(), timing.flushOnCloseMs);
       deadline.unref();
       try {
-        await pumping;
-        await startPump();
+        const flush = pumping ? pumping.then(startPump) : startPump();
+        await Promise.race([flush, expired]);
       } finally {
         clearTimeout(deadline);
         closing.abort();
+        stop();
       }
     },
   };

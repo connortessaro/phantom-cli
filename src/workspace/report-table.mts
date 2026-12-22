@@ -1,5 +1,5 @@
 import { TIERS, type Tier } from '../local/config.mts';
-import { causeInWords, reportText, type Report } from '../local/report.mts';
+import { causeInWords, reportText, roleLines, type Report } from '../local/report.mts';
 import { cut } from '../core/style.mts';
 
 export type ReportLineKind = 'title' | 'header' | 'row' | 'plain';
@@ -26,9 +26,14 @@ const REASON_LABEL_MIN = 12;
 const TITLE_MARK_WIDTH = 2;
 
 const REASON_WORDS: Record<string, string> = {
+  'retry-choice': 'Your retry choice',
   helper: "helper agent's side job",
   'too-large': 'too large to move up',
   image: 'has an image',
+  'router:fall_open': 'Standard by default',
+  'router:dimensions': 'Task complexity',
+  'router:capable_hold': 'Kept Frontier',
+  'router:override': 'Recovery override',
   'router:unavailable': 'PHANTOM gave no tier',
 };
 
@@ -41,7 +46,13 @@ const barOf = (share: number, width: number) => {
 
 const milliseconds = (value: number | null) => (value === null ? '–' : value >= 1000 ? `${(value / 1000).toFixed(1)} s` : `${value} ms`);
 
-const percentOf = (part: number, whole: number) => (whole === 0 ? 0 : Math.round((100 * part) / whole));
+export function percentOf(part: number, whole: number) {
+  if (!whole) return '–';
+  const rounded = Math.round((100 * part) / whole);
+  if (rounded === 0 && part > 0) return '<1%';
+  if (rounded === 100 && part < whole) return '>99%';
+  return rounded + '%';
+}
 
 function periodInWords(from: string, to: string, timeZone: string | undefined): string {
   const clock = new Intl.DateTimeFormat('en-US', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone });
@@ -68,7 +79,7 @@ export function reportTableLines(report: Report, width: number, timeZone?: strin
   for (const tier of TIERS) {
     const requests = report.tiers[tier];
     const bar = tierBarWidth >= MIN_BAR ? `${barOf(requests / report.requests, tierBarWidth)}  ` : '';
-    lines.push(row(`${TIER_LABEL[tier].padEnd(TIER_LABEL_WIDTH)}${bar}${String(requests).padStart(COUNT_WIDTH)}${`${percentOf(requests, report.requests)}%`.padStart(PERCENT_WIDTH)}`));
+    lines.push(row(`${TIER_LABEL[tier].padEnd(TIER_LABEL_WIDTH)}${bar}${String(requests).padStart(COUNT_WIDTH)}${percentOf(requests, report.requests).padStart(PERCENT_WIDTH)}`));
   }
   lines.push(blank);
 
@@ -112,7 +123,8 @@ export function reportTableLines(report: Report, width: number, timeZone?: strin
   lines.push(blank);
 
   const { conversations, failures } = report;
-  lines.push(title('Tasks'));
+  if (report.byRole) lines.push(title('Requests by role'), ...roleLines(report.byRole).map(line => plain(line)), blank);
+  lines.push(title('Routing histories'));
   lines.push(plain(`${conversations.count} · ${conversations.started_on_frontier} first seen on Frontier · ${conversations.moved_up} moved up partway · ${conversations.came_back_down} came back down`));
   lines.push(blank);
 

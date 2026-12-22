@@ -27,11 +27,13 @@
   "dependencies": {
     "ink": "^8.0.0",
     "jsonc-parser": "^3.3.1",
-    "react": "^19.3.1"
+    "react": "^19.3.1",
+    "smol-toml": "1.9.1"
   },
   "scripts": {
     "build": "tsc -p .",
     "dev": "bun src/phantom.mts",
+    "eval:task": "bun --no-env-file scripts/task-eval.mts",
     "tui:browser": "node scripts/tui-in-browser.mjs",
     "test": "vitest run",
     "typecheck": "tsc -p . --noEmit && tsc -p tsconfig.binary.json && tsc -p tsconfig.test.json",

@@ -8,13 +8,15 @@ import { networkInterfaces } from 'node:os';
 import type { AddressInfo } from 'node:net';
 import { startLocalServer, type LocalServer, type LocalServerOptions } from '../../src/local/server.mts';
 import { parseLocalConfig, type LocalConfig } from '../../src/local/config.mts';
-import type { Picker, TierPick } from '../../src/local/decide.mts';
+import { phantomPicker, type Picker, type TierPick } from '../../src/local/decide.mts';
 import { requestLog, requestLogPaths, type RequestLog, type RequestRecord } from '../../src/local/request-log.mts';
 import { stateDir, type Env } from '../../src/core/state.mts';
-import { tenv, cleanDirs } from '../helpers/env.ts';
+import { tenv, cleanDirs, tmp } from '../helpers/env.ts';
+import type { Session } from '../../src/chatgpt/session.mts';
 import { VERSION } from '../../src/core/version.mts';
 import { traceLog, tracesFolder, type TraceLog } from '../../src/local/traces.mts';
 import { endpointsFor } from '../helpers/endpoints.ts';
+import { taskCommand } from '../../src/agents/task.mts';
 
 const realFetch = globalThis.fetch;
 const GATEWAY_KEY = 'planted-gateway-placeholder';
@@ -124,6 +126,370 @@ async function hangUpWhilePicking(body: string) {
 
 const simple = JSON.stringify({ model: 'phantom', messages: [{ role: 'user', content: PROMPT }] });
 
+async function taskReceipt(responses: Response[], maxRequests = 10) {
+  let out = '';
+  let calls = 0;
+  await taskCommand({
+    env, argv: ['task', PROMPT, '--json', '--max-requests', String(maxRequests)], flags: {}, subcommand: undefined, table: false, baseUrl: undefined,
+    io: { stdout: line => { out += line; }, stderr: () => {} },
+  }, async ({ task }) => {
+    await start(CONFIG, { task, opencode: 'edit-signals', wait: async () => {},
+      fetchChatCompletions: async () => responses[calls++]! });
+    await (await chat(simple, { 'x-phantom-opencode-request-kind': 'primary' })).text();
+    return 0;
+  });
+  const receipt = JSON.parse(out);
+  expect(receipt.dispatches).toBe(calls);
+  expect(receipt.steps).toHaveLength(calls);
+  expect(out).not.toContain(PROMPT);
+  return receipt;
+}
+
+const pinnedMini = 'gpt-5.4-mini-2026-03-17';
+const cappedConfig = {
+  accounts: { a: { kind:'openai', keyEnv:'OPENAI_API_KEY' }, b: { kind:'openai', keyEnv:'SECOND_API_KEY' } },
+  tiers: { standard: { account:'a', model:'gpt-5.4-mini' }, frontier: { account:'b', model:'gpt-5.4' } },
+};
+
+async function cappedTask(cap: string, send: NonNullable<LocalServerOptions['fetchChatCompletions']>,
+  run: () => Promise<void>, config: object = cappedConfig) {
+  let out = '';
+  const code = await taskCommand({
+    env, argv: ['task', PROMPT, '--json', '--max-usd', cap], flags: {}, subcommand: undefined, table:false,
+    baseUrl:undefined, io:{ stdout:line => { out += line; }, stderr:() => {} },
+  }, async ({ task }) => {
+    await start(config, { task, opencode:'edit-signals', wait:async () => {}, fetchChatCompletions:send });
+    await run();
+    return 0;
+  });
+  expect(code).toBe(2);
+  expect(out).not.toContain(PROMPT);
+  return JSON.parse(out);
+}
+
+it.each([
+  { name: 'no limits', flags: [] },
+  { name: 'time only', flags: ['--timeout-seconds', '60'] },
+  { name: 'cost only', flags: ['--max-usd', '1'] },
+  { name: 'time and cost', flags: ['--timeout-seconds', '60', '--max-usd', '1'] },
+])('delivers and grades a task with $name through the proxy', async ({ flags }) => {
+  const send = vi.fn(async () => Response.json({
+    model: pinnedMini, usage: { prompt_tokens: 12, completion_tokens: 2 }, service_tier: 'default',
+    choices: [{ message: { role: 'assistant', content: 'synthetic-result' }, finish_reason: 'stop' }],
+  }));
+  let out = '';
+  const code = await taskCommand({
+    env, argv: ['task', PROMPT, '--json', ...flags, '--', process.execPath, '-e', 'process.exit(0)'],
+    flags: {}, subcommand: undefined, table: false, baseUrl: undefined,
+    io: { stdout: line => { out += line; }, stderr: () => {} },
+  }, async ({ task }) => {
+    await start(cappedConfig, { task, opencode: 'edit-signals', fetchChatCompletions: send });
+    const result = await chat(simple, { 'x-phantom-opencode-request-kind': 'primary' });
+    expect(await result.text()).toContain('synthetic-result');
+    return 0;
+  });
+  expect(code).toBe(0);
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(out).not.toContain(PROMPT);
+  expect(out).not.toContain('synthetic-result');
+  const receipt = JSON.parse(out);
+  expect(receipt).toMatchObject({ routed: true, dispatches: 1, verdict: 'verified', grade: 'pass', limit: null });
+  if (flags.includes('--max-usd')) {
+    expect(receipt.budget).toMatchObject({ capMicroUsd: 1_000_000, accountedMicroUsd: 18, reservedMicroUsd: 0, remainingMicroUsd: 999_982 });
+  } else {
+    expect(receipt).not.toHaveProperty('budget');
+  }
+});
+
+it('limits direct OpenAI calls to the priced snapshot even with repeated input fields', async () => {
+  const served = vi.fn(async (_url: string, init: RequestInit) => {
+    expect(init.redirect).toBe('error');
+    expect(JSON.parse(String(init.body))).toMatchObject({ model:pinnedMini, max_completion_tokens:32000,
+      service_tier:'default', stream_options:{include_usage:true}, store:false, n:1 });
+    const chunk = { model:pinnedMini, usage:{prompt_tokens:12,completion_tokens:2}, service_tier:'default' };
+    return new Response('data: ' + JSON.stringify(chunk) + '\n\ndata: [DONE]\n\n', { headers:{'content-type':'text/event-stream'} });
+  });
+  const receipt = await cappedTask('0.444018', served, async () => {
+    const body = '{"model":"other","n":5,"stream":true,"max_completion_tokens":32000,"messages":[],"n":1}';
+    for (const kind of ['title','primary','primary']) {
+      const answer = await chat(body, { 'x-phantom-opencode-request-kind':kind });
+      await answer.text();
+    }
+  });
+  expect(served).toHaveBeenCalledTimes(2);
+  expect(receipt).toMatchObject({dispatches:2, listPriceMicroUsd:36, limit:'spending',
+    budget:{accountedMicroUsd:36, reservedMicroUsd:0, remainingMicroUsd:443982}});
+  expect(receipt.steps.map((s: { model:string })=>s.model)).toEqual([pinnedMini,pinnedMini]);
+});
+
+it.each([
+  ['automatic retry',503], ['account fallback',401],
+] as const)('reserves the original attempt and blocks an unaffordable %s', async (_, status) => {
+  const send = vi.fn(async () => new Response('', {status,headers:{'retry-after':'1'}}));
+  const receipt = await cappedTask('1',send,async () => {
+    const response = await chat(simple);
+    expect(response.status).toBe(403);
+    await response.text();
+  });
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(receipt).toMatchObject({dispatches:1, limit:'spending',listPriceMicroUsd:null,
+    budget:{accountedMicroUsd:0,reservedMicroUsd:876000,remainingMicroUsd:124000}});
+});
+
+it('shares one spend limit across parallel requests and stops before the next decision', async () => {
+  const entered = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const send = vi.fn(async () => {
+    entered.resolve();
+    await release.promise;
+    return Response.json({model:pinnedMini});
+  });
+  const decide = vi.fn(picker);
+  picker = decide;
+  const receipt = await cappedTask('1',send,async () => {
+    const first = chat(simple);
+    await entered.promise;
+    try {
+      for (const kind of ['title','primary']) {
+        const next = await chat(simple, {'x-phantom-opencode-request-kind':kind});
+        expect(next.status).toBe(403);
+        await next.text();
+      }
+    } finally {
+      release.resolve();
+      await (await first).text();
+    }
+  });
+  expect(decide).toHaveBeenCalledTimes(2);
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(receipt.budget.reservedMicroUsd).toBe(876000);
+});
+
+it('retains the entire reservation for incomplete streams and conflicting provider evidence', async () => {
+  const chunk = (count:number, service_tier = 'default') => 'data: ' + JSON.stringify({
+    model:pinnedMini,service_tier,usage:{prompt_tokens:8,completion_tokens:count},
+  }) + '\n\n';
+  const done = 'data: [DONE]\n\n';
+  const bodies = [chunk(1),chunk(1)+chunk(2)+done,chunk(1,'priority')+done];
+  const receipt = await cappedTask('3',async () => new Response(bodies.shift(),{headers:{'content-type':'text/event-stream'}}),async () => {
+    for (let i=0; i<3; i++) await (await chat(simple)).text();
+  });
+  expect(receipt).toMatchObject({dispatches:3,tokens:null,listPriceMicroUsd:null,
+    budget:{reservedMicroUsd:3*876000,accountedMicroUsd:0}});
+});
+
+it.each([
+  ['another provider',{provider:'Azure',service_tier:'default'}],
+  ['an unrecognized provider',{provider:'private-provider',service_tier:'default'}],
+  ['an unconfirmed service tier',{}],
+] as const)('holds the full quote when a direct response identifies %s', async (_, fields) => {
+  const send = vi.fn(async () => Response.json({model:pinnedMini,...fields,usage:{prompt_tokens:12,completion_tokens:2}}));
+  const receipt = await cappedTask('1',send,async () => {
+    await (await chat(simple)).text();
+    await (await chat(simple)).text();
+  });
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(receipt).toMatchObject({dispatches:1, limit:'spending', listPriceMicroUsd:null,
+    budget:{accountedMicroUsd:0,reservedMicroUsd:876000,remainingMicroUsd:124000}});
+  expect(JSON.stringify(receipt)).not.toContain('private-provider');
+});
+
+it('never sends capped work through an unsupported gateway', async () => {
+  const send = vi.fn(async () => Response.json({}));
+  const receipt = await cappedTask('40',send,async () => {
+    expect((await chat(simple)).status).toBe(403);
+  }, CONFIG);
+  expect(send).not.toHaveBeenCalled();
+  expect(receipt).toMatchObject({dispatches:0,limit:'unpriced'});
+});
+
+async function fixedRecovery(tier: 'standard' | 'frontier', outcome: 'ok' | 'refused' | 'image' | 'large' | 'cost' | 'unclassified' = 'ok') {
+  const root = tmp();
+  const filename = path.join(root, 'task.json');
+  const answer = path.join(root, 'answer');
+  const checker = path.join(root, 'check.cjs');
+  writeFileSync(answer, 'initial');
+  writeFileSync(checker, 'process.exit(require("node:fs").readFileSync(process.argv[2],"utf8")==="fixed"?0:1)');
+  writeFileSync(filename, JSON.stringify({ version:1, goal:PROMPT, files:[answer], protect:[checker],
+    checks:[{id:'behavior',criterion:'Fix it',command:[process.execPath,checker,answer]}] }));
+  const startTier = tier === 'standard' ? 'frontier' : 'standard';
+  const askForTier = vi.fn(async () => ({ tier:startTier, reason:'router:dimensions', heldRequests:2 } as const));
+  const sent: string[] = [];
+  const headers = { 'x-phantom-opencode-request-kind':'primary', 'x-opencode-session-id':'ses_original' };
+  const argv = ['task','--contract',filename,'--retry-on-failure='+tier,'--json'];
+  if (outcome === 'cost') argv.push('--max-usd','1');
+  let out = '';
+  await taskCommand({ env,argv,flags:{},subcommand:undefined,table:false,baseUrl:undefined,
+    io:{stdout:s=>{out+=s;},stderr:()=>{}} }, async ({task})=>{
+    await start(cappedConfig, {task, opencode:'edit-signals',
+      picker:phantomPicker({askForTier,warn:()=>{},maxMoveUpTokens:200,
+        imageReaders:async()=>({standard:true,frontier:false})}),
+      fetchChatCompletions:async (_url,init)=>{
+        const model = JSON.parse(String(init.body)).model;
+        sent.push(model);
+        if (outcome==='refused' && model==='gpt-5.4') return new Response('',{status:401});
+        return Response.json({model,usage:{prompt_tokens:100,completion_tokens:20}});
+      },
+    });
+    await (await chat(simple,headers)).text();
+    expect(await task!.recovery!.next(0,async()=>{})).not.toBeNull();
+    if (outcome==='ok') await (await chat(simple, {...headers,'x-phantom-opencode-request-kind':'title'})).text();
+    const content = outcome==='image' ? [{type:'image_url',image_url:{url:'data:image/png;base64,YQ=='}}]
+      : outcome==='large' ? 'x'.repeat(6000) : undefined;
+    const body = content ? JSON.stringify({messages:[{role:'user',content}]}) : simple;
+    const response = await chat(body,outcome==='unclassified'?{}:headers);
+    await response.text();
+    expect(response.status).toBe(outcome==='ok'?200:outcome==='refused'?401:403);
+    if (outcome==='ok') {
+      await (await chat(simple,headers)).text();
+      writeFileSync(answer,'fixed');
+    }
+    return response.ok?0:1;
+  });
+  expect(askForTier).toHaveBeenCalledTimes(1);
+  return {sent,receipt:JSON.parse(out)};
+}
+
+it.each(['frontier','standard'] as const)('pins only the verified primary retry to %s, leaving the title on Standard',async tier=>{
+  const {sent,receipt}=await fixedRecovery(tier);
+  const model=cappedConfig.tiers[tier].model;
+  expect(sent).toEqual([tier==='frontier'?'gpt-5.4-mini':'gpt-5.4','gpt-5.4-mini',model,model]);
+  expect(receipt).toMatchObject({verdict:'verified',recovery:{status:'retried',requestedTier:tier}});
+  expect(receipt.steps.slice(2)).toMatchObject([{target:tier,reason:'your retry choice'},{target:tier,reason:'your retry choice'}]);
+});
+
+it.each(['refused','image','large','cost','unclassified'] as const)('stops a pinned retry without switching accounts or relaxing limits for %s',async outcome=>{
+  const {sent,receipt}=await fixedRecovery('frontier',outcome);
+  expect(sent).toEqual(outcome==='refused'?['gpt-5.4-mini','gpt-5.4']:[outcome==='cost'?pinnedMini:'gpt-5.4-mini']);
+  expect(receipt.routed).toBe(false);
+  if (outcome==='cost') expect(receipt.limit).toBe('spending');
+});
+
+it('rejects a different or absent main session before sending recovery work to the router', async () => {
+  const root = tmp();
+  const filename = path.join(root, 'task.json');
+  const checker = path.join(root, 'check.cjs');
+  const result = path.join(root, 'answer');
+  writeFileSync(result, 'partial');
+  writeFileSync(checker, 'process.exit(1)');
+  writeFileSync(filename, JSON.stringify({ version: 1, goal: PROMPT, files: [result], protect: [checker],
+    checks: [{ id: 'rates', criterion: 'Keep rates valid.', command: [process.execPath, checker] }] }));
+  let out = '';
+  const pick = vi.fn(async () => nextPick);
+  const opened = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const send = vi.fn(async () => Response.json({ model: CONFIG.tiers.standard.model }));
+  const headers = { 'x-phantom-opencode-request-kind': 'primary', 'x-opencode-session-id': 'ses_original' };
+  const code = await taskCommand({
+    env, argv: ['task', '--contract', filename, '--retry-on-failure', '--json'], flags: {}, subcommand: undefined,
+    table: false, baseUrl: undefined, io: { stdout: s => { out += s; }, stderr: () => {} },
+  }, async ({ task }) => {
+    await start(CONFIG, { task, opencode: 'edit-signals', picker: pick, fetchChatCompletions: send });
+    await (await chat(simple, headers)).text();
+    pick.mockImplementationOnce(async () => {
+      opened.resolve();
+      await release.promise;
+      return nextPick;
+    });
+    const late = chat(simple, headers);
+    await opened.promise;
+    const during: number[] = [];
+    const args = await task!.recovery!.next(0, async () => {
+      for (const kind of ['primary', 'title']) {
+        const response = await chat(simple, { ...headers, 'x-phantom-opencode-request-kind': kind });
+        during.push(response.status);
+        await response.text();
+      }
+    });
+    release.resolve();
+    const response = await late;
+    await response.text();
+    expect(args?.slice(0, 3)).toEqual(['run', '--session', 'ses_original']);
+    expect(during).toEqual([403, 403]);
+    expect(response.status).toBe(403);
+    for (const id of ['', 'ses_other']) {
+      const denied = await chat(simple, { ...headers, 'x-opencode-session-id': id });
+      expect(denied.status).toBe(403);
+      expect(await denied.text()).toContain('task_session');
+    }
+    expect(pick).toHaveBeenCalledTimes(2);
+    expect(send).toHaveBeenCalledTimes(1);
+    await (await chat(simple, headers)).text();
+    return 0;
+  });
+  expect(code).toBe(1);
+  expect(send).toHaveBeenCalledTimes(2);
+  expect(JSON.parse(out)).toMatchObject({ dispatches: 2, recovery: { status: 'retried', afterDispatches: 1 } });
+  expect(out + JSON.stringify(await saved())).not.toContain('ses_');
+});
+
+it('stops before sending more task messages to the tier service after the final allowed dispatch', async () => {
+  const pick = vi.fn(async () => nextPick);
+  const send = vi.fn(async () => Response.json({ model: CONFIG.tiers.standard.model }));
+  let out = '';
+  await taskCommand({
+    env, argv: ['task', PROMPT, '--json', '--max-requests', '1'], flags: {}, subcommand: undefined, table: false,
+    baseUrl: undefined, io: { stdout: s => { out += s; }, stderr: () => {} },
+  }, async ({ task }) => {
+    await start(CONFIG, { task, opencode: 'edit-signals', picker: pick, fetchChatCompletions: send });
+    await (await chat(simple, { 'x-phantom-opencode-request-kind': 'primary' })).text();
+    for (const kind of ['primary', 'title']) {
+      const denied = await chat(simple, { 'x-phantom-opencode-request-kind': kind });
+      expect(denied.status).toBe(403);
+      expect(await denied.text()).toContain('task_limit');
+    }
+    return 0;
+  });
+  expect(pick).toHaveBeenCalledTimes(1);
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(JSON.parse(out)).toMatchObject({ limit: 'request', dispatches: 1, verdict: 'unknown' });
+});
+
+it('records a retry and credential fallback once each under the same decision', async () => {
+  nextPick = { tier: 'standard', reason: 'router:auto', heldRequests: 2 };
+  const receipt = await taskReceipt([
+    new Response('', { status: 503, headers: { 'retry-after': '1' } }),
+    new Response('', { status: 401 }),
+    Response.json({ model: CONFIG.tiers.frontier.model, usage: { prompt_tokens: 3, completion_tokens: 1 } }),
+  ]);
+  const [retry, refusal, final] = receipt.steps;
+  expect(receipt.coverage).toMatchObject({ attempts: 3, observed: 3, tokens: 1, matched: 1, missing: 0 });
+  expect(retry.execution.completion).toBe('error');
+  expect(refusal.execution.completion).toBe('error');
+  expect(final.execution.via).toBe('vercel');
+  expect(final.execution.upstream).toBeNull();
+  expect(new Set([retry.attemptId, refusal.attemptId, final.attemptId]).size).toBe(3);
+  expect(receipt.steps).toMatchObject([
+    { target: 'standard', status: 503, outcome: 'upstream-error', servedModel: null },
+    { target: 'standard', status: 401, outcome: 'upstream-error', servedModel: null },
+    { target: 'frontier', status: 200, outcome: 'ok', servedModel: CONFIG.tiers.frontier.model },
+  ]);
+  for (const step of receipt.steps) expect(step).toMatchObject({ requestId: final.requestId, picked: 'standard', heldRequests: 2 });
+  expect(receipt.tokens).toBeNull();
+  expect(receipt.listPriceMicroUsd).toBeNull();
+  expect(await saved()).toHaveLength(1);
+});
+
+it('retains a failed call when a retry would exceed the task allowance', async () => {
+  const receipt = await taskReceipt([new Response('', { status: 429, headers: { 'retry-after': '1' } })], 1);
+  expect(receipt).toMatchObject({ dispatches: 1, limit: 'request', verdict: 'unknown', steps: [{ status: 429, outcome: 'upstream-error' }] });
+});
+
+it.each([
+  [[], 'unknown', null],
+  [[CONFIG.tiers.standard.model], 'matched', CONFIG.tiers.standard.model],
+  [[PROMPT], 'different', null],
+  [[CONFIG.tiers.standard.model, PROMPT], 'conflicting', null],
+] as const)('observes streamed model evidence without trusting arbitrary output %j', async (models, evidence, model) => {
+  const rows = models.map(name => ({ model: name, choices: [] }));
+  const chunks = [...rows, { usage: { prompt_tokens: -1, completion_tokens: 3 } }];
+  const body = chunks.map(chunk => 'data: ' + JSON.stringify(chunk) + '\n\n').join('') + 'data: [DONE]\n\n';
+  const receipt = await taskReceipt([new Response(body, { headers: { 'content-type': 'text/event-stream' } })]);
+  expect(receipt.steps).toMatchObject([{ modelEvidence: evidence, servedModel: model, tokens: null }]);
+  expect(receipt.listPriceMicroUsd).toBeNull();
+  expect(JSON.stringify(await saved())).not.toContain(PROMPT);
+});
+
 beforeEach(async () => {
   gateway = await startFake();
   zai = await startFake();
@@ -150,6 +516,120 @@ afterEach(async () => {
 });
 
 describe('local/server: where each request goes', () => {
+  it('isolates Pi compaction even with identical messages and ignores unknown phase labels for learning', async () => {
+    const askForTier = vi.fn(async () => ({ tier: 'standard' as const, reason: 'fixture', heldRequests: 0 }));
+    const observe = vi.fn();
+    await start(CONFIG, { agent: 'pi', picker: phantomPicker({ askForTier, warn: () => {} }), learning: { observe, save: () => {} } });
+    for (const [phase,version] of [['','1.7.0'],['compaction','1.7.0'],['compaction','1.7.0'],['private-phase','1.7.0'],['compaction','1.8.0'],['','1.7.0']]) {
+      const response = await chat(simple, {
+        'user-agent': 'pi/' + version, 'x-phantom-pi-process': 'main', 'x-phantom-pi-check-exit': 'private-tool:1',
+        ...(phase && { 'x-phantom-pi-phase': phase }),
+      });
+      expect(response.status).toBe(200);
+      await response.text();
+    }
+    const records = await saved();
+    expect(records.map(r => r.origin?.role)).toEqual(['main','compaction','compaction','unknown','unknown','main']);
+    expect(records[0].conversation).not.toBe(records[1].conversation);
+    expect(records[1].conversation).toBe(records[2].conversation);
+    expect(records[0].conversation).toBe(records[5].conversation);
+    expect(observe).toHaveBeenCalledTimes(2);
+    expect(askForTier).toHaveBeenCalledTimes(4);
+    expect(JSON.stringify(records)).not.toContain('private-phase');
+    expect(zai.seen.every(r => !('x-phantom-pi-phase' in r.headers))).toBe(true);
+    expect(zai.seen.every(r => !('x-phantom-pi-check-exit' in r.headers))).toBe(true);
+    expect(JSON.stringify(records)).not.toContain('private-tool');
+  });
+
+  it('separates two Codex side threads with identical messages from titles, compaction and the main turn', async () => {
+    const askForTier = vi.fn(async () => ({ tier: 'frontier' as const, reason: 'fixture', heldRequests: 2 }));
+    const observe = vi.fn();
+    await start(CONFIG, {
+      agent: 'codex', codexVersion: '0.179.0', independent: true,
+      picker: phantomPicker({ askForTier, warn: () => {} }), learning: { observe, save: () => {} },
+    });
+    const send = async (source: string, thread: string, kind = 'turn', more = false) => {
+      const turn = { thread_source: source, thread_id: thread, session_id: thread, request_kind: kind,
+        ...(source === 'tui_side_chat' && { forked_from_thread_id: 'private-root' }) };
+      const body = JSON.parse(simple);
+      if (more) body.messages.push({ role: 'assistant', content: 'next' });
+      const response = await chat(JSON.stringify(body), {
+        'thread-id': thread, 'session-id': thread, 'x-codex-turn-metadata': JSON.stringify(turn),
+      });
+      expect(response.status).toBe(200);
+      await response.text();
+    };
+    await send('user', 'private-root');
+    await send('thread_title', 'private-title');
+    await send('tui_side_chat', 'private-one');
+    await send('tui_side_chat', 'private-two');
+    await send('tui_side_chat', 'private-one');
+    await send('tui_side_chat', 'private-one', 'turn', true);
+    await send('user', 'private-root', 'compaction');
+    await send('user', 'private-root', 'turn', true);
+    const records = await saved();
+    expect(records.map(r => r.origin?.role)).toEqual(['main','title','side','side','side','side','compaction','main']);
+    expect(records[1]).toMatchObject({ picked: 'standard', reason: 'helper' });
+    expect(askForTier.mock.calls.map((args: unknown[]) => [args[1], args[3]])).toEqual([
+      [null,0], [null,0], [null,0], [null,2], [null,0], [null,2],
+    ]);
+    expect(observe).toHaveBeenCalledTimes(2);
+    expect(new Set(records.map(r => r.conversation)).size).toBe(5);
+    expect(new Set(records.map(r => r.execution?.conditions)).size).toBe(4);
+    expect(JSON.stringify(records)).not.toContain('private-');
+    expect([...gateway.seen, ...zai.seen].every(request => !JSON.stringify(request).includes('private-'))).toBe(true);
+  });
+
+  it('keeps unlabeled Pi calls out of parent routing and sends only the selected provider data upstream', async () => {
+    const askForTier = vi.fn(async () => ({ tier: 'frontier' as const, reason: 'router:auto', heldRequests: 2 }));
+    const observe = vi.fn(() => undefined);
+    const worker = '01234567-890a-4bcd-9876-543210fedcba';
+    await start(CONFIG, { agent: 'pi', independent: true, connected: true, picker: phantomPicker({ askForTier, warn: vi.fn() }),
+      learning: { observe, save: vi.fn() } });
+    for (const id of [null, 'unknown', 'main', worker]) {
+      const res = await chat(simple, { 'user-agent': 'pi/1.7.0', ...(id && { 'x-phantom-pi-process': id }) });
+      expect(res.headers.get('x-phantom-local-tier')).toBe(id === null || id === 'unknown' ? 'standard' : 'frontier');
+      await res.text();
+    }
+    expect(askForTier).toHaveBeenCalledTimes(2);
+    expect(observe).toHaveBeenCalledTimes(2);
+    expect(zai.seen).toHaveLength(2);
+    expect(gateway.seen).toHaveLength(2);
+    const external = JSON.stringify([gateway.seen, zai.seen, await saved(), askForTier.mock.calls]);
+    expect(external).not.toContain('x-phantom-pi-process');
+    expect(external).not.toContain(worker);
+  });
+
+  it.each([true, false])('routes and learns only from individually identified and approved Claude Code workers (approved %s)', async (independent) => {
+    const session = '01234567-890a-4bcd-9876-543210fedcba';
+    const first = 'a1234567890abcdef';
+    const second = 'aaa0123456789abcd';
+    const askForTier = vi.fn(async () => ({ tier: 'frontier' as const, reason: 'router:auto', heldRequests: 2 }));
+    const observe = vi.fn(() => undefined);
+    await start(CONFIG, { agent: 'claude', independent, connected: true, picker: phantomPicker({ askForTier, warn: vi.fn() }),
+      learning: { observe, save: vi.fn() } });
+    const steps = [simple, JSON.stringify({ messages: [...JSON.parse(simple).messages, { role: 'tool', content: 'step' }] })];
+    const send = async (worker: string, step = 0, version = '2.1.353') => {
+      const response = await chat(steps[step], {
+        'x-claude-code-agent-id': worker, 'x-claude-code-session-id': session, 'user-agent': 'claude-cli/' + version,
+      });
+      await response.text();
+      return response.headers.get('x-phantom-local-tier');
+    };
+    expect(await send('malformed')).toBe('standard');
+    expect(await send(first, 0, '2.1.354')).toBe('standard');
+    expect(observe).not.toHaveBeenCalled();
+    for (const [id, step] of [[first, 0], [second, 0], [first, 0], [first, 1]] as const) {
+      expect(await send(id, step)).toBe(independent ? 'frontier' : 'standard');
+    }
+    expect(askForTier.mock.calls.map((args: unknown[]) => [args[1], args[3]])).toEqual(independent ? [[null, 0], [null, 0], [null, 2]] : []);
+    const tasks = observe.mock.calls.map((args: unknown[]) => args[0]);
+    expect(new Set(tasks).size).toBe(independent ? 2 : 0);
+    if (independent) expect(tasks).toEqual([tasks[0], tasks[1], tasks[0], tasks[0]]);
+    const external = JSON.stringify([await saved(), logs, gateway.seen, zai.seen]);
+    for (const id of [session, first, second]) expect(external).not.toContain(id);
+  });
+
   it('each request goes to the tier phantom picks: Standard to its account and model, Frontier to its own', async () => {
     await start();
     nextPick = { tier: 'standard', reason: 'router:auto' };
@@ -218,6 +698,48 @@ describe('local/server: where each request goes', () => {
     expect(h['x-api-key']).toBeUndefined();
     expect(h.authorization).toBe(`Bearer ${ZAI_KEY}`);
   });
+});
+
+it('blocks a model call if routing turns off while the plan session is being read', async () => {
+  const started = Promise.withResolvers<void>();
+  const credentials = Promise.withResolvers<Session>();
+  let blocked = false;
+  const deny = vi.fn();
+  await start({
+    ...CONFIG,
+    accounts: { ...CONFIG.accounts, plan: { kind: 'chatgpt-plan' } },
+    tiers: { ...CONFIG.tiers, standard: { account: 'plan', model: 'fixture' } },
+  }, {
+    chatgpt: () => {
+      started.resolve();
+      return credentials.promise;
+    },
+    blocked: () => blocked ? 'PHANTOM is off.' : null,
+    policyDenied: deny,
+  });
+  const answer = chat(simple);
+  await started.promise;
+  blocked = true;
+  credentials.resolve({
+    kind: 'signed-in',
+    account: {
+      email: 'fixture@example.test',
+      issuer: 'https://example.test',
+      subject: 'test',
+      client_id: 'test',
+      ext_agent_host_id: 'test',
+      id_token: 'fixture-id',
+      access_token: 'fixture-access',
+      refresh_token: 'fixture-refresh',
+      token_type: 'Bearer',
+      expires_in: 3600,
+      scopes: [],
+      saved_at: '2026-01-01T00:00:00Z',
+    },
+  });
+  expect((await answer).status).toBe(403);
+  expect(globalThis.fetch).not.toHaveBeenCalled();
+  expect(deny).toHaveBeenCalledOnce();
 });
 
 describe('local/server: what passes through unchanged', () => {
@@ -797,6 +1319,7 @@ describe('local/server: the request log', () => {
     expect(r.status).toBe(200);
     const [line] = await saved();
     expect(line).toEqual({
+      execution: expect.objectContaining({ version: 1, usageReported: true, via: 'zai', firstOutputMs: null }),
       v: 2,
       at: expect.stringMatching(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/),
       id: expect.stringMatching(/^r_[0-9a-f]{8}$/),

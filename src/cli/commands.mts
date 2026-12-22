@@ -1,11 +1,14 @@
 import type { CommandInput } from '../core/helpers.mts';
-import { AGENTS, agentCommand, type Agent } from '../agents/command.mts';
+import { AGENTS, type Agent } from '../agents/command.mts';
+import { taskCommand } from '../agents/task.mts';
 import { CLAIMS } from '../core/claims.mts';
 import { feedbackCommand } from './feedback.mts';
 import { replayCommand, reportCommand, settingsCommand } from '../local/command.mts';
 import { doctorCommand } from './doctor.mts';
 import { docsCommand } from './docs.mts';
+import { connectionCommand, launchAgent, routingModeCommand, shellCommand } from '../bridge/connection.mts';
 import { statusCommand } from './status.mts';
+import { learningCommand } from './learning.mts';
 
 const { defaultSetting, retentionDays } = CLAIMS.improveAiModel;
 
@@ -18,6 +21,7 @@ export type CommandFlags = { kind: 'checked'; names: readonly string[] } | { kin
 export type CommandDefinition = {
   name: string;
   otherNames?: readonly string[];
+  skipTelemetry?: boolean;
   handler: (input: CommandInput) => Promise<number>;
   help: string;
   flags: CommandFlags;
@@ -26,15 +30,127 @@ export type CommandDefinition = {
 const AGENTS_IN_HELP: readonly Agent[] = ['pi', 'opencode', 'codex', 'claude'];
 
 export const COMMANDS: readonly CommandDefinition[] = [
-  ...AGENTS_IN_HELP.map((agent): CommandDefinition => ({ name: agent, handler: agentCommand, help: AGENTS[agent].help, flags: { kind: 'passed-to-agent' } })),
+  { name: 'learning', handler: learningCommand, skipTelemetry: true, flags: { kind: 'checked', names: ['confirm'] },
+    help: `  phantom learning [--json]         show this project's local check history
+  phantom learning off              stop learning here while keeping history
+  phantom learning on               resume for approved agents on their next launch
+  phantom learning correct ID pass|fail --confirm
+                                    correct one repeated check
+  phantom learning forget ID --confirm
+                                    remove one observation
+  phantom learning reset --confirm  clear this project's history across model settings
+
+  Balanced can favor Frontier after a check fails again following Standard.
+  Each category uses up to eight results from the past 30 days. At least three
+  must have failed again, accounting for 60% or more of the results.
+  These observations describe repeated checks. Task completion is separate.` },
+  { name: 'connect', handler: connectionCommand, skipTelemetry: true, flags: { kind: 'checked', names: ['confirm', 'project'] },
+    help: `  connect                           detect provider variables without sending keys
+  connect --project [--confirm]      enable all agents in this project
+  connect <agent> [--confirm]
+                                    review the launch folder, models and sharing
+                                    settings. --confirm enables this folder.
+                                    Run eval "$(phantom shell)" in Bash or Zsh.
+                                    Launch from this folder to use PHANTOM.
+                                    This does not restrict files the agent can read.` },
+  { name: 'disconnect', handler: connectionCommand, skipTelemetry: true, flags: { kind: 'checked', names: [] },
+    help: '  disconnect [agent]                disconnect a project or a single agent' },
+  { name: 'shell', handler: shellCommand, skipTelemetry: true, flags: { kind: 'checked', names: ['require-connection', 'direct', 'install', 'remove'] },
+    help: `  shell --install                   enable approved projects in new Bash or Zsh terminals
+  shell --remove                    remove the helper from your shell profile
+  shell <agent> --direct --         launch once without PHANTOM
+  eval "$(phantom shell)"            enable connected agents in Bash or Zsh.
+                                    Add that line to your shell profile to keep it.
+                                    Existing aliases and functions take precedence.
+                                    Use command codex for a direct launch.
+  shell <agent> --require-connection -- [<agent arguments>]
+                                    start through an approved connection.` },
+  { name: 'on', handler: routingModeCommand, skipTelemetry: true, flags: { kind: 'checked', names: [] },
+    help: '  on                                turn PHANTOM routing on' },
+  { name: 'off', handler: routingModeCommand, skipTelemetry: true, flags: { kind: 'checked', names: [] },
+    help: '  off                               stop new routed requests and launch shell agents directly' },
+  { name: 'pause', handler: routingModeCommand, skipTelemetry: true, flags: { kind: 'checked', names: [] },
+    help: '  pause                             temporarily block new routed requests' },
+  { name: 'resume', handler: routingModeCommand, skipTelemetry: true, flags: { kind: 'checked', names: [] },
+    help: '  resume                            resume paused routing' },
+  {
+    name: 'task', handler: input => taskCommand(input, launchAgent), skipTelemetry: true,
+    flags: { kind: 'checked', names: ['max-usd', 'max-requests', 'timeout-seconds', 'protect-check', 'contract', 'retry-on-failure', 'check-only', 'check-first', 'review-file', 'review', 'checkpoint', 'status', 'recover', 'abandon'] },
+    help: `  phantom task "<goal>" [--max-usd AMOUNT] [--max-requests N] [--timeout-seconds N] [--json]
+    [--review-file FILE] [--protect-check FILE] [-- program args...]
+  phantom task --review TASK_ID [accept|reject|withdraw] [--json]
+  phantom task --contract FILE --check-only [--timeout-seconds N] [--json]
+  phantom task --contract FILE [--check-first] [--retry-on-failure] [--max-usd AMOUNT]
+    [--max-requests N] [--timeout-seconds N] [--review-file FILE] [--checkpoint] [--json]
+  phantom task --status [TASK_ID] [--json]
+  phantom task --recover TASK_ID --contract FILE [--timeout-seconds N] [--json]
+  phantom task --abandon TASK_ID [--json]
+  Use --checkpoint to save local counts and cost reservations as you work.
+  Use --status by itself to find unfinished tasks in this folder.
+  After an interruption, --recover runs your trusted checks on the current
+  files without calling a model. Unknown charges stay reserved. Use --abandon
+  to close an unfinished checkpoint permanently and keep the files as they are.
+  Add --review-file for each result you want to judge after OpenCode exits.
+  Run --review from this folder. Check the named files before you decide.
+  Your decision stays local and leaves the automated grade unchanged.
+  Withdraw to clear the decision, relative filenames and file fingerprint.
+  Use --check-only to run trusted checks without starting a model.
+  Use --check-first for repairs to existing files. OpenCode starts only
+  after a confirmed failure with no unknown results. It sees which criteria
+  passed and failed. Checks share the deadline. A pass on current files
+  earns no model credit.
+  Use --max-usd 10 to cap routed model calls at published list prices.
+  Supports direct OpenAI text calls to GPT-5.4 mini (2026-03-17) and
+  GPT-5.4 (2026-03-05). With a cap, PHANTOM uses those snapshots and
+  reserves the full context and output allowance before each call.
+  Missing usage keeps the reserve. Unsupported requests stop the task.
+  This excludes external tools, taxes and account-specific fees.
+  Add --retry-on-failure to give OpenCode one more attempt in the same session.
+  Use --retry-on-failure=frontier or --retry-on-failure=standard to choose
+  the tier for the main agent during that retry. Helpers route as usual.
+  If that tier is unavailable, PHANTOM stops the main request.
+  PHANTOM sends the failed criteria and rechecks all results. Both attempts
+  share your limits. A retry can cost more. Unknown checks stop the retry.
+  Supply a trusted JSON file to verify several criteria in this folder.
+  {"version":1,"goal":"Fix rates","files":["rates.ts"],"protect":["rates.test.mjs"],
+   "checks":[{"id":"rates","criterion":"Preserve other rates",
+   "command":["node","--test","rates.test.mjs"]}]}
+  The agent receives the goal and criteria. Commands run from this folder.
+  Protect every trusted checker and input. PHANTOM checks the named result
+  files for changes during verification. This does not sandbox the commands.
+  Exit 0 passes a check. Exit 1 fails it unless you specify failExitCodes.
+  An optional field on a check can supply a hint for a specific failure.
+  Example   "failureHints":{"1":"Check whether express shipping stayed paid."}
+  Only the matching hint goes to the model on retry. Keep hints free of
+  secrets. PHANTOM leaves check output out of the retry prompt.
+  Other exits are unknown. You can name blockers on a check with
+  "blockers":{"2":"dependency","3":{"question":"Should delivery be free?"}}
+  Choose dependency, permission, flaky, output-limit, unavailable or a
+  short question. Questions appear locally. JSON includes only the reason.
+  Keep check IDs short and non-sensitive.
+  Run one OpenCode task in this folder, then run your optional trusted check.
+  The check runs directly with your permissions on the edited files.
+  Add --protect-check FILE before -- for each file you expect to stay unchanged.
+  PHANTOM compares those files before and after the check. A change or missing
+  file leaves the result unknown. Review any other code the check runs.
+  Example   phantom task "Fix rates" --protect-check rates.test.mjs -- node --test rates.test.mjs
+  The request limit includes workers and retries. Provider charges still apply.
+  The timeout covers agent work and verification. Without a check, the result
+  is unknown. Exit 0 means verified work, 1 a failure, 2 unverified.
+  The receipt compares Git-visible changes during the agent run. Concurrent
+  edits can appear. One path can have both staged and unstaged changes.
+  If the Git base changes, the comparison is unavailable.
+  Use --json for a local receipt without prompts, file names or tool output.`,
+  },
+  ...AGENTS_IN_HELP.map((agent): CommandDefinition => ({ name: agent, handler: launchAgent, help: AGENTS[agent].help, flags: { kind: 'passed-to-agent' } })),
   {
     name: 'settings', otherNames: ['config'], handler: settingsCommand,
     flags: { kind: 'checked', names: ['standard', 'frontier', 'sensitivity', 'log', 'improve-ai-model', 'stdin', 'service', 'keychain-account', 'no-browser'] },
     help: `  settings                          the workspace, at a terminal, open on
                                     Settings (each tier's model, sensitivity,
                                     the request log and Improve AI model); its
-                                    other tabs are Agent, Providers (a key or
-                                    the ChatGPT sign-in) and Report. Each
+                                    other tabs are Home, Sessions
+                                    and Providers. Each
                                     choice runs one of the commands below
 
   For scripts and agents:
@@ -59,13 +175,16 @@ export const COMMANDS: readonly CommandDefinition[] = [
                                     patterns removed on this computer, and
                                     each command's name, this CLI's version and
                                     your system with PHANTOM, which keeps
-                                    them for ${retentionDays} days to improve its routing and
-                                    models (${defaultSetting} by default). Traces are also
-                                    saved in local/traces beside local.json.
-                                    DO_NOT_TRACK=1 stops all sharing whatever
-                                    this says
-  settings shared-traces delete     delete everything this computer shared with
-                                    Improve AI model from PHANTOM's servers
+                                    shared traces for up to ${retentionDays} days to improve
+                                    routing and models (${defaultSetting} by default).
+                                    DO_NOT_TRACK=1 blocks trace uploads and
+                                    command telemetry. With this setting on,
+                                    local copies still go to local/traces.
+                                    Hosted routing sends messages and tool
+                                    results to PHANTOM even with sharing off.
+  settings shared-traces delete     delete all shared traces in this PHANTOM
+                                    key's workspace. Local copies and your
+                                    sharing setting stay unchanged
   settings show                     the tiers, where each key comes from and
                                     whether it is found (never the key), the
                                     ChatGPT sign-in and the PHANTOM key
@@ -150,8 +269,9 @@ export const COMMANDS: readonly CommandDefinition[] = [
   },
   {
     name: 'status', handler: statusCommand,
-    flags: { kind: 'checked', names: [] },
-    help: `  status                            ask PHANTOM whether it is up, with no key,
+    flags: { kind: 'checked', names: ['local'] },
+    help: `  status --local                    show routing mode and sessions on this computer
+  status                            ask PHANTOM whether it is up, with no key,
                                     and print one line: up with its commit, or
                                     why not. Exits 1 when it is down or can't
                                     be reached`,

@@ -298,7 +298,7 @@ function hint(state: ProvidersState, focus: ProvidersFocus): string {
     case 'confirm-account':
       return `←→ choose  ↵ confirm  esc ${focus.action === 'remove' ? 'keep the key' : 'stay signed in'}`;
     case 'add-button':
-      return '↵ add provider  a add provider  / filter  ←→ tabs  q quit';
+      return '↵ add provider  / filter  ←→ tabs  q quit';
     case 'action':
       return '←→ choose  ↵ run  m model  esc back  ? help';
     case 'provider':

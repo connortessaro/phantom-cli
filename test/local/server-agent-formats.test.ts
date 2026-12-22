@@ -12,6 +12,7 @@ import type { Env } from '../../src/core/state.mts';
 import { tenv, cleanDirs } from '../helpers/env.ts';
 import { endpointsFor } from '../helpers/endpoints.ts';
 import { anthropicMessage, responsesResult, sseEvents } from '../helpers/agent-answers.ts';
+import { taskCommand } from '../../src/agents/task.mts';
 
 const realFetch = globalThis.fetch;
 const ZAI_KEY = 'planted-zai-placeholder';
@@ -331,6 +332,50 @@ describe('local/server: Codex (OpenAI Responses) routes like any other agent', (
     reasoning: { summary: 'auto' },
     tools: [execCommand, multiAgent, { type: 'web_search' }],
     input: [{ type: 'message', role: 'developer', content: [{ type: 'input_text', text: 'You are a coding agent running in the Codex CLI.' }] }, ...input],
+  });
+
+  it('shares the last task dispatch across concurrent Messages, Responses and Chat Completions requests', async () => {
+    let out = '';
+    const ready = Promise.withResolvers<void>();
+    const decide = vi.fn(async () => {
+      if (decide.mock.calls.length === 4) ready.resolve();
+      await ready.promise;
+      return pick;
+    });
+    const chat = (headers: Record<string, string>) => realFetch(server!.url + '/v1/chat/completions', {
+      method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + TOKEN, ...headers },
+      body: JSON.stringify({ model: 'phantom', messages: [{ role: 'user', content: PROMPT }] }),
+    });
+    await taskCommand({
+      env, argv: ['task', PROMPT, '--json', '--max-requests', '1'], flags: {}, subcommand: undefined, table: false,
+      baseUrl: undefined, io: { stdout: s => { out += s; }, stderr: () => {} },
+    }, async ({ task }) => {
+      await start({ task, opencode: 'edit-signals', picker: decide });
+      zai.answer = answersWith([chunk({ role: 'assistant', content: 'done' }, 'stop'), USAGE]);
+      const race = () => Promise.all([
+        claudeCode(messagesTurn(false), { 'x-api-key': TOKEN, 'x-claude-code-agent-id': 'helper' }),
+        codex(responsesTurn(false)),
+        chat({ 'x-opencode-session-id': 'ses_test', 'x-phantom-opencode-request-kind': 'primary' }),
+        chat({ 'user-agent': 'pi' }),
+      ]);
+      for (const expected of [1, 0]) {
+        const replies = await race();
+        expect(replies.filter(r => r.ok)).toHaveLength(expected);
+        for (const [i, reply] of replies.entries()) {
+          const text = await reply.text();
+          if (reply.ok) continue;
+          expect(reply.status).toBe(i === 1 ? 400 : 403);
+          expect(text).toContain('PHANTOM reached your task limit.');
+          expect(text).not.toContain(PROMPT);
+        }
+      }
+      return 0;
+    });
+    expect(decide).toHaveBeenCalledTimes(4);
+    expect(zai.seen).toHaveLength(1);
+    expect(gateway.seen).toHaveLength(0);
+    expect(JSON.parse(out)).toMatchObject({ dispatches: 1, limit: 'request', verdict: 'unknown' });
+    expect(out).not.toContain(PROMPT);
   });
 
   it('a streamed tool turn: the tier account gets Chat Completions on its own key, Codex gets Responses events with its namespace back', async () => {

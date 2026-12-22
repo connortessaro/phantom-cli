@@ -174,7 +174,11 @@ describe('phantom doctor', () => {
     serverUp();
     const env = healthyEnv();
     const state = env.PHANTOM_STATE_DIR!;
-    for (const name of ['a', 'b', 'c']) writeFileSync(path.join(state, name), '', { mode: 0o644 });
+    for (const name of ['a', 'b', 'c']) {
+      const file = path.join(state, name);
+      writeFileSync(file, '');
+      chmodSync(file, 0o644);
+    }
     chmodSync(state, 0o755);
     const r = await doctor(env);
     expect(r.state('state-folder')).toBe('fail');

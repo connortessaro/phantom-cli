@@ -3,15 +3,16 @@ import os from 'node:os';
 import { randomBytes } from 'node:crypto';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { die } from '../core/errors.mts';
 import type { CommandInput } from '../core/helpers.mts';
 import type { Env } from '../core/state.mts';
 import { PHANTOM_KEY_PREFIX } from './phantom-key.mts';
 import { runToken } from '../core/loopback.mts';
 import { loadCatalog } from '../catalog/catalog.mts';
-import { startRouter } from '../local/command.mts';
+import { startRouter, type ConnectedSession } from '../local/command.mts';
 import { openCodeRoutingProblem } from './opencode-check.mts';
+import { editObserver } from './opencode-edits.mts';
 import { TIERS, TIER_NAME, isPlanAccount, localConfigPath, readLocalSettings, tiersSaved, type LocalConfig } from '../local/config.mts';
 import { accountLabel } from '../local/accounts.mts';
 import { colorOn, cutMiddle, paint, paintCommands, type Paint } from '../core/style.mts';
@@ -19,7 +20,11 @@ import type { RequestRecord } from '../local/request-log.mts';
 import { fixCommand } from '../local/keys.mts';
 import { shown } from '../local/redact.mts';
 import { LOCAL_MODEL } from '../local/server.mts';
+import { piWorkerId } from '../local/agent-headers.mts';
 import { codexLocalModelCatalog } from './codex-catalog.mts';
+import { routingBlock } from '../bridge/mode.mts';
+import { trackSession } from '../bridge/live.mts';
+import { startMenu } from '../bridge/menu.mts';
 import { lastAgentRunPath, rememberAgentRun } from './last-run.mts';
 
 export function onPath(bin: string): boolean {
@@ -41,13 +46,14 @@ type AgentSpec = {
   /** Its lines in phantom --help. */
   help: string;
   /** Checks before the agent starts, and stops with the reason when the run could go around phantom. */
-  preflight?(args: string[], env: Env): Promise<void>;
+  preflight?(args: string[], env: Env, approvedFolder?: string, signal?: AbortSignal): Promise<void>;
   launch(
     proxy: string,
     args: string[],
     env: Env,
     tmp: string,
     token: string,
+    observeEdits?: boolean,
   ): {
     args: string[];
     env: Env;
@@ -223,9 +229,9 @@ export const AGENTS: Record<Agent, AgentSpec> = {
         'model_provider="phantom_run"',
         ...provider.map(([k, v]) => `model_providers.phantom_run.${k}=${JSON.stringify(v)}`),
         `model_catalog_json=${JSON.stringify(localModelCatalog)}`,
-        ...(hasModel(args) ? [] : [`model=${JSON.stringify(LOCAL_MODEL)}`]),
       ];
-      return { args: [...config.flatMap((c) => ['-c', c]), ...args], env: { ...withoutKeys(env), OPENAI_BASE_URL: base, PHANTOM_AGENT_TOKEN: token } };
+      const model = hasModel(args) ? [] : ['--model', LOCAL_MODEL];
+      return { args: [...config.flatMap((c) => ['-c', c]), ...model, ...args], env: { ...withoutKeys(env), OPENAI_BASE_URL: base, PHANTOM_AGENT_TOKEN: token } };
     },
   },
   pi: {
@@ -267,7 +273,7 @@ export const AGENTS: Record<Agent, AgentSpec> = {
       const rest = joins ? withoutModels(args) : args;
       return {
         args: ['-e', file, ...models, ...(hasModel(args) ? [] : ['--provider', 'phantom', '--model', start]), ...rest],
-        env: { ...withoutKeys(env), PHANTOM_AGENT_TOKEN: token },
+        env: { ...withoutKeys(env), PHANTOM_AGENT_TOKEN: token, PHANTOM_PI_PROCESS: 'launch' },
         ...(comma ? { warning: `phantom: pi's model pattern ${comma} has a comma, which --models can't carry, so phantom/${start} isn't in pi's model scope this run (Ctrl+P and /scoped-models won't offer it).` } : {}),
       };
     },
@@ -296,15 +302,15 @@ export const AGENTS: Record<Agent, AgentSpec> = {
                                     phantom, continues on your own default model.
                                     For one answer:
                                     phantom opencode -- run "<prompt>"`,
-    async preflight(args, env) {
+    async preflight(args, env, approvedFolder, signal) {
       const run = AGENTS.opencode.launch('http://127.0.0.1:9', args, env, '', 'not-a-token');
-      const problem = await openCodeRoutingProblem(run.env, args, process.cwd()).catch((err: NodeJS.ErrnoException) => {
+      const problem = await openCodeRoutingProblem(run.env, args, process.cwd(), undefined, approvedFolder, signal).catch((err: NodeJS.ErrnoException) => {
+        if (signal?.aborted) return null;
         throw err.code === 'ENOENT' ? new Error(notInstalled(AGENTS.opencode)) : err;
       });
       if (problem) die(problem, 'opencode_config');
     },
-    launch(proxy, args, env, _tmp, token) {
-      const start = LOCAL_MODEL;
+    launch(proxy, args, env, tmp, token, observeEdits) {
       // OpenCode 2.4.3 reads a whole config from OPENCODE_CONFIG_CONTENT and merges it over the user's
       // ~/.config/opencode/opencode.jsonc, winning where both set a value, so the user's file stays untouched.
       // The `providers` shape is OpenCode's v2 one (https://opencode.ai/docs/providers/): `package`,
@@ -318,28 +324,59 @@ export const AGENTS: Record<Agent, AgentSpec> = {
       // another provider is not offered, so titles run on phantom too. A user's own rules can still turn
       // providers back on, so {@link openCodeRoutingProblem} checks before each run.
       const config = {
-        model: `${OPENCODE_PROVIDER}/${start}`,
+        model: `${OPENCODE_PROVIDER}/auto`,
+        ...(tmp && { plugins: [{ package: openCodeRelayPlugin(tmp) }, ...(observeEdits ? [editObserver(tmp, OPENCODE_PROVIDER)] : [])] }),
         policies: [
           { action: 'provider.use', resource: '*', effect: 'deny' },
           { action: 'provider.use', resource: OPENCODE_PROVIDER, effect: 'allow' },
         ],
         providers: {
           [OPENCODE_PROVIDER]: {
-            name: 'PHANTOM',
+            name: 'Standard ↔ Frontier',
             package: '@opencode/ai/providers/openai-compatible',
             env: ['PHANTOM_AGENT_TOKEN'],
             settings: { baseURL: `${proxy}/v1` },
-            models: { [start]: { name: start } },
+            models: { auto: { name: 'PHANTOM', modelID: LOCAL_MODEL } },
           },
         },
       };
       // --standalone runs OpenCode on a server of its own for this run. Without it OpenCode talks to its
       // shared background server, which "owns sessions, configuration" (https://opencode.ai/docs/cli/) and
       // never sees this run's config or token.
-      return { args: ['--standalone', ...args], env: { ...withoutKeys(env), OPENCODE_CONFIG_CONTENT: JSON.stringify(config), PHANTOM_AGENT_TOKEN: token } };
+      return { args: openCodeArgs(args), env: { ...withoutKeys(env), OPENCODE_CONFIG_CONTENT: JSON.stringify(config), PHANTOM_AGENT_TOKEN: token } };
     },
   },
 };
+
+function openCodeArgs(args: string[]) {
+  return args[0] === 'serve' ? args : ['--standalone', ...args];
+}
+
+function openCodeRelayPlugin(tmp: string): string {
+  const plugin = path.join(tmp, 'opencode-phantom');
+  mkdirSync(plugin, { mode: 0o700 });
+  writeFileSync(path.join(plugin, 'index.ts'), `export default {
+  id: "phantom-relay",
+  async setup({ session, tool }) {
+    const latestChecks = new Map();
+    await tool.hook("execute.after", (event) => {
+      if (event.tool !== "shell" || event.codemode) return;
+      latestChecks.delete(event.sessionID);
+      const exitCode = event.status === "completed" ? event.result.output?.exitCode : undefined;
+      if (!Number.isInteger(exitCode) || exitCode < 0 || exitCode > 255 || !/^[\\w-]{1,128}$/.test(event.id)) return;
+      if (latestChecks.size >= 128) latestChecks.delete(latestChecks.keys().next().value);
+      latestChecks.set(event.sessionID, event.id + ":" + exitCode);
+    });
+    await session.hook("model.request", (event) => {
+      event.headers["x-phantom-opencode-request-kind"] = event.kind;
+      const check = latestChecks.get(event.sessionID);
+      if (event.kind === "primary" && check) event.headers["x-phantom-opencode-check-exit"] = check;
+    }, { providerID: ${JSON.stringify(OPENCODE_PROVIDER)} });
+  },
+};
+`, { mode: 0o600 });
+  return plugin;
+}
 
 // pi 1.7.0 docs/extensions.md: "after_provider_response" (each HTTP response's status and lowercased headers),
 // "model_select", "ctx.hasUI", and ctx.ui.setStatus (footer) and ctx.ui.notify.
@@ -347,8 +384,40 @@ const NOTICE_REPEAT_MS = 10 * 60 * 1000;
 
 function piExtension(provider: object): string {
   return [
+    "import { randomUUID } from 'node:crypto';",
     'export default function (pi) {',
-    `  pi.registerProvider('phantom', ${JSON.stringify(provider)});`,
+    `  const provider = ${JSON.stringify(provider)};`,
+    "  const inherited = process.env.PHANTOM_PI_PROCESS;",
+    "  const [owner, role, extra] = (inherited ?? '').split(':');",
+    "  const here = String(process.pid);",
+    "  let identity = 'unknown';",
+    "  if (inherited === 'launch') identity = 'main';",
+    `  else if (extra === undefined && /^\\d+$/.test(owner) && (role === 'main' || ${piWorkerId}.test(role))) {`,
+    '    identity = here === owner ? role : randomUUID();',
+    '  }',
+    "  process.env.PHANTOM_PI_PROCESS = here + ':' + identity;",
+    "  provider.headers = { 'x-phantom-pi-process': identity };",
+    "  pi.registerProvider('phantom', provider);",
+    '  let compaction;',
+    '  let lastCheck;',
+    "  pi.on('tool_result', event => {",
+    '    lastCheck = undefined;',
+    "    if (event.toolName !== 'bash' || typeof event.toolCallId !== 'string' || !/^[\\w-]{1,128}$/.test(event.toolCallId)) return;",
+    "    if (event.isError === false) lastCheck = event.toolCallId + ':0';",
+    '    const content = event.content?.at(-1);',
+    "    if (event.isError === true && content?.type === 'text' && /(?:^|\\n)Command exited with code 1\\s*$/.test(content.text)) lastCheck = event.toolCallId + ':1';",
+    '  });',
+    "  pi.on('session_before_compact', event => { compaction = event.signal; lastCheck = undefined; });",
+    "  for (const name of ['session_compact', 'session_compact_failed', 'session_shutdown', 'agent_start']) {",
+    '    pi.on(name, () => { compaction = undefined; lastCheck = undefined; });',
+    '  }',
+    "  pi.on('before_provider_headers', ({ headers }, ctx) => {",
+    "    if (identity === 'unknown' || ctx.model?.provider !== 'phantom' || headers['x-phantom-pi-process'] !== identity) return;",
+    "    if (compaction && !compaction.aborted) headers['x-phantom-pi-phase'] = 'compaction';",
+    "    else delete headers['x-phantom-pi-phase'];",
+    "    if (lastCheck && !compaction) headers['x-phantom-pi-check-exit'] = lastCheck;",
+    "    else delete headers['x-phantom-pi-check-exit'];",
+    '  });',
     '  const shownAt = new Map();',
     "  pi.on('after_provider_response', (event, ctx) => {",
     "    const status = event.headers['x-phantom-local-status'];",
@@ -369,7 +438,7 @@ function piExtension(provider: object): string {
   ].join('\n');
 }
 
-function waitFor(spec: AgentSpec, args: string[], env: Env): Promise<number> {
+export function waitFor(spec: AgentSpec, args: string[], env: Env): Promise<number> {
   const pipeOut = !process.stdout.isTTY;
   const pipeErr = !process.stderr.isTTY;
   return new Promise((resolve, reject) => {
@@ -432,11 +501,19 @@ function waitFor(spec: AgentSpec, args: string[], env: Env): Promise<number> {
 export const ROUTES_HERE: readonly Agent[] = ['pi', 'opencode', 'claude', 'codex'];
 
 export async function agentCommand(input: CommandInput): Promise<number> {
-  const { argv, env } = input;
+  const { argv, env, io } = input;
   const name = argv[0] as Agent;
   const agentArgs = argv[1] === '--' ? argv.slice(2) : argv.slice(1);
+  const block = routingBlock(env);
+  if (block) die(block, 'routing_blocked');
   if (!tiersSaved(env)) die(`phantom ${name} has no routing set up yet. Run phantom settings to choose your accounts and models, then phantom ${name} again.`, 'no_key');
-  return routeOnThisComputer(name, agentArgs, input);
+  const session = trackSession(env, name, process.cwd(), () => true, (line) => io.stderr(line + '\n'));
+  try {
+    if (io.isTTY) startMenu(env, io.stderr);
+    return await routeOnThisComputer(name, agentArgs, input, session);
+  } finally {
+    session.close();
+  }
 }
 
 function saveLastAgentRun(name: Agent, { env, io }: CommandInput, say: (line: string) => string = (line) => `phantom: ${line}`): void {
@@ -447,10 +524,11 @@ function saveLastAgentRun(name: Agent, { env, io }: CommandInput, say: (line: st
   }
 }
 
-async function routeOnThisComputer(name: Agent, agentArgs: string[], input: CommandInput): Promise<number> {
+export async function routeOnThisComputer(name: Agent, agentArgs: string[], input: CommandInput, activity: ReturnType<typeof trackSession>, connected?: ConnectedSession): Promise<number> {
   const { env, io } = input;
   const spec = AGENTS[name];
-  await spec.preflight?.(agentArgs, env);
+  await spec.preflight?.(agentArgs, env, connected?.project, input.task?.signal);
+  if (input.task?.signal?.aborted) return 1;
   const p = paint(env, colorOn(env, io.isTTY));
   const warning = (line: string) => `  ${p.yellow('!')} ${paintCommands(p, line.replace(/^phantom: /, ''))}`;
   const token = runToken();
@@ -458,9 +536,16 @@ async function routeOnThisComputer(name: Agent, agentArgs: string[], input: Comm
   const notice = env.PHANTOM_SWITCHES === '1' ? switchNotices((line) => io.stderr(line)) : null;
   const atStart: string[] = [];
   const afterRun = new Set<string>();
+  const opencode = name !== 'opencode' ? undefined
+    : input.task || env.PHANTOM_OPENCODE_EDIT_SIGNALS === '1' ? 'edit-signals' : 'default';
   let router: Awaited<ReturnType<typeof startRouter>>;
   try {
     router = await startRouter({
+      agent: name,
+      activity,
+      connected,
+      opencode,
+      task: input.task,
       env,
       token,
       notify: (line) => atStart.push(line),
@@ -473,16 +558,32 @@ async function routeOnThisComputer(name: Agent, agentArgs: string[], input: Comm
     throw err;
   }
   const labelOf = (account: string) => accountLabel(loadCatalog(env), router.config.accounts, account);
-  io.stderr([...startLines(p, name, router.config, labelOf, router.tracesFolder, io.isTTY ? io.columns : undefined), ...atStart.map(warning)].join('\n') + '\n');
+  io.stderr([...startLines(p, name, router.config, labelOf, router.tracesFolder, io.isTTY ? io.columns : undefined, Boolean(connected)), ...atStart.map(warning)].join('\n') + '\n');
   const tmp = mkdtempSync(path.join(os.tmpdir(), 'phantom-agent-'));
   try {
-    const launched = spec.launch(router.url, agentArgs, env, tmp, token);
+    const launched = spec.launch(router.url, agentArgs, env, tmp, token, opencode === 'edit-signals');
     if (launched.warning) io.stderr(warning(launched.warning) + '\n');
     saveLastAgentRun(name, input, warning);
     const startedAt = Date.now();
-    const code = await waitFor(spec, launched.args, launched.env);
+    let code = input.task
+      ? await input.task.start(spec.bin, launched.args, launched.env)
+      : await waitFor(spec, launched.args, launched.env);
+    if (input.task?.recovery) {
+      const resume = await input.task.recovery.next(code, async args => {
+        if (name !== 'opencode' || !spec.preflight) throw new Error('OpenCode required');
+        await spec.preflight(args, env, realpathSync(process.cwd()), input.task?.signal);
+      });
+      if (resume) {
+        io.stderr('  PHANTOM  ·  Retrying failed checks once in the same OpenCode session.\n');
+        code = await input.task.start(spec.bin, openCodeArgs(resume), launched.env);
+      }
+    }
     await router.close();
-    const summary = runSummary(p, name, records, Date.now() - startedAt, router.config, labelOf, router.logFile, router.tracesFolder, io.isTTY ? io.columns : undefined);
+    const denied = activity.denials();
+    const summary = connected && records.length === 0 && denied === 0
+      ? ['  ○ PHANTOM  No requests observed from ' + name + '. Routing unverified.']
+      : runSummary(p, name, records, Date.now() - startedAt, router.config, labelOf, router.logFile, router.tracesFolder, io.isTTY ? io.columns : undefined);
+    if (denied) summary.push(`  PHANTOM blocked ${denied} ${denied === 1 ? 'request' : 'requests'}.`);
     io.stderr([...summary, ...[...afterRun, ...largeToolSchemasNotice(name, records)].map(warning)].join('\n') + '\n');
     return code;
   } finally {
@@ -516,9 +617,9 @@ function tierLines(p: Paint, config: LocalConfig, labelOf: (account: string) => 
   return parts.map((part) => UNDER_PHANTOM + text(part, Math.max(MIN_MODEL, columns - 1 - UNDER_PHANTOM.length - part.name.length - 4 - part.account.length)));
 }
 
-function startLines(p: Paint, name: Agent, config: LocalConfig, labelOf: (account: string) => string, tracesFolder: string | null, columns: number | undefined): string[] {
+function startLines(p: Paint, name: Agent, config: LocalConfig, labelOf: (account: string) => string, tracesFolder: string | null, columns: number | undefined, connected: boolean): string[] {
   return [
-    `  ${p.lime('●')} ${p.bold('phantom')}  ${name} routes on this computer`,
+    connected ? `  ○ PHANTOM  ${name} · waiting for first request · phantom status --local` : `  ${p.lime('●')} ${p.bold('phantom')}  ${name} routes on this computer`,
     ...tierLines(p, config, labelOf, columns),
     ...(tracesFolder ? [`${UNDER_PHANTOM}${p.muted(`Improve AI model on: each request's full prompt and answer is saved in ${tracesFolder}.`)}`] : []),
   ];

@@ -29,7 +29,7 @@ const texts = (width: number) => reportTableLines(BUSY_REPORT, width, 'UTC').map
 describe('the TUI Report tables', () => {
   it('shows each section as a title, tier bars with a share, and one model per row with its timings', () => {
     const lines = reportTableLines(BUSY_REPORT, 110, 'UTC');
-    expect(lines.filter((line) => line.kind === 'title').map((line) => line.text)).toEqual(['Tiers', 'Models', 'Why each tier was picked', 'Tasks', 'Failures']);
+    expect(lines.filter((line) => line.kind === 'title').map((line) => line.text)).toEqual(['Tiers', 'Models', 'Why each tier was picked', 'Routing histories', 'Failures']);
     const all = lines.map((line) => line.text).join('\n');
     expect(all).toMatch(/Standard +━+─* +81 +87%/);
     expect(all).toMatch(/Frontier +━*─+ +12 +13%/);
@@ -44,6 +44,8 @@ describe('the TUI Report tables', () => {
   });
 
   it('puts the cause under each reason that has one, and reads a reason in words', () => {
+    const manual = { ...BUSY_REPORT, reasons: [{ reason: 'retry-choice', requests: 1 }] };
+    expect(reportTableLines(manual, 110, 'UTC').some(row => row.text.includes('Your retry choice'))).toBe(true);
     const all = texts(110).join('\n');
     expect(all).toContain('failure words');
     expect(all).toContain('router: frontier');
@@ -52,7 +54,23 @@ describe('the TUI Report tables', () => {
     expect(all).toMatch(/↳ no answer within 5 seconds +6/);
   });
 
-  it('lists failures and the task counts on one line each', () => {
+  it('separates worker requests from attempts without disclosing IDs or calling them user tasks', () => {
+    const report = { ...BUSY_REPORT, byRole: [
+      { role:'worker' as const, workers:2, requests:4, attempts:5, standard:2, frontier:2, interrupted:0 },
+      { role:'unknown' as const, requests:1, attempts:1, standard:1, frontier:0, interrupted:0 },
+    ] };
+    const lines = reportTableLines(report, 56, 'UTC').map(line=>line.text);
+    expect(lines).toContain('Requests by role');
+    expect(lines).toContain('Routing histories');
+    expect(lines.join('\n')).toMatch(/Workers \(2\) +4 requests · 2 Frontier · 5 attempts/);
+    expect(lines.join('\n')).toMatch(/Unknown +1 request · 0 Frontier/);
+    expect(lines).not.toContain('Tasks');
+    for (const width of [20, 30, 60, 120]) {
+      expect(reportTableLines(report, width, 'UTC').every(line=>line.text.length<=width)).toBe(true);
+    }
+  });
+
+  it('lists failures and the routing history counts on one line each', () => {
     const all = texts(110).join('\n');
     expect(all).toContain('9 · 1 first seen on Frontier · 3 moved up partway · 2 came back down');
     expect(all).toContain('2 upstream-error (503)');
@@ -91,4 +109,9 @@ it('labels missing or partial counts even when token columns are hidden', () => 
     expect(lines).toContain('3/12 measured');
     expect(lines).toContain('2 unreachable');
   }
+});
+
+it('keeps minority tiers visible even below half a percent', () => {
+  const lines = reportTableLines({ ...BUSY_REPORT, requests: 4108, tiers: { standard: 4092, frontier: 16 } }, 100, 'UTC');
+  expect(lines.map((line) => line.text)).toEqual(expect.arrayContaining([expect.stringMatching(/^Standard.*>99%/), expect.stringMatching(/^Frontier.*<1%/)]));
 });

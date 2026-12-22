@@ -76,6 +76,7 @@ export function out(
 export type RunCommand = (argv: string[], options?: { input?: string; output?: (text: string) => void; signal?: AbortSignal }) => Promise<number>;
 
 export type CommandInput = {
+  task?: import('../agents/task.mts').TaskSession;
   argv: string[];
   env: Env;
   io: {
@@ -89,6 +90,7 @@ export type CommandInput = {
     fromMenu?: boolean;
     input?: string;
     signal?: AbortSignal;
+    onTaskStart?: (taskId: string) => Promise<void>;
   };
   subcommand: string | undefined;
   flags: Record<string, string | true>;

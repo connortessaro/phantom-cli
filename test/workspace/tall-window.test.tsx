@@ -12,13 +12,13 @@ const TALL = { columns: 190, rows: 56 };
 const COMPACT = { columns: 100, rows: 24 };
 
 const settingsFrame = (size: { columns: number; rows: number }) => {
-  const state = press(opened(plansEnv(), size), ['tab', 'tab']).state;
+  const state = press(opened(plansEnv(), size), ['shift-tab']).state;
   assert(state.tab === 'settings');
   return render(<RoutingTab state={state} width={size.columns - 4} />).lastFrame() ?? '';
 };
 
 const providersFrame = (size: { columns: number; rows: number }) => {
-  const state = press(opened(plansEnv(), size), ['tab']).state;
+  const state = press(opened(plansEnv(), size), ['tab', 'tab']).state;
   assert(state.tab === 'providers');
   return render(<AccountsTab state={state} width={size.columns - 4} />).lastFrame() ?? '';
 };
@@ -40,21 +40,24 @@ describe('tall windows fill with content instead of leaving the tab empty', () =
     expect(frame).not.toContain('HOW A REQUEST IS ROUTED');
   });
 
-  it('Providers lists where each tier routes and which providers can still be added', () => {
+  it('keeps the provider catalog behind Add provider in a tall window', () => {
     const frame = providersFrame(TALL);
     expect(frame).toContain('ROUTING NOW');
-    expect(frame).toContain('AVAILABLE TO ADD');
-    expect(frame).toContain('OpenAI');
-    expect(frame).toContain('Press a to add one.');
+    expect(frame).toContain('+ Add provider (a)');
+    expect(frame).not.toMatch(/AVAILABLE TO ADD|api\.openai\.com|Press a to add one/);
   });
 
-  it('Providers does not offer a provider that is already in the list', () => {
-    const state = press(opened(plansEnv(), TALL), ['tab']).state;
-    assert(state.tab === 'providers');
-    const alreadyListed = state.data.providers.map((provider) => provider.name);
-    const frame = render(<AccountsTab state={state} width={TALL.columns - 4} />).lastFrame() ?? '';
-    const availableSection = frame.slice(frame.indexOf('AVAILABLE TO ADD'));
-    for (const name of alreadyListed) expect(availableSection).not.toMatch(new RegExp(`^${name} {2,}`, 'm'));
+  it.each([TALL, { columns: 70, rows: 30 }])('clears account actions while Add provider is focused at $columns columns', (size) => {
+    const initial = press(opened(plansEnv(), size), ['tab', 'tab']).state;
+    assert(initial.tab === 'providers');
+    const state = press(initial, initial.data.providers.map(() => 'down' as const)).state;
+    assert(state.tab === 'providers' && state.focus.at === 'add-button');
+    const frame = render(<AccountsTab state={state} width={size.columns - 4} />).lastFrame() ?? '';
+    expect(frame).toContain('+ Add provider');
+    expect(frame).not.toMatch(/ROUTING NOW|Save key|Sign in|Sign out|Keychain \(k\)|Remove \(x\)|choose models for/);
+    const catalog = press(state, ['enter']).state;
+    assert(catalog.tab === 'providers');
+    expect(render(<AccountsTab state={catalog} width={size.columns - 4} />).lastFrame()).toContain('ADD A MODEL PROVIDER');
   });
 
   it('Providers stays a single-line list in a compact window', () => {

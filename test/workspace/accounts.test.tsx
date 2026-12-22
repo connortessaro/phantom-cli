@@ -58,7 +58,7 @@ describe('the Providers split pane and stacked fallback', () => {
   it('says a key from a variable comes from that variable and how to stop using it, with no Remove', async () => {
     const env = tenv({ NO_COLOR: '1', ANTHROPIC_API_KEY: 'planted-anthropic-placeholder' });
     expect(accountDetail(account(env, 'anthropic'), true)).toEqual(['Key from ANTHROPIC_API_KEY, sent only to api.anthropic.com.', 'Unset ANTHROPIC_API_KEY in your shell to stop using it.']);
-    const frame = await drawn(env, ['tab', 'down', 'down', 'down']);
+    const frame = await drawn(env, ['tab', 'tab', 'down', 'down', 'down']);
     expect(frame).toContain('[ Save key (c) ]');
     expect(frame).toContain('[ Keychain (k) ]');
     expect(frame).not.toContain('Remove (x)');
@@ -72,7 +72,7 @@ describe('the Providers split pane and stacked fallback', () => {
     expect(accountDetail(gateway, true)).toEqual(['Key saved in the macOS Keychain, sent only to ai-gateway.vercel.sh.']);
     expect(accountDetail(gateway, false)).toEqual(['Key saved in a file only you can read, sent only to ai-gateway.vercel.sh.']);
     expect([fromCell(gateway, true), fromCell(gateway, false)]).toEqual(['Keychain', 'file']);
-    expect(await drawn(env, ['tab', 'down', 'down'])).toContain('Remove (x)');
+    expect(await drawn(env, ['tab', 'tab', 'down', 'down'])).toContain('Remove (x)');
   });
 
   it('marks a missing key yellow only when a tier uses the account, and says what each account is used for', () => {
@@ -87,17 +87,17 @@ describe('the Providers split pane and stacked fallback', () => {
   });
 
   it('draws two-pane split at >=76 columns and stacked table below 76 columns under the 4 tabs', async () => {
-    const split = await drawn(plansEnv(), ['tab'], 80);
+    const split = await drawn(plansEnv(), ['tab', 'tab'], 80);
     expect(split).toContain('PROVIDERS');
     expect(split).toContain('│');
     expect(split).toContain('+ Add provider (a)');
-    expect(split).toContain(' AGENT ');
+    expect(split).toContain(' HOME ');
     expect(split).toContain(' PROVIDERS ');
     expect(split).toContain(' SETTINGS ');
-    expect(split).toContain(' REPORT ');
+    expect(split).toContain(' SESSIONS ');
     expect(split).not.toMatch(/Accounts|Home/);
 
-    const narrow = await drawn(plansEnv(), ['tab'], 70);
+    const narrow = await drawn(plansEnv(), ['tab', 'tab'], 70);
     expect(narrow).toMatch(/ACCOUNT +STATE +FROM +USED FOR +REQS 24H/);
     expect(narrow).toContain('[ + Add provider ]');
   });

@@ -2,7 +2,7 @@ import { createHmac, randomBytes } from 'node:crypto';
 import type { PhantomKeySource } from '../agents/phantom-key.mts';
 import { CliError, PhantomApiError } from '../core/errors.mts';
 import { answerError, apiBase, fetchAnswer } from '../core/request.mts';
-import { agentSession, isHelperAgent } from './agent-headers.mts';
+import { agentSession, isHelperAgent, type RequestKind, type WorkerName } from './agent-headers.mts';
 import type { Sensitivity, Tier } from './config.mts';
 import { retryAfterMs } from './retry-after.mts';
 
@@ -20,7 +20,8 @@ export type ReadsImages = boolean | 'unknown';
 
 export type ImageReaders = Record<Tier, ReadsImages>;
 
-export type Picker = (headers: Headers, messages: unknown) => Promise<TierPick>;
+export type RoutingScope = { worker: WorkerName; independent: boolean; sensitivity?: Sensitivity; kind?: RequestKind; retryTier?: Tier };
+export type Picker = (headers: Headers, messages: unknown, scope?: RoutingScope) => Promise<TierPick>;
 
 export const MAX_MOVE_UP_TOKENS = 40_000;
 
@@ -36,6 +37,7 @@ const MOVES_UP_AT_ANY_SIZE = new Set(['router:override', 'said-failed', 'agent-f
 const UNAVAILABLE = 'router:unavailable';
 
 const MAX_REMEMBERED = 1_000;
+const ROUTING_MEMORY_MS = 60 * 60_000;
 
 class TierCallRefused extends PhantomApiError {
   readonly retryAfterMs: number | null;
@@ -46,9 +48,11 @@ class TierCallRefused extends PhantomApiError {
   }
 }
 
-export function askPhantomForTier(key: PhantomKeySource, baseUrl: string): AskForTier {
+export function askPhantomForTier(key: PhantomKeySource, baseUrl: string, blocked?: () => string | null): AskForTier {
   return async (messages, session, sensitivity, heldRequests) => {
     const apiKey = await key.get();
+    const block = blocked?.();
+    if (block) throw new CliError(block, 'routing_blocked');
     const { res, answer } = await fetchAnswer(
       `${apiBase(baseUrl)}/tier`,
       {
@@ -132,11 +136,10 @@ export function phantomPicker(opts: {
   maxMoveUpTokens?: number;
   imageReaders?: () => Promise<ImageReaders>;
 }): Picker {
-  const sensitivity = opts.sensitivity ?? 'balanced';
   const maxMoveUpTokens = opts.maxMoveUpTokens ?? MAX_MOVE_UP_TOKENS;
   const lastTier = new Map<string, Tier>();
-  // Only the next distinct request in the same task consumes a hold.
-  const holds = new Map<string, { digest: string; before: number; after: number; expires: number }>();
+  const holds = new Map<string, { remaining: number; expires: number }>();
+  const completed = new Map<string, { pick: TierPick; expires: number }>();
   const warned = new Set<string>();
   const warnOnce = (line: string) => {
     if (warned.has(line)) return;
@@ -146,23 +149,24 @@ export function phantomPicker(opts: {
 
   let tierCallsPaused: { until: number; noTier: NoTier } | null = null;
 
-  async function firstPick(headers: Headers, messages: unknown, convo: string | null): Promise<TierPick> {
-    if (isHelperAgent(headers)) return { tier: 'standard', reason: 'helper' };
+  async function firstPick(headers: Headers, messages: unknown, convo: string | null, scope?: RoutingScope): Promise<TierPick> {
+    const sensitivity = scope?.sensitivity ?? opts.sensitivity ?? 'balanced';
     const keptOrStandard = (noTier: NoTier): TierPick => ({ tier: (convo && lastTier.get(convo)) || 'standard', reason: UNAVAILABLE, noTier });
     if (tierCallsPaused && Date.now() < tierCallsPaused.until) return keptOrStandard(tierCallsPaused.noTier);
     try {
       const history = Array.isArray(messages) ? messages : [];
-      const session = agentSession(headers);
+      const session = scope && (scope.worker !== 'Main' || (scope.kind && scope.kind !== 'primary')) ? null : agentSession(headers);
+      if (scope?.kind === 'unknown') return await opts.askForTier(history, null, sensitivity, 0);
       if (!convo) return await opts.askForTier(history, session, sensitivity);
-      const digest = createHmac('sha256', SALT).update(JSON.stringify(history)).digest('hex');
       const previous = holds.get(convo);
-      const before = previous && previous.expires > Date.now() ? (previous.digest === digest ? previous.before : previous.after) : 0;
+      const before = previous && previous.expires > Date.now() ? previous.remaining : 0;
       const answer = await opts.askForTier(history, session, sensitivity, before);
       if (answer.heldRequests !== undefined) {
-        remember(holds, convo, {digest, before, after: answer.heldRequests, expires: Date.now() + 3_600_000});
+        remember(holds, convo, { remaining: answer.heldRequests, expires: Date.now() + ROUTING_MEMORY_MS });
       }
       return answer;
     } catch (err) {
+      if (err instanceof CliError && err.code === 'routing_blocked') throw err;
       const noTier = noTierFrom(err);
       const pauseMs = err instanceof TierCallRefused && err.retryAfterMs !== null && err.retryAfterMs > 0 ? err.retryAfterMs : TIER_CALL_PAUSE_MS;
       tierCallsPaused = { until: Date.now() + pauseMs, noTier };
@@ -171,16 +175,49 @@ export function phantomPicker(opts: {
     }
   }
 
-  return async (headers, messages) => {
-    const convo = conversationId(headers, messages);
+  async function decide(headers: Headers, messages: unknown, convo: string | null, scope?: RoutingScope, step?: string, fixedPick?: TierPick) {
     const hasImages = taskHasImages(messages);
-    let pick = await firstPick(headers, messages, convo);
-    if (opts.imageReaders && hasImages) pick = pickForImages(pick, await opts.imageReaders());
+    let pick = fixedPick ?? await firstPick(headers, messages, convo, scope);
+    const carryHold = pick.heldRequests !== undefined;
+    if (hasImages && scope?.retryTier) {
+      const readers = await opts.imageReaders?.();
+      if (readers?.[scope.retryTier] !== true) throw new CliError('The chosen retry model needs confirmed image support.', 'routing_blocked');
+    } else if (opts.imageReaders && hasImages) pick = pickForImages(pick, await opts.imageReaders());
     const onFrontier = convo !== null && lastTier.get(convo) === 'frontier';
     const waitsOnSize = pick.tier === 'frontier' && !onFrontier && !MOVES_UP_AT_ANY_SIZE.has(pick.reason);
     if (waitsOnSize && conversationTokens(messages) > maxMoveUpTokens) pick = { tier: 'standard', reason: 'too-large' };
+    if (scope?.retryTier && pick.tier !== scope.retryTier) throw new CliError('The conversation is too long to move to the requested retry tier.', 'routing_blocked');
     if (convo) remember(lastTier, convo, pick.tier);
+    if (step && carryHold) remember(completed, step, { pick, expires: Date.now() + ROUTING_MEMORY_MS });
     return pick;
+  }
+
+  const pending = new Map<string, Promise<TierPick>>();
+  const tails = new Map<string, Promise<TierPick>>();
+  return (headers, messages, scope) => {
+    const convo = conversationId(headers, messages, scope?.worker, scope?.kind);
+    const helper = scope ? scope.worker === 'Helpers' || (scope.worker !== 'Main' && !scope.independent) : isHelperAgent(headers);
+    if (helper || scope?.kind === 'title') {
+      return decide(headers, messages, convo, scope, undefined, { tier: 'standard', reason: 'helper' });
+    }
+    if (scope?.retryTier && scope.worker === 'Main' && scope.kind === 'primary') {
+      return decide(headers, messages, convo, scope, undefined, { tier: scope.retryTier, reason: 'retry-choice' });
+    }
+    if (!convo) return decide(headers, messages, convo, scope);
+    const step = convo + createHmac('sha256', SALT).update(JSON.stringify(messages)).digest('hex');
+    const alreadyCompleted = completed.get(step);
+    if (alreadyCompleted && alreadyCompleted.expires > Date.now()) return Promise.resolve(alreadyCompleted.pick);
+    const alreadyPending = pending.get(step);
+    if (alreadyPending) return alreadyPending;
+    const previous = tails.get(convo);
+    const start = () => decide(headers, messages, convo, scope, step);
+    const result = (previous ? previous.then(start, start) : start()).finally(() => {
+      pending.delete(step);
+      if (tails.get(convo) === result) tails.delete(convo);
+    });
+    pending.set(step, result);
+    tails.set(convo, result);
+    return result;
   };
 }
 
@@ -226,7 +263,8 @@ const SALT = randomBytes(32);
 
 type Message = { role?: unknown; content?: unknown };
 
-export function conversationId(headers: Headers, messages: unknown): string | null {
+export function conversationId(headers: Headers, messages: unknown, worker: WorkerName = 'Main', kind: RequestKind = 'primary'): string | null {
+  if (worker === 'Helpers' || kind === 'unknown') return null;
   if (!Array.isArray(messages)) return null;
   const all = messages as Message[];
   const isSystem = (m: Message) => m?.role === 'system' || m?.role === 'developer';
@@ -235,9 +273,11 @@ export function conversationId(headers: Headers, messages: unknown): string | nu
   const list = all.filter((m) => !isSystem(m));
   const lastUserIndex = list.findLastIndex((m) => m?.role === 'user');
   if (lastUserIndex === -1) return null;
-  const session = agentSession(headers);
-  const scope = session ? ['session-task', session.slice(0, 200)] : ['prompt-task', JSON.stringify(system)];
+  const codexAuxiliary = kind !== 'primary' && headers.has('x-codex-turn-metadata');
+  const session = codexAuxiliary ? headers.get('thread-id') : agentSession(headers);
+  const scope = worker !== 'Main' ? ['worker-task', worker] : session ? ['session-task', session.slice(0, 200)] : ['prompt-task', JSON.stringify(system)];
   const h = createHmac('sha256', SALT);
+  if (kind !== 'primary') h.update(kind).update('\0');
   for (const part of [...scope, JSON.stringify(list.slice(0, lastUserIndex + 1))]) h.update(part).update('\0');
   return 'c:' + h.digest('hex');
 }

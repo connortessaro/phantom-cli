@@ -45,6 +45,22 @@ async function alive(pid: number): Promise<boolean> {
 describe('agents/opencode-check: waiting for OpenCode', () => {
   afterEach(() => cleanDirs());
 
+  it('honors the task cancellation signal during session lookup and kills the helper', async () => {
+    const fake = fakeOpenCode(true);
+    const controller = new AbortController();
+    const pidFile = path.join(fake.env.PATH.split(':')[0], 'helper.pid');
+    const check = openCodeRoutingProblem(fake.env, ['run','--session','ses_example'], process.cwd(), 4000, undefined, controller.signal);
+    for (let i = 0; i < 100 && !existsSync(pidFile); i++) await new Promise(r => setTimeout(r, 20));
+    expect(existsSync(pidFile)).toBe(true);
+    const start = Date.now();
+    controller.abort();
+    await expect(check).rejects.toMatchObject({ name:'AbortError' });
+    expect(Date.now() - start).toBeLessThan(2000);
+    expect(await alive(fake.helperPid())).toBe(false);
+    await expect(openCodeRoutingProblem(fake.env, ['run'], process.cwd(), 4000, undefined, controller.signal))
+      .rejects.toMatchObject({ name:'AbortError' });
+  }, 10000);
+
   it('OpenCode and a helper it started both hang: phantom stops at its time limit and stops the helper too', async () => {
     const fake = fakeOpenCode(true);
     const started = Date.now();

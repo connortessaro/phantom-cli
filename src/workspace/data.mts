@@ -1,3 +1,8 @@
+import path from 'node:path';
+import { projectRouting, projectRoot } from '../bridge/project.mts';
+import { recommendedConfig } from '../bridge/recommend.mts';
+import { folderConnections } from '../bridge/connection.mts';
+import { label, localActivity, type Activity } from '../bridge/live.mts';
 import type { Env } from '../core/state.mts';
 import { keychainOn } from '../core/secrets.mts';
 import { AGENTS, ROUTES_HERE, onPath, type Agent } from '../agents/command.mts';
@@ -5,7 +10,7 @@ import { agentsLookedUp } from '../agents/found.mts';
 import { readLastAgentRun } from '../agents/last-run.mts';
 import { findModel, loadCatalog, type Catalog } from '../catalog/catalog.mts';
 import { providerHost, howToConnect, modelProblem, CHATGPT_PLAN, BUILT_IN_NAMES } from '../local/accounts.mts';
-import { NOTHING_SAVED, TIER_NAME, formatTarget, parseTarget, type LocalSettings, type Tier } from '../local/config.mts';
+import { NOTHING_SAVED, TIER_NAME, formatTarget, parseTarget, type LocalSettings, type Sensitivity, type Tier } from '../local/config.mts';
 import { listModels } from '../local/models.mts';
 import { readRequests, summarize, type Report } from '../local/report.mts';
 import type { RequestRecord } from '../local/request-log.mts';
@@ -32,10 +37,12 @@ export const TIER_ROWS = ['standard', 'frontier', 'sensitivity', 'improve-ai-mod
 export type TierRow = (typeof TIER_ROWS)[number];
 export const CHECKBOX_ROW = 'improve-ai-model';
 
+export const FRONTIER_USE: Record<Sensitivity, string> = { balanced: 'Balanced', conservative: 'More', strict: 'Most' };
+
 export const TIER_ROW_NAMES: Record<TierRow, string> = {
   standard: 'Standard',
   frontier: 'Frontier',
-  sensitivity: 'Sensitivity',
+  sensitivity: 'Frontier use',
   'improve-ai-model': 'Improve AI model',
 };
 
@@ -51,10 +58,28 @@ export type ConnectableProvider = {
   host: string | null;
 };
 
+export type WorkspaceActivity = Activity & ReturnType<typeof folderConnections> & { approvalsUnavailable: boolean };
+
+export function readWorkspaceActivity(env: Env): WorkspaceActivity {
+  const activity = localActivity(env);
+  try {
+    return { ...activity, ...folderConnections(env), approvalsUnavailable: false };
+  } catch {
+    return { ...activity, enabledHere: [], approvedHere: [], needsReview: [], projectName: label(path.basename(process.cwd())), projectKey: '', approvalsUnavailable: true };
+  }
+}
+
 export type WorkspaceData = {
+  live: WorkspaceActivity;
   saved: Record<TierRow, string>;
   localLog: boolean;
   configured: boolean;
+  recommended: boolean;
+  routing: Record<TierRow, string>;
+  projectProblem: string | null;
+  projectOverrides: boolean;
+  modelPins: Partial<Record<Tier, string>>;
+  retiredProvider: boolean;
   problem: string | null;
   keychain: boolean;
   providers: Provider[];
@@ -176,33 +201,61 @@ function formatAge(ms: number): string {
   return `${Math.floor(h / 24)}d ago`;
 }
 
-export function readWorkspace(env: Env, installed: (bin: string) => boolean = onPath, now = Date.now()): WorkspaceData {
-  const settings = readSettings(env, now);
-  const config = settings.saved ?? NOTHING_SAVED;
-  const records = settings.problem || !config.log ? [] : readRequests(env);
+export function usageFor(records: RequestRecord[], now: number) {
   const report = (days: UsageDays) => summarize(records, new Date(now - Number(days) * DAY));
-  const last = readLastAgentRun(env);
-  const lastRun = last && now >= last.startedAt.getTime() ? { agent: last.agent, ago: formatAge(now - last.startedAt.getTime()) } : null;
   return {
-    saved: savedRows(config),
-    localLog: config.log,
-    configured: settings.config !== null,
-    problem: settings.problem,
-    keychain: keychainOn(env),
-    providers: settings.providers,
-    connectable: connectableProviders(env, settings.providers),
-    figures: homeFigures(config, settings.providers, records, now),
     charts: {
       '1': hourlyRequests(records, now),
       '7': dailyRequests(records, 7, now),
       '30': dailyRequests(records, 30, now),
     },
+    usage: { '1': report('1'), '7': report('7'), '30': report('30') },
+  };
+}
+
+export function readWorkspace(env: Env, installed: (bin: string) => boolean = onPath, now = Date.now()): WorkspaceData {
+  const settings = readSettings(env, now);
+  const config = settings.saved ?? NOTHING_SAVED;
+  const recommendation = recommendedConfig(env, settings);
+  const base = settings.config ?? recommendation;
+  let effective = base;
+  let modelPins: WorkspaceData['modelPins'] = {};
+  let projectProblem: string | null = null;
+  try {
+    if (base) ({ config: effective, pins: modelPins } = projectRouting(env, projectRoot(env), base));
+  } catch (err) {
+    projectProblem = (err as Error).message;
+  }
+  const routing = savedRows(effective ?? config);
+  const defaults = savedRows(base ?? config);
+  if (recommendation && (routing.standard !== defaults.standard || routing.frontier !== defaults.frontier)) {
+    projectProblem = 'Choose default models in Settings before applying project overrides.';
+  }
+  const records = settings.problem || !config.log ? [] : readRequests(env);
+  const last = readLastAgentRun(env);
+  const lastRun = last && now >= last.startedAt.getTime() ? { agent: last.agent, ago: formatAge(now - last.startedAt.getTime()) } : null;
+  return {
+    live: readWorkspaceActivity(env),
+    saved: savedRows(config),
+    localLog: config.log,
+    configured: settings.config !== null,
+    recommended: Boolean(recommendation),
+    routing,
+    projectProblem,
+    modelPins,
+    projectOverrides: TIER_ROWS.some((row) => routing[row] !== defaults[row]),
+    problem: settings.problem,
+    keychain: keychainOn(env),
+    providers: settings.providers.filter((provider) => provider.kind !== 'phantom'),
+    retiredProvider: [routing.standard, routing.frontier].some((target) => providerOfTarget(target, settings.providers)?.kind === 'phantom'),
+    connectable: connectableProviders(env, settings.providers),
+    figures: homeFigures(effective ?? config, settings.providers, records, now),
+    ...usageFor(records, now),
     agents: [
       ...ROUTES_HERE.map((agent): AgentRow => ({ agent, name: AGENTS[agent].name, installed: installed(AGENTS[agent].bin), routesHere: settings.config !== null, starts: true })),
       ...agentsLookedUp(installed).found.map((agent): AgentRow => ({ agent: agent.id, name: agent.name, installed: true, routesHere: false, starts: false })),
     ],
     lastRun,
-    usage: { '1': report('1'), '7': report('7'), '30': report('30') },
     improveAiModelAsk: improveAiModelAsk(tracesFolder(env)),
     doNotTrack: doNotTrack(env),
   };

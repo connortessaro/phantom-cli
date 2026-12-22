@@ -1,11 +1,15 @@
 import { useEffect, useRef, useState, type ReactElement, type ReactNode } from 'react';
 import { render, useApp, useInput, usePaste, useStdout, type Key } from 'ink';
+import { approveConnection, reviewConnection } from '../bridge/connection.mts';
 import { refreshCatalogInBackground } from '../catalog/catalog.mts';
 import type { RunCommand } from '../core/helpers.mts';
 import type { Env } from '../core/state.mts';
 import { colorOn } from '../core/style.mts';
 import { onPath, type Agent } from '../agents/command.mts';
-import { loadModelOptions, readWorkspace } from './data.mts';
+import { statSync } from 'node:fs';
+import { readRequests } from '../local/report.mts';
+import { requestLogPaths } from '../local/request-log.mts';
+import { usageFor, loadModelOptions, readWorkspace, readWorkspaceActivity } from './data.mts';
 import { Box, ColorsOn, Text } from './colors.tsx';
 import { KeyLine, Notice, TabBar } from './parts.tsx';
 import { MIN_COLUMNS, MIN_ROWS, contentTopPadding, tooSmall, type Size } from './layout.mts';
@@ -24,16 +28,19 @@ export function ResultBox({ result }: { result: CommandResult }) {
 }
 
 const SHORTCUTS: readonly (readonly [keys: string, what: string])[] = [
-  ['tab  shift+tab', 'Next and previous tab: Agent, Providers, Settings, Report. ← → switch tabs too, except where they choose an option.'],
-  ['← →', 'Choose the Report range or a button when one is highlighted.'],
+  ['tab  shift+tab', 'Next and previous tab. ← → switch tabs too, except where they choose an option.'],
+  ['← →', 'Choose the history range or a button when one is highlighted.'],
   ['↑ ↓', 'Move up and down within a tab, a list or a picker.'],
-  ['↵  space', 'Open a picker, start an agent, press a button, or change the highlighted setting. ↵ or space cycles Sensitivity.'],
-  ['1-4', 'Start that coding agent from the Agent tab.'],
+  ['↵  space', 'Review or start an agent, open a picker, or press a button.'],
+  ['s  h', 'Inspect live sessions. On Sessions, h opens history.'],
+  ['o  p', 'On Home, turn routing on or off, or pause and resume for all projects.'],
+  ['d', 'On Home, review a one-time launch without PHANTOM.'],
+  ['1-4', 'Choose an agent on Home.'],
   ['/  a', 'Filter providers. Add a provider.'],
   ['c  k  x', 'On Providers: connect with a key or sign in, use a Keychain item, remove a saved key (it asks first).'],
   ['m', 'Choose models for a provider.'],
   ['ctrl+k', 'While typing a key: switch between pasting a key and naming a Keychain item.'],
-  ['esc  r  q', 'Esc closes this help, or goes back to Agent. With help closed, r reloads and q quits.'],
+  ['esc  r  q', 'Esc closes this help, or goes back to Home. With help closed, r reloads and q quits.'],
 ];
 
 const SHORTCUT_KEY_COLUMN = 16;
@@ -101,7 +108,7 @@ export async function captureCommand(
   return { argv, code, output };
 }
 
-export type WorkspaceEnd = { type: 'exit'; code: number } | { type: 'agent'; agent: Agent };
+export type WorkspaceEnd = { type: 'exit'; code: number } | { type: 'agent'; agent: Agent; direct?: boolean };
 
 export function keyPress(input: string, key: Key): KeyPress | null {
   if (input === '\x03' || (key.ctrl && input === 'c')) return { key: 'ctrl-c' };
@@ -119,18 +126,26 @@ export function keyPress(input: string, key: Key): KeyPress | null {
   return { text: input };
 }
 
-type WorkspaceProps = { env: Env; runCommand: RunCommand; installed?: (bin: string) => boolean; initialTab?: Tab; onEnd: (end: WorkspaceEnd) => void };
+type WorkspaceProps = { env: Env; runCommand: RunCommand; installed?: (bin: string) => boolean; initialTab?: Tab; initialAgent?: Agent; onEnd: (end: WorkspaceEnd) => void };
 
 export function sizeOf(stdout: NodeJS.WritableStream): Size {
   const tty = stdout as Partial<NodeJS.WriteStream>;
   return { columns: tty.columns || 80, rows: tty.rows || 24 };
 }
 
-export function Workspace({ env, runCommand, installed = onPath, initialTab = 'agent', onEnd }: WorkspaceProps) {
-  const { exit, suspendTerminal } = useApp();
+export function Workspace({ env, runCommand, installed = onPath, initialTab = 'agent', initialAgent, onEnd }: WorkspaceProps) {
+  const { exit } = useApp();
   const { stdout } = useStdout();
   const read = () => readWorkspace(env, installed);
-  const [state, setState] = useState<WorkspaceState>(() => startState(read(), sizeOf(stdout), initialTab));
+  const [state, setState] = useState<WorkspaceState>(() => {
+    const initial = startState(read(), sizeOf(stdout), initialTab);
+    if (!initialAgent || initial.tab !== 'agent') return initial;
+    const selected = { ...initial, preferredAgent: initialAgent, focus: { at: 'agent' as const, agent: initialAgent } };
+    const next = step(selected, { key: 'enter' });
+    if (next.effect.type !== 'review-connection') return next.state;
+    const review = reviewConnection(env, initialAgent, true);
+    return { ...selected, focus: { at: 'review-connection', review, highlighted: 'cancel' } };
+  });
   const latest = useRef(state);
   const oauthAbort = useRef<AbortController | null>(null);
   const update = (change: (s: WorkspaceState) => WorkspaceState) => {
@@ -145,6 +160,34 @@ export function Workspace({ env, runCommand, installed = onPath, initialTab = 'a
     stdout.on('resize', onResize);
     return () => void stdout.off('resize', onResize);
   }, [stdout]);
+
+  const visibleTab = state.tab;
+  useEffect(() => {
+    if (visibleTab !== 'agent' && visibleTab !== 'report') return;
+    let previousLog: string | undefined;
+    const refresh = () => {
+      const live = readWorkspaceActivity(env);
+      update((s) => {
+        const data = { ...s.data, live };
+        if (visibleTab === 'report' && data.localLog && !data.problem) {
+          try {
+            const info = statSync(requestLogPaths(env).current, { throwIfNoEntry: false });
+            const stamp = [info?.mtimeMs, info?.size, Math.floor(Date.now() / 60000)].join('/');
+            if (previousLog !== stamp) {
+              Object.assign(data, usageFor(readRequests(env), Date.now()));
+              previousLog = stamp;
+            }
+          } catch {
+            previousLog = undefined;
+          }
+        }
+        return withData(s, data);
+      });
+    };
+    refresh();
+    const timer = setInterval(refresh, 1000);
+    return () => clearInterval(timer);
+  }, [env, visibleTab]);
 
   const finish = (result: CommandResult) => update((s) => commandDone(s, read(), result));
 
@@ -182,22 +225,23 @@ export function Workspace({ env, runCommand, installed = onPath, initialTab = 'a
         oauthAbort.current?.abort();
         oauthAbort.current = null;
         return update((s) => oauthCancelled(s));
-      case 'hand-back': {
-        let code = 1;
-        await suspendTerminal(async () => {
-          code = await runCommand(effect.argv);
-        });
-        return finish({ argv: effect.argv, code, output: '' });
+      case 'review-connection': {
+        const review = reviewConnection(env, effect.agent, true);
+        return update((s) => s.tab === 'agent' ? { ...s, focus: { at: 'review-connection', review, highlighted: 'cancel' } } : s);
       }
+      case 'approve-and-start':
+        approveConnection(env, effect.review);
+        onEnd({ type: 'agent', agent: effect.review.agent });
+        return exit();
+      case 'start-folder-agent':
+        onEnd({ type: 'agent', agent: effect.agent, ...(effect.direct && { direct: true }) });
+        return exit();
       case 'load-models': {
         const models = await loadModelOptions(env, latest.current.data.providers);
         return update((s) => withModels(s, models));
       }
       case 'reload':
         return update((s) => withData(s, read()));
-      case 'start-agent':
-        onEnd({ type: 'agent', agent: effect.agent });
-        return exit();
       case 'exit':
         onEnd({ type: 'exit', code: effect.code });
         return exit();
@@ -257,8 +301,9 @@ export async function openFullScreen(draw: (onEnd: (end: WorkspaceEnd) => void) 
   }
   const ended = end as WorkspaceEnd;
   if (ended.type === 'exit') return ended;
-  return { ...ended, code: await runCommand([ended.agent]) };
+  const argv = ['shell', ended.agent, ended.direct ? '--direct' : '--require-connection', '--'];
+  return { ...ended, code: await runCommand(argv) };
 }
 
-export const openWorkspace = (env: Env, runCommand: RunCommand, initialTab: Tab = 'agent') =>
-  openFullScreen((onEnd) => <Workspace env={env} runCommand={runCommand} initialTab={initialTab} onEnd={onEnd} />, runCommand);
+export const openWorkspace = (env: Env, runCommand: RunCommand, initialTab: Tab = 'agent', initialAgent?: Agent) =>
+  openFullScreen((onEnd) => <Workspace env={env} runCommand={runCommand} initialTab={initialTab} initialAgent={initialAgent} onEnd={onEnd} />, runCommand);

@@ -1,3 +1,6 @@
+import type { Agent } from '../agents/command.mts';
+import { folderConnections } from '../bridge/connection.mts';
+import { startMenu } from '../bridge/menu.mts';
 import { VERSION } from '../core/version.mts';
 import { nodeTrustWarning } from '../core/node-trust.mts';
 import { die } from '../core/errors.mts';
@@ -69,7 +72,8 @@ export async function run(
     }
     const counted = countRun('picker');
     try {
-      return (await openWorkspace(env, runCommand, 'agent')).code;
+      startMenu(env, io.stderr);
+      return (await openWorkspace(env, runCommand)).code;
     } catch (err) {
       return handleError(err, io.stderr, { human: io.isTTY, env });
     } finally {
@@ -98,9 +102,13 @@ export async function run(
         'unknown_command',
       );
     }
-    counted = countRun(command.name);
+    if (!command.skipTelemetry && !(command.name === 'status' && own.some((arg) => arg === '--local' || arg.startsWith('--local=')))) counted = countRun(command.name);
     if (command.name === 'settings' && own.length === 1 && pick) return (await openWorkspace(env, runCommand, 'settings')).code;
 
+    if (command.flags.kind === 'passed-to-agent' && pick && argv.length === 1) {
+      const agent = command.name as Agent;
+      if (!folderConnections(env).approvedHere.includes(agent)) return (await openWorkspace(env, runCommand, 'agent', agent)).code;
+    }
     const subcommand = argv[1] && !argv[1].startsWith('-') ? argv[1] : undefined;
     const restOwn = own.slice(subcommand ? 2 : 1);
     const flags = parseFlags(restOwn);

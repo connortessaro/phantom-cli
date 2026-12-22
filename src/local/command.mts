@@ -1,9 +1,12 @@
+import type { trackSession } from '../bridge/live.mts';
+import { routingBlock } from '../bridge/mode.mts';
 import { existsSync } from 'node:fs';
 import { phantomKeySource, savedPhantomKey, type PhantomKeySource } from '../agents/phantom-key.mts';
 import { loadCatalog, refreshCatalog, refreshCatalogInBackground, type Catalog } from '../catalog/catalog.mts';
 import { currentSession, readSession } from '../chatgpt/session.mts';
 import { chatgptCommand } from '../chatgpt/command.mts';
 import { CliError, die } from '../core/errors.mts';
+import { ROUTING_NOTICE } from '../core/claims.mts';
 import { apiBase } from '../core/request.mts';
 import { out, type CommandInput } from '../core/helpers.mts';
 import type { Env } from '../core/state.mts';
@@ -11,6 +14,8 @@ import { CHATGPT_PLAN, NOTICES, chatCompletionsUrl, hostOf, providerLabel, type 
 import { sessionProblem } from './chatgpt-plan.mts';
 import { SENSITIVITIES, TIERS, accountsInUse, describeTier, formatTarget, isPlanAccount, localConfigPath, readLocalConfig, readLocalSettings, writeLocalConfig, type LocalConfig, type LocalSettings, type Sensitivity, type Target } from './config.mts';
 import { MAX_MOVE_UP_TOKENS, askPhantomForTier, phantomPicker } from './decide.mts';
+import { createProjectLearning } from './learning.mts';
+import type { LearningScope } from './learning-store.mts';
 import { replay, replayText } from './replay.mts';
 import { keyRow, keyRowText, keysCommand, noKeyText, resolveKey } from './keys.mts';
 import { shown } from './redact.mts';
@@ -18,8 +23,8 @@ import { imageReaderFor, imageReadersFor, listModels, type ModelList } from './m
 import { SETTING_FLAGS, configFromFlags } from './tiers.mts';
 import { parseSince, readRequestLog, reportText, summarize } from './report.mts';
 import { requestLog, requestLogPaths, type RequestRecord } from './request-log.mts';
-import { startLocalServer } from './server.mts';
-import { doNotTrack, readSharingStartedAt, recordSharingStarted, sharedTracesCommand } from './improve-ai-model.mts';
+import { startLocalServer, type LocalServerOptions } from './server.mts';
+import { doNotTrack, sharedTracesCommand, tracePermissionForRun } from './improve-ai-model.mts';
 import { secretValuesToScrub, traceUploader, type TraceUploader } from './trace-upload.mts';
 import { traceLog, tracesFolder, tracesSize } from './traces.mts';
 
@@ -48,7 +53,7 @@ export async function reportCommand(input: CommandInput): Promise<number> {
   if (log.unreadable) input.io.stderr(`${log.unreadable} ${log.unreadable === 1 ? 'line' : 'lines'} of the request log could not be read, so the report leaves ${log.unreadable === 1 ? 'it' : 'them'} out.\n`);
   const report = summarize(log.records, since === undefined ? null : parseSince(since, new Date()));
   const improveAiModel = { on: improveAiModelOn(input.env), traces_folder: tracesFolder(input.env), ...tracesSize(input.env) };
-  out({ ...report, improve_ai_model: improveAiModel }, input.table, () => `${reportText(report)}\n${improveAiModelReportText(improveAiModel)}`, input.io.stdout);
+  out({ ...report, improve_ai_model: improveAiModel }, input.table, () => `${reportText(report)}\n${improveAiModelReportText(improveAiModel, doNotTrack(input.env))}`, input.io.stdout);
   return 0;
 }
 
@@ -81,11 +86,12 @@ export async function replayCommand(input: CommandInput): Promise<number> {
   return 0;
 }
 
-function improveAiModelReportText(t: { on: boolean | null; traces_folder: string; files: number; bytes: number }): string {
+function improveAiModelReportText(t: { on: boolean | null; traces_folder: string; files: number; bytes: number }, uploadsBlocked: boolean): string {
   const size = t.bytes < 1024 ? `${t.bytes} bytes` : t.bytes < 1024 ** 2 ? `${Math.round(t.bytes / 1024)} KB` : `${(t.bytes / 1024 ** 2).toFixed(1)} MB`;
-  const saved = t.files ? `${t.files} trace file${t.files === 1 ? '' : 's'}, ${size} in ${t.traces_folder}` : 'no traces saved';
-  const on = t.on === null ? "unknown, since local.json can't be read (phantom settings show says why)" : t.on ? 'on' : 'off';
-  return `Improve AI model (shares full prompts and answers): ${on}; ${saved}.`;
+  const saved = t.files ? `${t.files} trace file${t.files === 1 ? '' : 's'}, ${size} in ${t.traces_folder}` : 'no trace files';
+  const status = t.on === null ? 'Improve AI model status is unknown. Run phantom settings show to check local.json.'
+    : improveAiModelStatusText({ on: t.on, traces_folder: t.traces_folder, do_not_track: uploadsBlocked });
+  return `${status}\nLocal storage contains ${saved}.`;
 }
 
 type Status = ReturnType<typeof statusOf>;
@@ -123,6 +129,7 @@ function statusText(s: Status): string {
     phantomKeyText(s.phantom_key),
     `Sensitivity: ${s.sensitivity}`,
     improveAiModelStatusText(s.improve_ai_model),
+    ROUTING_NOTICE,
   ].join('\n');
 }
 
@@ -132,9 +139,11 @@ function phantomKeyText(key: Status['phantom_key']): string {
 }
 
 function improveAiModelStatusText(sharing: Status['improve_ai_model']): string {
-  if (!sharing.on) return 'Improve AI model: off (nothing is shared, and no prompts or answers are saved)';
-  if (sharing.do_not_track) return `Improve AI model: on, but DO_NOT_TRACK is set, so nothing is shared. Traces are saved in ${sharing.traces_folder}`;
-  return `Improve AI model: on, sharing each request's prompt and answer (keys and common token patterns removed) and each command's name with PHANTOM. Traces are saved in ${sharing.traces_folder}`;
+  if (!sharing.on) return 'Improve AI model is off. The CLI skips trace recording and uploads.';
+  const uploads = sharing.do_not_track
+    ? 'DO_NOT_TRACK blocks trace uploads and command telemetry.'
+    : 'The CLI filters keys and common token patterns from prompts and replies before upload. It also sends command names, CLI version and operating system.';
+  return `Improve AI model is on. ${uploads} The CLI saves local copies in ${sharing.traces_folder}.`;
 }
 
 async function modelsCommand(input: CommandInput): Promise<number> {
@@ -167,7 +176,21 @@ type Router = {
   close(): Promise<void>;
 };
 
+export type ConnectedSession = {
+  codexVersion?: string;
+  independent?: boolean;
+  adaptiveScope?: LearningScope;
+  blocked(): string | null;
+  project: string;
+  verify(config: LocalConfig, catalog: Catalog): LocalConfig;
+};
+
 export async function startRouter(opts: {
+  agent?: LocalServerOptions['agent'];
+  task?: LocalServerOptions['task'];
+  connected?: ConnectedSession;
+  opencode?: LocalServerOptions['opencode'];
+  activity?: ReturnType<typeof trackSession>;
   env: Env;
   token: string;
   notify: (line: string) => void;
@@ -176,9 +199,11 @@ export async function startRouter(opts: {
   onRequest?: (record: RequestRecord) => void;
 }): Promise<Router> {
   const { env, notify, warn } = opts;
-  const config = readLocalConfig(env);
+  const saved = readLocalConfig(env);
+  const catalog = loadCatalog(env);
+  const config = opts.connected?.verify(saved, catalog) ?? saved;
   const inUse = accountsInUse(config);
-  const endpoints = keyTargetEndpoints(env, config, loadCatalog(env), notify);
+  const endpoints = keyTargetEndpoints(env, config, catalog, notify);
   const keys: Record<string, string> = {};
   const missing: string[] = [];
   for (const name of inUse) {
@@ -208,12 +233,16 @@ export async function startRouter(opts: {
     return lines;
   };
   const phantomKey = phantomKeySource(env);
-  const askForTier = askPhantomForTier(phantomKey, apiBase(env.PHANTOM_BASE_URL));
+  const blocked = () => opts.connected?.blocked() ?? routingBlock(env);
+  const askForTier = askPhantomForTier(phantomKey, apiBase(env.PHANTOM_BASE_URL), blocked);
   const readImages = imageReaderFor(config.accounts, env);
+  const learning = opts.connected?.adaptiveScope && config.log && config.sensitivity === 'balanced' && env.PHANTOM_LEARNING !== '0'
+    ? createProjectLearning(env, opts.connected.adaptiveScope, warnSave) : undefined;
   const requests = config.log ? requestLog({ env, warn: warnSave }) : null;
   const uploader = sharingUploader(env, config, { phantomKey, accountKeys: keys, relayToken: opts.token, notify, warn: opts.warnAfterRun });
-  const traces = config.improveAiModel ? traceLog({ env, warn: warnSave, onWritten: uploader?.add }) : null;
-  const record = (r: RequestRecord) => {
+  const traces = config.improveAiModel
+    ? traceLog({ env, warn: warnSave, onWritten: uploader?.add, canSave: tracePermissionForRun(env) }) : null;
+  const record: NonNullable<LocalServerOptions['record']> = (r) => {
     requests?.write(r);
     opts.onRequest?.(r);
   };
@@ -221,6 +250,17 @@ export async function startRouter(opts: {
   let server;
   try {
     server = await startLocalServer({
+      agent: opts.agent,
+      task: opts.task,
+      connected: Boolean(opts.connected),
+      codexVersion: opts.connected?.codexVersion,
+      opencode: opts.opencode,
+      independent: opts.connected?.independent,
+      begin: opts.activity?.begin,
+      learning,
+      blocked,
+      pendingChanged: opts.activity?.pending,
+      policyDenied: opts.activity?.deny,
       config,
       keys,
       endpoints,
@@ -246,6 +286,7 @@ export async function startRouter(opts: {
     close: async () => {
       stopCatalogRefresh();
       await server.close();
+      learning?.save();
       await requests?.idle();
       await traces?.idle();
       await uploader?.close();
@@ -256,10 +297,9 @@ export async function startRouter(opts: {
 function sharingUploader(env: Env, config: LocalConfig, opts: { phantomKey: PhantomKeySource; accountKeys: Record<string, string>; relayToken: string; notify: (line: string) => void; warn: (line: string) => void }): TraceUploader | null {
   if (!config.improveAiModel) return null;
   if (doNotTrack(env)) {
-    opts.notify('DO_NOT_TRACK is set, so Improve AI model shares nothing this run. Traces are still saved on this computer.');
+    opts.notify(`DO_NOT_TRACK blocks trace uploads and command telemetry. The CLI still saves local traces. ${ROUTING_NOTICE}`);
     return null;
   }
-  if (readSharingStartedAt(env) === null) recordSharingStarted(env);
   return traceUploader({
     env,
     phantomKey: opts.phantomKey,

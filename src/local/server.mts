@@ -1,7 +1,10 @@
+import { classifierHistory, editHeader } from '../agents/opencode-edits.mts';
+import { typeCheckHistory } from '../agents/type-checks.mts';
 import { randomBytes } from 'node:crypto';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { applyEdits, modify } from 'jsonc-parser';
+import { CliError } from '../core/errors.mts';
 import { VERSION } from '../core/version.mts';
 import { OVER_BODY_CAP, loopbackRefusal, readCappedBody, type LoopbackRefusal } from '../core/loopback.mts';
 import type { Session } from '../chatgpt/session.mts';
@@ -13,10 +16,14 @@ import { ANTHROPIC_MESSAGES } from './anthropic-messages.mts';
 import { RESPONSES } from './responses-api.mts';
 import { TIER_NAME, formatTarget, type LocalConfig, type Target, type Tier } from './config.mts';
 import { conversationId, signalsOf, taskHasImages, withTaskImagesAsNotes, type Picker, type ReadsImages, type TierPick } from './decide.mts';
+import { agentVersion, learningConditions, ProviderReader, profile, type Settings } from './provider-evidence.mts';
 import type { Outcome, RequestRecord } from './request-log.mts';
 import { MAX_WAIT_MS, pause, retryAfterMs } from './retry-after.mts';
 import { isUsageLimit, limitReply } from './limits.mts';
 import { KEY_FIX, keyRefusedNote, problemNotice, statusLine, type KeyRefusal } from './status-line.mts';
+import { auxiliaryKind, createWorkerResolver, openCodeCheckExit, openCodeRequestKind, requestOrigin, type RequestKind, type WorkerName } from './agent-headers.mts';
+import { shellSignal, type createProjectLearning } from './learning.mts';
+import type { trackSession } from '../bridge/live.mts';
 import type { TraceInput } from './traces.mts';
 
 export type LocalServer = {
@@ -24,12 +31,31 @@ export type LocalServer = {
   close(): Promise<void>;
 };
 
+export type ProviderDispatch = {
+  requestId: string;
+  workerId: WorkerName;
+  kind?: RequestKind;
+  shellExit?: ReturnType<typeof openCodeCheckExit>;
+};
+
 export type LocalServerOptions = {
+  agent?: Settings['agent'];
+  task?: import('../agents/task.mts').TaskSession;
+  connected?: boolean;
+  independent?: boolean;
+  opencode?: 'default' | 'edit-signals';
+  codexVersion?: string;
+  begin?: ReturnType<typeof trackSession>['begin'];
+  learning?: ReturnType<typeof createProjectLearning>;
+  blocked?: () => string | null;
+  pendingChanged?: (count: number) => void;
+  policyDenied?: (message: string) => void;
   config: LocalConfig;
   keys: Record<string, string>;
   endpoints: Record<string, string>;
+  fetchChatCompletions?: (url: string, init: RequestInit, dispatch: ProviderDispatch) => Promise<Response>;
   picker: Picker;
-  record?: (record: RequestRecord) => void;
+  record?: (record: RequestRecord, actualTier: Tier) => void;
   warn: (line: string) => void;
   takeSaveProblems?: () => string[];
   targetReadsImages?: (target: Target) => Promise<ReadsImages>;
@@ -41,7 +67,7 @@ export type LocalServerOptions = {
 
 type Attempt =
   | { kind: 'pipe' | 'plan'; answer: Response }
-  | { kind: 'reply'; status: number; body: string; headers?: Record<string, string>; retry?: true; outcome: Outcome; logStatus: number | null; code?: string; tokens?: RequestRecord['tokens']; advice?: string };
+  | { kind: 'reply'; status: number; body: string; headers?: Record<string, string>; retry?: true; outcome: Outcome; logStatus: number | null; code?: string; tokens?: RequestRecord['tokens']; advice?: string; evidence?: ProviderReader };
 
 export const LOCAL_MODEL = 'phantom';
 
@@ -50,50 +76,6 @@ const HOP_BACK = new Set(['connection', 'keep-alive', 'transfer-encoding', 'cont
 
 function withModel(raw: string, model: string): string {
   return applyEdits(raw, modify(raw, ['model'], model, { formattingOptions: { insertSpaces: true, tabSize: 2 } }));
-}
-
-class UsageReader {
-  private pending = '';
-  private whole: string[] = [];
-  private wholeSize = 0;
-  usage: { in: number; out: number } | null = null;
-  sawDone = false;
-
-  private readonly stream: boolean;
-
-  constructor(stream: boolean) {
-    this.stream = stream;
-  }
-
-  feed(text: string): void {
-    if (!this.stream) {
-      if (this.wholeSize < 4_000_000) this.whole.push(text);
-      this.wholeSize += text.length;
-      return;
-    }
-    const lines = (this.pending + text).split('\n');
-    this.pending = lines.pop() ?? '';
-    for (const line of lines) this.read(line.replace(/^data:\s*/, ''));
-  }
-
-  done(): void {
-    if (this.stream) this.read(this.pending.replace(/^data:\s*/, ''));
-    else if (this.wholeSize < 4_000_000) this.read(this.whole.join(''));
-    this.pending = '';
-    this.whole = [];
-  }
-
-  private read(json: string): void {
-    if (json.trim() === '[DONE]') this.sawDone = true;
-    if (!json.includes('"usage"')) return;
-    try {
-      const usage = (JSON.parse(json) as { usage?: { prompt_tokens?: unknown; completion_tokens?: unknown } }).usage;
-      if (typeof usage?.prompt_tokens === 'number' && typeof usage.completion_tokens === 'number') {
-        this.usage = { in: usage.prompt_tokens, out: usage.completion_tokens };
-      }
-    } catch {
-    }
-  }
 }
 
 function sendJson(res: ServerResponse, status: number, body: unknown, headers: Record<string, string> = {}) {
@@ -150,9 +132,11 @@ function networkCodeOf(err: unknown): string | undefined {
   return typeof code === 'string' && /^[A-Z][A-Z0-9_]*$/.test(code) ? code : undefined;
 }
 
-type Ended = { status: number | null; outcome: Outcome; firstByte: number | null; tokens: RequestRecord['tokens']; code?: string };
+type Ended = { status: number | null; outcome: Outcome; firstByte: number | null; tokens: RequestRecord['tokens']; code?: string; evidence?: ProviderReader };
 
 type RelayContext = {
+  elapsed: () => number;
+  capped: boolean;
   res: ServerResponse;
   target: Target;
   signal: AbortSignal;
@@ -173,7 +157,7 @@ function relayReply(ctx: RelayContext, attempt: Extract<Attempt, { kind: 'reply'
   ctx.res.writeHead(attempt.status, { 'content-type': 'application/json', ...attempt.headers, ...ctx.headersFor(attempt.status, attempt.outcome, attempt.advice, attempt.code) });
   ctx.res.end(attempt.body);
   ctx.keep(attempt.body);
-  ctx.finish({ status: attempt.logStatus, outcome: attempt.outcome, firstByte: attempt.logStatus === null ? null : ctx.firstByte, tokens: attempt.tokens ?? null, code: attempt.code });
+  ctx.finish({ status: attempt.logStatus, outcome: attempt.outcome, firstByte: attempt.logStatus === null ? null : ctx.firstByte, tokens: attempt.tokens ?? null, code: attempt.code, evidence: attempt.evidence });
 }
 
 async function relayTranslated(ctx: RelayContext, attempt: Attempt, format: AgentFormat, writer: AgentRequest['writer']): Promise<void> {
@@ -189,12 +173,14 @@ async function relayTranslated(ctx: RelayContext, attempt: Attempt, format: Agen
   }
   if (writer.stream) res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache', ...ctx.headersFor(200) });
   ctx.received.sse = true;
+  const evidence = new ProviderReader(attempt.kind === 'plan' || Boolean(attempt.answer.headers.get('content-type')?.includes('event-stream')), ctx.elapsed);
   const onChunk = (chunk: ChatChunk) => {
     ctx.keep(`data: ${JSON.stringify(chunk)}\n\n`);
     const text = writer.write(chunk);
     if (writer.stream && text) res.write(text);
   };
-  const read = attempt.kind === 'plan' ? await readPlan(attempt.answer, target.model, onChunk) : { ...(await readChatAnswer(attempt.answer, onChunk)), code: undefined };
+  const read = attempt.kind === 'plan' ? await observePlan(attempt.answer, target.model, evidence, onChunk)
+    : { ...(await readChatAnswer(attempt.answer, onChunk, evidence)), code: undefined };
   const outcome: Outcome = ctx.signal.aborted ? 'client-closed' : read.done ? 'ok' : 'stream-failed';
   const stopped = `Account "${shown(target.account)}" stopped before it finished the answer${read.code ? ` (${read.code})` : ''}.`;
   if (outcome === 'ok') {
@@ -208,7 +194,7 @@ async function relayTranslated(ctx: RelayContext, attempt: Attempt, format: Agen
     res.writeHead(502, { 'content-type': 'application/json', ...ctx.headersFor(502, outcome, undefined, read.code) });
     res.end(format.error(502, JSON.stringify(errorBody('upstream_failed', stopped))));
   }
-  ctx.finish({ status: attempt.answer.status, outcome, firstByte: ctx.firstByte, tokens: read.tokens, code: read.code });
+  ctx.finish({ status: attempt.answer.status, outcome, firstByte: ctx.firstByte, tokens: read.tokens, code: read.code, evidence });
 }
 
 async function relayAnswer(ctx: RelayContext, answer: Response): Promise<void> {
@@ -219,7 +205,7 @@ async function relayAnswer(ctx: RelayContext, answer: Response): Promise<void> {
   });
   res.writeHead(answer.status, { ...back, ...ctx.headersFor(answer.status) });
   ctx.received.sse = (answer.headers.get('content-type') ?? '').includes('event-stream');
-  const usage = new UsageReader(ctx.received.sse);
+  const usage = new ProviderReader(ctx.received.sse, ctx.elapsed);
   const decoder = new TextDecoder();
   let broke = false;
   try {
@@ -239,14 +225,25 @@ async function relayAnswer(ctx: RelayContext, answer: Response): Promise<void> {
   if (outcome === 'stream-failed') res.destroy();
   else res.end();
   usage.done();
-  ctx.finish({ status: answer.status, outcome, firstByte: ctx.firstByte, tokens: usage.usage });
+  const reliable = !usage.inconsistent && (!ctx.capped || (!usage.unpricedService && !usage.incomplete && (!ctx.received.sse || usage.sawDone)));
+  ctx.finish({ status: answer.status, outcome, firstByte: ctx.firstByte, tokens: reliable ? usage.usage : null, evidence: usage });
+}
+
+async function observePlan(answer: Response, model: string, evidence: ProviderReader, onChunk: (chunk: ChatChunk) => void) {
+  const result = await readPlan(answer, model, chunk => {
+    evidence.observe(chunk, true);
+    onChunk(chunk);
+  }, model => evidence.identify(model));
+  evidence.sawDone = result.done;
+  return result;
 }
 
 async function relayPlan(ctx: RelayContext, answer: Response, wantsUsage: boolean): Promise<void> {
   const { res } = ctx;
   res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache', ...ctx.headersFor(200) });
   ctx.received.sse = true;
-  const { done, code, tokens } = await readPlan(answer, ctx.target.model, (chunk) => {
+  const evidence = new ProviderReader(true, ctx.elapsed);
+  const { done, code, tokens } = await observePlan(answer, ctx.target.model, evidence, (chunk) => {
     const event = `data: ${JSON.stringify(chunk)}\n\n`;
     if (!chunk.usage || wantsUsage) res.write(event);
     ctx.keep(event);
@@ -254,7 +251,7 @@ async function relayPlan(ctx: RelayContext, answer: Response, wantsUsage: boolea
   const outcome: Outcome = ctx.signal.aborted ? 'client-closed' : done ? 'ok' : 'stream-failed';
   if (outcome === 'ok') res.end('data: [DONE]\n\n');
   else res.destroy();
-  ctx.finish({ status: answer.status, outcome, firstByte: ctx.firstByte, tokens, code });
+  ctx.finish({ status: answer.status, outcome, firstByte: ctx.firstByte, tokens, code, evidence });
 }
 
 const wantsUsage = (options: unknown): boolean => typeof options === 'object' && options !== null && (options as { include_usage?: unknown }).include_usage === true;
@@ -262,27 +259,31 @@ const wantsUsage = (options: unknown): boolean => typeof options === 'object' &&
 export async function startLocalServer(opts: LocalServerOptions): Promise<LocalServer> {
   const { config, keys, endpoints } = opts;
   const token = Buffer.from(opts.token);
+  const resolveWorker = createWorkerResolver(opts);
   const run = `run_${randomBytes(4).toString('hex')}`;
   let port = 0;
   const inFlight = new Set<Promise<void>>();
+  let pending = 0;
 
-  async function tryKeyAccount(target: Target, raw: string, accept: string | undefined, signal: AbortSignal): Promise<Attempt> {
+  async function tryKeyAccount(target: Target, raw: string, accept: string | undefined, signal: AbortSignal, dispatch: ProviderDispatch, cappedBody?: string): Promise<Attempt> {
     let answer: Response;
     try {
-      answer = await fetch(endpoints[formatTarget(target)], {
+      const url = endpoints[formatTarget(target)];
+      const init = {
         method: 'POST',
         headers: { 'content-type': 'application/json', accept: accept ?? 'application/json', 'user-agent': `phantom-local/${VERSION}`, authorization: `Bearer ${keys[target.account]}` },
-        body: withModel(raw, target.model),
+        body: cappedBody ?? withModel(raw, target.model),
+        ...(cappedBody && { redirect: 'error' as const }),
         signal,
-      });
+      };
+      answer = await (opts.fetchChatCompletions ? opts.fetchChatCompletions(url, init, dispatch) : fetch(url, init));
     } catch (err) {
       return unreachable(target, err);
     }
     return { kind: 'pipe', answer };
   }
 
-  async function tryPlan(target: Target, body: Record<string, unknown>, signal: AbortSignal): Promise<Attempt> {
-    const session: Session = (await opts.chatgpt?.()) ?? { kind: 'signed-out' };
+  async function tryPlan(target: Target, body: Record<string, unknown>, signal: AbortSignal, session: Session, elapsed: () => number): Promise<Attempt> {
     if (session.kind !== 'signed-in') {
       const reply = JSON.stringify(errorBody('chatgpt_not_signed_in', sessionProblem(session)));
       return { kind: 'reply', status: 503, body: reply, outcome: 'not-signed-in', logStatus: null };
@@ -299,7 +300,7 @@ export async function startLocalServer(opts: LocalServerOptions): Promise<LocalS
       return unreachable(target, err);
     }
     if (answer.ok && body.stream === true) return { kind: 'plan', answer };
-    if (answer.ok) return readWholePlan(target, answer);
+    if (answer.ok) return readWholePlan(target, answer, elapsed);
     const text = await answer.text().catch(() => '');
     const error = classifyPlanError(answer.status, text);
     const headers = Object.fromEntries(['retry-after', 'x-request-id'].flatMap((name) => (answer.headers.has(name) ? [[name, answer.headers.get(name)!]] : [])));
@@ -311,12 +312,13 @@ export async function startLocalServer(opts: LocalServerOptions): Promise<LocalS
     return { ...attempt, advice };
   }
 
-  async function readWholePlan(target: Target, answer: Response): Promise<Attempt> {
+  async function readWholePlan(target: Target, answer: Response, elapsed: () => number): Promise<Attempt> {
     const chunks: ChatChunk[] = [];
-    const { done, code, tokens } = await readPlan(answer, target.model, (chunk) => chunks.push(chunk));
-    if (done) return { kind: 'reply', status: 200, body: JSON.stringify(chunksToCompletion(chunks)), outcome: 'ok', logStatus: 200, tokens };
+    const evidence = new ProviderReader(true, elapsed);
+    const { done, code, tokens } = await observePlan(answer, target.model, evidence, (chunk) => chunks.push(chunk));
+    if (done) return { kind: 'reply', status: 200, body: JSON.stringify(chunksToCompletion(chunks)), outcome: 'ok', logStatus: 200, tokens, evidence };
     const reply = JSON.stringify(errorBody('upstream_failed', `The ChatGPT plan stopped before it finished the answer${code ? ` (${code})` : ''}.`));
-    return { kind: 'reply', status: 502, body: reply, outcome: 'stream-failed', logStatus: answer.status, tokens, ...(code && { code }) };
+    return { kind: 'reply', status: 502, body: reply, outcome: 'stream-failed', logStatus: answer.status, tokens, evidence, ...(code && { code }) };
   }
 
   function unreachable(target: Target, err: unknown): Attempt {
@@ -327,6 +329,8 @@ export async function startLocalServer(opts: LocalServerOptions): Promise<LocalS
   }
 
   async function chat(req: IncomingMessage, res: ServerResponse, format: AgentFormat | null) {
+    const round = opts.task?.recovery?.round();
+    const sameRound = () => round !== null && round === opts.task?.recovery?.round();
     const arrived = performance.now();
     const at = new Date().toISOString();
     const msSince = (start: number) => Math.round(performance.now() - start);
@@ -340,7 +344,19 @@ export async function startLocalServer(opts: LocalServerOptions): Promise<LocalS
       res.writeHead(status, { 'content-type': 'application/json' });
       res.end(format ? format.error(status, JSON.stringify(reply)) : JSON.stringify(reply));
     };
+    const refusePolicy = (code: string, message: string) => {
+      opts.policyDenied?.(message);
+      if (format !== RESPONSES) return refuse(403, code, message);
+      res.writeHead(400, { 'content-type': 'text/plain; charset=utf-8' });
+      res.end(message);
+    };
+    const block = opts.blocked?.();
+    if (block) return refusePolicy('routing_blocked', block);
+    const refuseRound = () => refusePolicy('task_round', 'This request arrived outside the active task attempt.');
+    const refuseLimit = () => refusePolicy('task_limit', 'PHANTOM reached your task limit.');
     const bytes = await readCappedBody(req);
+    if (!sameRound()) return refuseRound();
+    if (opts.task && !opts.task.mayRoute()) return refuseLimit();
     if (bytes === OVER_BODY_CAP) return refuse(413, 'request_too_large', 'phantom takes a request body of up to 32 MB.');
     let agentBody: Json;
     try {
@@ -353,9 +369,56 @@ export async function startLocalServer(opts: LocalServerOptions): Promise<LocalS
     const body: { messages?: unknown; tools?: unknown; stream?: unknown; stream_options?: unknown } = translated ? translated.chat : agentBody;
     const raw = translated ? JSON.stringify(translated.chat) : bytes.toString('utf8');
     const headers = headersOf(req);
-    const convo = conversationId(headers, body.messages);
+    const version = agentVersion(opts.agent, headers.get('user-agent'), opts.codexVersion);
+    const worker = resolveWorker(headers, version);
+    const independent = Boolean(opts.independent);
+    const openCodeKind = opts.opencode ? openCodeRequestKind(headers) : undefined;
+    const kind = openCodeKind ?? auxiliaryKind(opts.agent, worker, headers, version);
+    const origin = opts.agent || opts.opencode ? requestOrigin(worker, kind) : undefined;
+    const requestedTier = opts.task?.recovery?.requestedTier;
+    if (requestedTier && !kind) return refusePolicy('task_retry', 'PHANTOM could not identify this request during the retry.');
+    const retryTier = kind === 'primary' && worker === 'Main' ? requestedTier : undefined;
+    if (kind === 'primary' && worker === 'Main' && opts.task?.recovery &&
+        !opts.task.recovery.observe(headers.get('x-opencode-session-id'))) {
+      return refusePolicy('task_session', 'PHANTOM could not confirm the original OpenCode session.');
+    }
+    const check = kind === 'primary' ? openCodeCheckExit(headers) : undefined;
+    const convo = conversationId(headers, body.messages, worker, kind);
+    const stopped = opts.blocked?.();
+    if (stopped) return refusePolicy('routing_blocked', stopped);
+    const executionSettings = (target: Target, body: Json, model = target.model): Settings => {
+      const { provider } = config.accounts[target.account];
+      const endpoint = provider === CHATGPT_PLAN.provider ? CHATGPT_PLAN.responsesUrl : endpoints[formatTarget(target)];
+      return { agent: opts.agent, agentVersion: version, role: origin?.role, model, provider, endpoint, body };
+    };
+    const learning = (!kind || kind === 'primary') && (worker === 'Main' || (worker !== 'Helpers' && independent))
+      ? opts.learning?.observe(convo, body.messages, shellSignal(opts.agent, version, agentBody, headers, check),
+        learningConditions(executionSettings(config.tiers.standard, body)))
+      : undefined;
+    const adjustment = learning?.adjustment;
+    const sensitivity = adjustment ? 'conservative' : config.sensitivity;
+    const activity = opts.begin?.(worker, adjustment);
+    if (activity) res.once('close', () => activity.cancel());
+    const pendingChanged = opts.pendingChanged;
+    if (pendingChanged) {
+      pendingChanged(++pending);
+      res.once('close', () => pendingChanged(--pending));
+    }
     const decideStart = performance.now();
-    const pick: TierPick = await opts.picker(headers, body.messages);
+    let pick: TierPick;
+    let failedEdits = 0;
+    const history = opts.opencode === 'edit-signals' && kind === 'primary'
+      ? classifierHistory(body.messages, headers.get(editHeader), () => failedEdits++)
+      : null;
+    const types = opts.task?.contract && kind === 'primary' && Array.isArray(body.messages)
+      ? typeCheckHistory(history ?? body.messages, check) : undefined;
+    try {
+      pick = await opts.picker(headers, types?.messages ?? history ?? body.messages, { worker, independent, sensitivity, ...(kind && { kind }), ...(retryTier && { retryTier }) });
+      if (retryTier && pick.tier !== retryTier) return refusePolicy('task_retry', 'The requested retry tier is unavailable for this request.');
+    } catch (error) {
+      if (error instanceof CliError && error.code === 'routing_blocked') return refusePolicy(error.code, error.message);
+      throw error;
+    }
     const decide = msSince(decideStart);
     let tier: Tier = pick.tier;
     let target = config.tiers[tier];
@@ -377,14 +440,21 @@ export async function startLocalServer(opts: LocalServerOptions): Promise<LocalS
       if (opts.trace) received.parts.push(text);
     };
 
-    const finish = (end: Ended) => {
-      const record: RequestRecord = {
+    let dispatch: { sequence: number; started: number; decisionMs: number; model: string } | undefined;
+    let firstDispatch = true;
+    let providerStarted = arrived;
+    const elapsed = () => msSince(providerStarted);
+    let settings: Settings | undefined;
+    const prior: NonNullable<RequestRecord['priorAttempts']> = [];
+    const requestRecord = (end: Ended): RequestRecord => {
+      return {
         v: 2,
         at,
         id,
         run,
+        ...(origin && { origin }),
         phantom: VERSION,
-        sensitivity: config.sensitivity,
+        sensitivity,
         conversation: convo ? `c_${convo.slice(2, 10)}` : null,
         messages: Array.isArray(body.messages) ? body.messages.length : 0,
         stream: agentBody.stream === true,
@@ -393,15 +463,39 @@ export async function startLocalServer(opts: LocalServerOptions): Promise<LocalS
         ...(pick.heldRequests !== undefined && { held_requests: pick.heldRequests }),
         ...(pick.noTier && { because: pick.noTier.cause }),
         account: target.account,
-        model: target.model,
+        model: dispatch?.model ?? target.model,
         ...(end.code && { code: end.code }),
         status: end.status,
         outcome: end.outcome,
         ms: { decide, first_byte: end.firstByte, total: msSince(arrived) },
         tokens: end.tokens,
         signals: signalsOf(body.messages, body.tools),
+        ...(settings && { execution: profile(settings, end.evidence, end.outcome, elapsed()) }),
+        ...(prior.length && { priorAttempts: prior.slice() }),
       };
-      opts.record?.(record);
+    };
+    const finishAttempt = (end: Ended, record: RequestRecord) => {
+      if (!dispatch || !opts.task) return;
+      const { sequence, started, decisionMs } = dispatch;
+      dispatch = undefined;
+      const firstByte = end.firstByte === null ? null : Math.max(0, end.firstByte - Math.round(started - arrived));
+      const ms = { decide: decisionMs, first_byte: firstByte, total: msSince(started) };
+      opts.task.record(sequence, { ...record, ms }, tier, worker, openCodeKind, account.provider, history ? failedEdits : null, end.evidence?.observedModel, types?.typeCheck);
+    };
+    const finishIntermediate = (status: number) => {
+      const end: Ended = { status, outcome: 'upstream-error', firstByte: msSince(arrived), tokens: null };
+      const record = requestRecord(end);
+      finishAttempt(end, record);
+      prior.push({ status, target: tier, elapsedMs: elapsed(), execution: record.execution });
+    };
+    const finish = (end: Ended) => {
+      const record = requestRecord(end);
+      activity?.finish(record, tier);
+      const execution = record.execution;
+      learning?.completed(tier, record.outcome, execution && execution.visibility !== 'insufficient' && !prior.length
+        ? execution.conditions : null);
+      opts.record?.(record, tier);
+      finishAttempt(end, record);
       opts.trace?.({ record, tiers: config.tiers, request: body, received: { sse: received.sse, text: received.parts.join('') } });
     };
     const noAnswer = (outcome: Outcome) => ({ status: null, outcome, firstByte: null, tokens: null });
@@ -413,6 +507,8 @@ export async function startLocalServer(opts: LocalServerOptions): Promise<LocalS
 
     function send(attempt: Attempt, imagesLeftOut: boolean) {
       const ctx: RelayContext = {
+        capped: Boolean(opts.task?.quote),
+        elapsed,
         res,
         target,
         signal: abort.signal,
@@ -432,9 +528,27 @@ export async function startLocalServer(opts: LocalServerOptions): Promise<LocalS
     for (;;) {
       const imagesLeftOut = hasImages && Array.isArray(body.messages) && (await opts.targetReadsImages?.(target)) === false;
       const sentBody = imagesLeftOut ? { ...body, messages: withTaskImagesAsNotes(body.messages as unknown[]) } : body;
-      const attempt = await inPlainWords(account.provider === CHATGPT_PLAN.provider
-        ? await tryPlan(target, sentBody, abort.signal)
-        : await tryKeyAccount(target, imagesLeftOut ? JSON.stringify(sentBody) : raw, accept, abort.signal));
+      const isChatGptPlan = account.provider === CHATGPT_PLAN.provider;
+      const planSession: Session | undefined = isChatGptPlan ? (await opts.chatgpt?.()) ?? { kind: 'signed-out' } : undefined;
+      if (abort.signal.aborted) return finish(noAnswer('client-closed'));
+      const blocked = opts.blocked?.();
+      if (blocked) return refusePolicy('routing_blocked', blocked);
+      if (!sameRound()) return refuseRound();
+      const quote = opts.task?.quote?.(account.provider, target.model, endpoints[formatTarget(target)], sentBody);
+      if (opts.task && (!planSession || planSession.kind === 'signed-in')) {
+        const sequence = opts.task.admit(quote);
+        if (sequence === null) return refuseLimit();
+        dispatch = { sequence, started: performance.now(), decisionMs: firstDispatch ? decide : 0, model: quote?.rate.snapshot ?? target.model };
+        firstDispatch = false;
+      }
+      activity?.selected(tier, target.model, target.account);
+      settings = executionSettings(target, quote ? JSON.parse(quote.body) : sentBody, dispatch?.model);
+      providerStarted = performance.now();
+      const attempt = await inPlainWords(planSession
+        ? await tryPlan(target, sentBody, abort.signal, planSession, elapsed)
+        : await tryKeyAccount(target, imagesLeftOut ? JSON.stringify(sentBody) : raw, accept, abort.signal, {
+          requestId: id, workerId: worker, kind, shellExit: check,
+        }, quote?.body));
       if (abort.signal.aborted) {
         if (attempt.kind !== 'reply') await attempt.answer.body?.cancel().catch(() => {});
         return finish(noAnswer('client-closed'));
@@ -442,7 +556,7 @@ export async function startLocalServer(opts: LocalServerOptions): Promise<LocalS
       const refusedStatus = keyRefusalStatus(attempt);
       const otherTier: Tier = tier === 'standard' ? 'frontier' : 'standard';
       const other = config.tiers[otherTier];
-      if (refusedStatus !== null && (keyRefusedBy || other.account !== target.account)) {
+      if (!retryTier && !opts.connected && refusedStatus !== null && (keyRefusedBy || other.account !== target.account)) {
         if (attempt.kind !== 'reply') await attempt.answer.body?.cancel().catch(() => {});
         const refusal: KeyRefusal = { account: target.account, tier, status: refusedStatus };
         if (keyRefusedBy) {
@@ -452,6 +566,7 @@ export async function startLocalServer(opts: LocalServerOptions): Promise<LocalS
           const reply = JSON.stringify(errorBody('keys_refused', message));
           return send({ kind: 'reply', status: refusedStatus, body: reply, outcome: 'upstream-error', logStatus: refusedStatus, advice: message }, imagesLeftOut);
         }
+        finishIntermediate(refusedStatus);
         keyRefusedBy = refusal;
         tier = otherTier;
         target = other;
@@ -462,6 +577,7 @@ export async function startLocalServer(opts: LocalServerOptions): Promise<LocalS
       const ms = retried ? null : waitFor(attempt);
       if (ms === null) return send(attempt, imagesLeftOut);
       retried = true;
+      finishIntermediate(attempt.kind === 'reply' ? attempt.status : attempt.answer.status);
       if (attempt.kind !== 'reply') await attempt.answer.body?.cancel().catch(() => {});
       await (opts.wait ?? pause)(ms, abort.signal);
       if (abort.signal.aborted) return finish(noAnswer('client-closed'));

@@ -13,6 +13,7 @@ import {
   running,
   type KeyPress,
   type ModelTierRow,
+  type ModelPickerFocus,
   type SettingsFocus,
   type SettingsRow,
   type Shared,
@@ -22,6 +23,7 @@ import {
 } from './state.mts';
 
 type SettingsState = TabState<'settings'>;
+type PickerState = TabState<'settings' | 'agent'>;
 
 const at = (state: Shared, focus: SettingsFocus): Step => ({ state: { ...state, tab: 'settings', focus }, effect: NONE });
 const setting = (row: SettingsRow): SettingsFocus => ({ at: 'setting', row });
@@ -48,18 +50,23 @@ function providerNeedingConnection(state: Shared, row: ModelTierRow): Provider |
   return provider && !provider.state.ready ? provider : undefined;
 }
 
-function instantSaveTier(state: SettingsState, row: ModelTierRow, value: string): Step {
+function closePicker(state: PickerState, row: ModelTierRow): PickerState {
+  return state.tab === 'agent' ? { ...state, focus: { at: 'tier', row } } : { ...state, focus: setting(row) };
+}
+
+function instantSaveTier(state: PickerState, row: ModelTierRow, value: string): Step {
+  const closed = closePicker(state, row);
   if (state.data.saved.standard) {
     const argv = ['settings', `--${row}`, value];
-    return running({ ...state, focus: setting(row) }, argv, { type: 'run', argv });
+    return running(closed, argv, { type: 'run', argv });
   }
-  const pendingTiers = { ...state.pendingTiers, [row]: value };
+  const pendingTiers = { ...(state.tab === 'agent' ? state.data.routing : state.pendingTiers), [row]: value };
   const other: ModelTierRow = row === 'standard' ? 'frontier' : 'standard';
   if (pendingTiers.standard && pendingTiers.frontier) {
     const argv = ['settings', '--standard', pendingTiers.standard, '--frontier', pendingTiers.frontier];
-    return running({ ...state, pendingTiers, focus: setting(row) }, argv, { type: 'run', argv });
+    return running(closed.tab === 'agent' ? closed : { ...closed, pendingTiers }, argv, { type: 'run', argv });
   }
-  return { state: { ...state, pendingTiers, focus: setting(other), transientStatus: { text: `Pick ${TIER_NAME[other]} to save`, tone: 'warn' } }, effect: NONE };
+  return { state: { ...state, tab: 'settings', pendingTiers, focus: setting(other), transientStatus: { text: `Pick ${TIER_NAME[other]} to save`, tone: 'warn' } }, effect: NONE };
 }
 
 function cycleSensitivity(state: SettingsState): Step {
@@ -86,16 +93,15 @@ function toggleImproveAiModel(state: SettingsState): Step {
 }
 
 /** Enter on a tier: the model picker, or Providers when no provider is connected yet. */
-function openTierPicker(state: SettingsState, row: ModelTierRow): Step {
+export function openTierPicker(state: PickerState, row: ModelTierRow): Step {
   if (!modelPool(state).length && !state.data.providers.some((provider) => provider.state.ready)) {
     const own = providerNeedingConnection(state, row);
     return own ? triggerProviderAction(state, own.name, accountActions(own)[0]) : openAddProvider(state);
   }
-  const saved = rowValue(state, row) || null;
-  if (state.models.status === 'idle') {
-    return { state: { ...state, focus: { at: 'model-picker', row, option: saved, filter: '', column: 'models' }, models: { status: 'loading' } }, effect: { type: 'load-models' } };
-  }
-  return at(state, { at: 'model-picker', row, option: saved ?? tierOptions(state, row)[0]?.value ?? null, filter: '', column: 'models' });
+  const saved = pickerValue(state, row) || null;
+  const load = state.models.status === 'idle';
+  const focus: ModelPickerFocus = { at: 'model-picker', row, option: saved ?? tierOptions(state, row)[0]?.value ?? null, filter: '', column: 'models' };
+  return { state: { ...state, focus, models: load ? { status: 'loading' } : state.models }, effect: load ? { type: 'load-models' } : NONE };
 }
 
 function onSettingRow(state: SettingsState, row: SettingsRow, press: KeyPress): Step {
@@ -111,11 +117,13 @@ function onSettingRow(state: SettingsState, row: SettingsRow, press: KeyPress): 
   return isKey(press, 'enter') && isModelRow(row) ? openTierPicker(state, row) : { state, effect: NONE };
 }
 
-function onModelPicker(state: SettingsState, focus: Extract<SettingsFocus, { at: 'model-picker' }>, press: KeyPress): Step {
-  if (isKey(press, 'escape')) return at(state, setting(focus.row));
+export const pickerValue = (state: PickerState, row: ModelTierRow) => state.tab === 'agent' ? state.data.routing[row] : rowValue(state, row);
+
+export function onModelPicker(state: PickerState, focus: ModelPickerFocus, press: KeyPress): Step {
+  if (isKey(press, 'escape')) return { state: closePicker(state, focus.row), effect: NONE };
   const options = tierOptions(state, focus.row, focus.account);
-  const next = movePicker(focus, press, options, state.data.providers, rowValue(state, focus.row));
-  return next.target ? instantSaveTier(state, focus.row, next.target) : at(state, { ...focus, ...next.focus });
+  const next = movePicker(focus, press, options, state.data.providers, pickerValue(state, focus.row));
+  return next.target ? instantSaveTier(state, focus.row, next.target) : { state: { ...state, focus: { ...focus, ...next.focus } }, effect: NONE };
 }
 
 function onConsent(state: SettingsState, focus: Extract<SettingsFocus, { at: 'consent' }>, press: KeyPress): Step {
@@ -143,13 +151,13 @@ function onKey(state: SettingsState, focus: SettingsFocus, press: KeyPress): Ste
 }
 
 function settingHint(state: SettingsState, row: SettingsRow): string {
-  if (row === 'sensitivity') return '↑↓ move  ↵ cycle  ←→ tabs  esc agent  q quit';
-  if (row === 'log' || row === CHECKBOX_ROW) return '↑↓ move  space toggle  ←→ tabs  esc agent  q quit';
+  if (row === 'sensitivity') return '↑↓ move  ↵ cycle  ←→ tabs  esc home  q quit';
+  if (row === 'log' || row === CHECKBOX_ROW) return '↑↓ move  space toggle  ←→ tabs  esc home  q quit';
   if (!state.data.providers.some((provider) => provider.state.ready)) {
     const own = providerNeedingConnection(state, row);
-    return `↑↓ move  ↵ ${own ? `connect ${own.label}` : 'add provider'}  ←→ tabs  esc agent  q quit`;
+    return `↑↓ move  ↵ ${own ? `connect ${own.label}` : 'add provider'}  ←→ tabs  esc home  q quit`;
   }
-  return '↑↓ move  ↵ pick model  ←→ tabs  esc agent  q quit';
+  return '↑↓ move  ↵ pick model  ←→ tabs  esc home  q quit';
 }
 
 function hint(state: SettingsState, focus: SettingsFocus): string {

@@ -1,5 +1,5 @@
 import { describe, it, expect, afterEach } from 'vitest';
-import { writeFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { localConfigPath } from '../../src/local/config.mts';
 import type { Report } from '../../src/local/report.mts';
 import { readWorkspace, reportLines } from '../../src/workspace/data.mts';
@@ -22,10 +22,10 @@ import { INSTALLED, PLANS, SAVED_KEYS, opened, plansEnv, press, type Press } fro
 
 afterEach(cleanDirs);
 
-const ran = (effects: Effect[]) => effects.filter((e) => e.type === 'run' || e.type === 'run-with-input' || e.type === 'start-oauth' || e.type === 'hand-back');
-const providers = (...keys: Press[]): Press[] => ['tab', ...keys];
-const settings = (...keys: Press[]): Press[] => ['tab', 'tab', ...keys];
-const reportTab = (...keys: Press[]): Press[] => ['tab', 'tab', 'tab', 'down', ...keys];
+const ran = (effects: Effect[]) => effects.filter((e) => e.type === 'run' || e.type === 'run-with-input' || e.type === 'start-oauth');
+const providers = (...keys: Press[]): Press[] => ['tab', 'tab', ...keys];
+const settings = (...keys: Press[]): Press[] => ['shift-tab', ...keys];
+const reportTab = (...keys: Press[]): Press[] => ['tab', 'down', ...keys];
 
 const signedIn = (state: WorkspaceState): WorkspaceState => ({
   ...state,
@@ -33,7 +33,7 @@ const signedIn = (state: WorkspaceState): WorkspaceState => ({
 });
 
 describe('the workspace reducer: 3-layer navigation & leaving', () => {
-  it('Tab and Shift+Tab walk the 4 tabs cleanly, Esc returns to Agent and never exits, q quits', () => {
+  it('Tab and Shift+Tab walk all four tabs cleanly, Esc returns to Agent and never exits, q quits', () => {
     const env = plansEnv();
     const visited = [];
     let state = opened(env);
@@ -41,8 +41,9 @@ describe('the workspace reducer: 3-layer navigation & leaving', () => {
       state = step(state, { key: 'tab' }).state;
       visited.push(state.tab);
     }
-    expect(visited).toEqual(['providers', 'settings', 'report', 'agent']);
-    expect(press(opened(env), ['shift-tab']).state.tab).toBe('report');
+    expect(visited).toEqual(['report', 'providers', 'settings', 'agent']);
+    expect(press(opened(env), ['shift-tab']).state.tab).toBe('settings');
+    expect(press(opened(env), ['shift-tab', 'shift-tab']).state.tab).toBe('providers');
 
     expect(press(opened(env), ['escape']).effects).toEqual([]);
     expect(press(opened(env), ['tab', 'tab', 'escape']).state.tab).toBe('agent');
@@ -53,11 +54,11 @@ describe('the workspace reducer: 3-layer navigation & leaving', () => {
 
   it('cycles through tabs with arrows and returns from the range to tab navigation', () => {
     const start = opened(plansEnv());
-    expect(press(start, ['right']).state.tab).toBe('providers');
-    expect(press(start, ['right', 'right']).state.tab).toBe('settings');
-    expect(press(start, ['left']).state.tab).toBe('report');
+    expect(press(start, ['right']).state.tab).toBe('report');
+    expect(press(start, ['right', 'right']).state.tab).toBe('providers');
+    expect(press(start, ['left']).state.tab).toBe('settings');
     expect(press(start, ['right', 'right', 'right', 'right']).state.tab).toBe('agent');
-    expect(press(start, ['left', 'down', 'right', 'up', 'left']).state.tab).toBe('settings');
+    expect(press(start, ['right', 'down', 'right', 'up', 'left']).state.tab).toBe('agent');
   });
 
   it('Ctrl+C leaves with 130 from anywhere, even while a command runs', () => {
@@ -70,7 +71,7 @@ describe('the workspace reducer: 3-layer navigation & leaving', () => {
 
   it('? opens Help overlay at any tab root, and Esc closes it without quitting', () => {
     const state = opened(plansEnv());
-    const openedHelp = press(state, ['tab', { text: '?' }]);
+    const openedHelp = press(state, providers({ text: '?' }));
     expect(openedHelp.state.focus.at).toBe('help');
     expect(press(openedHelp.state, [{ text: 'q' }]).effects).toEqual([]);
     const closed = press(openedHelp.state, ['escape']);
@@ -96,22 +97,38 @@ describe('the workspace reducer: 3-layer navigation & leaving', () => {
   });
 });
 
+describe('the workspace reducer: routing controls', () => {
+  it('uses the same routing actions as the CLI', () => {
+    const data = readWorkspace(plansEnv(), INSTALLED);
+    const state = startState(data, { columns: 80, rows: 24 });
+    expect(step(state, { text: 'p' }).effect).toEqual({ type: 'run', argv: ['pause', '--table'] });
+    expect(step(state, { text: 'o' }).effect).toEqual({ type: 'run', argv: ['off', '--table'] });
+    const paused = withData(state, { ...data, live: { ...data.live, mode: 'paused', paused: true } });
+    expect(step(paused, { text: 'p' }).effect).toEqual({ type: 'run', argv: ['resume', '--table'] });
+    const off = withData(state, { ...data, live: { ...data.live, mode: 'off' } });
+    expect(step(off, { text: 'o' }).effect).toEqual({ type: 'run', argv: ['on', '--table'] });
+    expect(step(off, { text: 'p' }).effect).toEqual({ type: 'none' });
+    expect(hintText(off)).toContain('o on for all');
+    expect(step(off, { key: 'enter' }).effect).toEqual({ type: 'none' });
+  });
+});
+
 describe('the workspace reducer: Agent', () => {
-  it('Enter and 1-4 start installed startable agents, skipping uninstalled ones', () => {
-    const env = plansEnv();
-    expect(press(opened(env), ['enter']).effects).toEqual([{ type: 'start-agent', agent: 'pi' }]);
+  it('Enter and 1-4 review installed agents, skipping uninstalled ones', () => {
+    const env = plansEnv({ AI_GATEWAY_API_KEY: 'fixture-provider-key' });
+    expect(press(opened(env), ['enter']).effects).toEqual([{ type: 'review-connection', agent: 'pi' }]);
     expect(press(opened(env), ['down', 'enter']).effects).toEqual([]);
-    expect(press(opened(env), ['down', 'down', 'enter']).effects).toEqual([{ type: 'start-agent', agent: 'claude' }]);
-    expect(press(opened(env), [{ text: '3' }]).effects).toEqual([{ type: 'start-agent', agent: 'claude' }]);
+    expect(press(opened(env), ['down', 'down', 'enter']).effects).toEqual([{ type: 'review-connection', agent: 'claude' }]);
+    expect(press(opened(env), [{ text: '3' }]).effects).toEqual([{ type: 'review-connection', agent: 'claude' }]);
     expect(press(opened(env), [{ text: '2' }]).effects).toEqual([]);
   });
 
-  it('focuses the installed agent, and Enter starts it with no sign-in and no PHANTOM key saved', () => {
+  it('focuses the installed agent and sends Enter to the missing provider', () => {
     const state = startState(readWorkspace(plansEnv(), bin => bin === 'codex'), { columns: 80, rows: 24 });
     expect(state.focus).toEqual({ at: 'agent', agent: 'codex' });
     const started = press(state, ['enter']);
-    expect(started.effects).toEqual([{ type: 'start-agent', agent: 'codex' }]);
-    expect(started.state.focus).toEqual(state.focus);
+    expect(started.effects).toEqual([]);
+    expect(started.state).toMatchObject({ tab: 'providers', preferredAgent: 'codex', focus: { at: 'provider', account: 'gateway' } });
   });
 
   it('unconfigured Agent lands on Set up: Enter jumps to Providers when no account is ready, or Settings when one is', () => {
@@ -124,8 +141,8 @@ describe('the workspace reducer: Agent', () => {
     expect(setup.state).toMatchObject({ tab: 'providers', preferredAgent: 'claude' });
 
     const withKey = startState(readWorkspace(tenv({ NO_COLOR: '1', ANTHROPIC_API_KEY: 'planted-anthropic' }), INSTALLED), { columns: 120, rows: 40 });
-    expect(withKey.focus).toEqual({ at: 'set-up' });
-    expect(press(withKey, ['enter']).state.tab).toBe('settings');
+    expect(withKey.focus).toEqual({ at: 'agent', agent: 'pi' });
+    expect(press(withKey, ['enter']).effects).toEqual([{ type: 'review-connection', agent: 'pi' }]);
   });
 
   it('lists detected-only agents in data without including them in the 1-4 launch cursor', () => {
@@ -133,7 +150,51 @@ describe('the workspace reducer: Agent', () => {
     const state = startState(readWorkspace(env, (bin) => INSTALLED(bin) || bin === 'gemini'), { columns: 120, rows: 40 });
     expect(state.data.agents.map((agent) => agent.agent)).toEqual(['pi', 'opencode', 'claude', 'codex', 'gemini']);
     expect(press(state, [{ text: '5' }]).effects).toEqual([]);
-    expect(press(state, ['down', 'down', 'down', 'down', 'enter']).effects).toEqual([{ type: 'start-agent', agent: 'codex' }].filter(() => false));
+    expect(press(state, ['down', 'down', 'down', 'down']).state.focus).toEqual({ at: 'tier', row: 'standard' });
+  });
+
+  it('moves from Codex into both models and back without launching or saving on Escape', () => {
+    const state = startState(readWorkspace(bothConnected(), bin => bin === 'codex'), { columns: 60, rows: 16 });
+    const picker = press(state, ['down', 'down', 'down', 'enter']);
+    expect(picker.effects).toEqual([{ type: 'load-models' }]);
+    expect(picker.state).toMatchObject({ tab: 'agent', focus: { at: 'model-picker', row: 'frontier', option: state.data.routing.frontier } });
+    const back = press(withModels(picker.state, MODELS), [{ text: 'glm' }, 'escape']);
+    expect(back.effects).toEqual([]);
+    expect(back.state.focus).toEqual({ at: 'tier', row: 'frontier' });
+    expect(press(back.state, ['up', 'up']).state.focus).toEqual({ at: 'agent', agent: 'codex' });
+  });
+
+  it.each(['standard', 'frontier'] as const)('saves just the %s default and keeps Home focus', (row) => {
+    const state = withModels(opened(bothConnected()), MODELS);
+    const selected = press(state, ['down', 'down', 'down', 'down', ...(row === 'frontier' ? ['down' as const] : []), 'enter', { text: 'glm-5.3' }, 'enter']);
+    const argv = ['settings', '--' + row, 'zai:glm-5.3'];
+    expect(selected.effects).toEqual([{ type: 'run', argv }]);
+    const done = commandDone(selected.state, state.data, { argv, code: 0, output: '' });
+    expect(done).toMatchObject({ tab: 'agent', focus: { at: 'tier', row }, transientStatus: { tone: 'good' } });
+    expect(press(done, [{ text: '1' }]).effects).toEqual([{ type: 'review-connection', agent: 'pi' }]);
+  });
+
+  it('keeps the other recommendation when saving a first model from Home', () => {
+    const state = withModels(opened(tenv({ ANTHROPIC_API_KEY: 'fixture' })), {
+      status: 'ready',
+      options: [{ value: 'anthropic:claude-haiku-4-5', label: 'claude-haiku-4-5', hint: 'Anthropic' }],
+      problems: [],
+    });
+    expect(state.data.recommended).toBe(true);
+    const chosen = press(state, [{ text: 'm' }, 'down', 'enter', { text: 'haiku' }, 'enter']);
+    const argv = ['settings', '--standard', state.data.routing.standard, '--frontier', 'anthropic:claude-haiku-4-5'];
+    expect(chosen.effects).toEqual([{ type: 'run', argv }]);
+    expect(commandDone(chosen.state, state.data, { argv, code: 0, output: '' }).transientStatus?.text).toBe('✓ Saved both defaults');
+  });
+
+  it('respects an explicit file pin even when it matches the current default', () => {
+    const env = bothConnected();
+    mkdirSync(env.HOME + '/.agents');
+    writeFileSync(env.HOME + '/.agents/phantom.toml', 'standard = "zai:glm-5.4"');
+    const locked = press(opened(env), ['down', 'down', 'down', 'down', 'enter']);
+    expect(locked.effects).toEqual([]);
+    expect(locked.state.transientStatus?.text).toContain('~/.agents/phantom.toml');
+    expect(press(locked.state, ['down', 'enter']).effects).toEqual([{ type: 'load-models' }]);
   });
 });
 
