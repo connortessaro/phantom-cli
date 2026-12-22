@@ -679,7 +679,10 @@ describe('the workspace as the terminal and saved state change', () => {
     await w.type({ text: 'a' }, { text: 'chatgpt' }, 'enter');
     expect(w.frame()).toContain('ABCD-EFGH');
     finishSignIn(0);
-    await settle();
+    await vi.waitFor(() => {
+      expect(w.frame()).toContain('PROVIDERS');
+      expect(w.frame()).not.toContain('ABCD-EFGH');
+    });
     expect(w.frame()).not.toContain('Waiting for your browser approval');
     expect(w.ran).toEqual(Array.from({ length: 2 }, () => ({ argv: ['settings', 'chatgpt', 'login'] })));
   });
