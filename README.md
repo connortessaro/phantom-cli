@@ -173,7 +173,9 @@ phantom claude -- -p "explain this repo"
 
 - **Keys.** On a Mac, phantom saves keys, the PHANTOM key included, in the login Keychain. Elsewhere, or with `PHANTOM_KEYCHAIN=0`, phantom writes each to a file under `~/.config/phantom` that only you can read. No command prints a key.
 - **Request log.** `~/.config/phantom/local/requests.jsonl` records the role, tier, model, timing and reported usage for each request. PHANTOM assigns workers numbers within a run. The log excludes original worker IDs, prompts and answers. Use `phantom settings --log off` to disable logging.
-- **Improve AI model** is off by default. When you turn it on, phantom removes keys and common token patterns from each request's full prompt and answer on your computer, then sends them to PHANTOM on this computer's PHANTOM key, with each command's name, the CLI version and your system. PHANTOM keeps them for 90 days to improve its routing and models. PHANTOM also saves copies in `~/.config/phantom/local/traces/`. `phantom settings shared-traces delete` deletes what you shared, and `DO_NOT_TRACK=1` stops all sharing.
+- **Hosted routing** sends messages and tool results to PHANTOM to choose a tier, even when **Improve AI model** is off or `DO_NOT_TRACK=1` is set.
+- **Improve AI model** is off by default. When you turn it on, the next agent session saves full prompts and answers, including code and tool output, in `~/.config/phantom/local/traces/`. The CLI filters keys and common token patterns before uploading traces to PHANTOM. It also sends command names, the CLI version and your operating system. PHANTOM keeps shared traces for up to 90 days to improve routing and models.
+- **Turn off sharing** with `phantom settings --improve-ai-model off`. This stops new traces and uploads. Uploads in progress may finish. Run `phantom settings shared-traces delete` to delete all shared traces in your PHANTOM key's workspace. Existing local copies remain. Deleting shared traces leaves the setting unchanged.
 
 ## Environment variables
 
@@ -183,7 +185,7 @@ phantom claude -- -p "explain this repo"
 | `PHANTOM_KEYCHAIN` | `0` saves keys in files instead of the macOS Keychain |
 | `PHANTOM_BASE_URL` | PHANTOM's server, `https://` only (default `https://phantom.codes/v1`) |
 | `PHANTOM_CATALOG_URL` | Where the models.dev catalog comes from; `off` uses the saved or built-in copy |
-| `DO_NOT_TRACK` | Any value but empty or `0` stops all sharing |
+| `DO_NOT_TRACK` | Any value except empty or `0` blocks trace uploads and command telemetry. Hosted routing continues. With **Improve AI model** on, the CLI still saves local copies. |
 
 `phantom --help` lists them all.
 

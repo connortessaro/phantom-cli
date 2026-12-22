@@ -8,3 +8,5 @@ export const CLAIMS = {
     retentionDays: 90,
   },
 } as const;
+
+export const ROUTING_NOTICE = 'Hosted routing sends messages and tool results to PHANTOM even when Improve AI model is off.';

@@ -2,7 +2,7 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { readFileSync, rmSync } from 'node:fs';
 import { savedPhantomKey } from '../agents/phantom-key.mts';
-import { CLAIMS } from '../core/claims.mts';
+import { CLAIMS, ROUTING_NOTICE } from '../core/claims.mts';
 import { die } from '../core/errors.mts';
 import { out, type CommandInput } from '../core/helpers.mts';
 import { request } from '../core/request.mts';
@@ -66,27 +66,28 @@ const { retentionDays } = CLAIMS.improveAiModel;
 export function improveAiModelText(on: boolean, tracesFolder: string): string {
   if (!on) {
     return [
-      'Improve AI model off. phantom shares nothing more with PHANTOM, from now on, and the next phantom pi saves no prompts or answers.',
-      `What you already shared stays on PHANTOM's servers for up to ${retentionDays} days. Delete it now with phantom settings shared-traces delete.`,
-      `Traces saved on this computer stay in ${tracesFolder} until you delete them with rm -r ${tracesFolder}`,
+      'Improve AI model is off. The CLI stops saving and uploading new traces. Uploads already in progress may finish.',
+      ROUTING_NOTICE,
+      `PHANTOM keeps shared traces for up to ${retentionDays} days. Delete them with phantom settings shared-traces delete.`,
+      `Turning this off leaves existing local copies in ${tracesFolder}.`,
     ].join('\n');
   }
   return [
-    'Improve AI model on. From the next phantom pi, opencode, claude or codex, phantom shares with PHANTOM the full prompt and',
-    'the full answer of every request: your messages, your code and tool output, and the model\'s reply. Keys and common token',
-    'patterns are removed on this computer first. Each command you run also sends its name, this CLI\'s version and your system.',
-    `PHANTOM keeps what you share on its servers for ${retentionDays} days and uses it to improve PHANTOM's routing and models.`,
-    `A copy stays on this computer, in ${tracesFolder}.`,
-    'Turn it off with phantom settings --improve-ai-model off, and delete what you shared with phantom settings shared-traces delete.',
-    'DO_NOT_TRACK=1 stops all sharing, whatever this setting says.',
+    'Improve AI model is on. Starting with your next agent, the CLI saves the full prompt and answer for each request, including code and tool output.',
+    `The CLI filters keys and common token patterns before upload. PHANTOM keeps shared traces for up to ${retentionDays} days to improve routing and models.`,
+    'The CLI also sends command names, CLI version and operating system. DO_NOT_TRACK=1 blocks trace uploads and command telemetry.',
+    `The CLI still saves local copies in ${tracesFolder}.`,
+    ROUTING_NOTICE,
+    'Turn this off with phantom settings --improve-ai-model off. Delete shared traces with phantom settings shared-traces delete.',
   ].join('\n');
 }
 
 export function improveAiModelAsk(tracesFolder: string): string[] {
   return [
-    "PHANTOM would share the full prompt and answer of every request your agents make: your messages, code, tool output and the model's reply. Keys and common token patterns are removed on this computer first.",
-    `PHANTOM keeps it for ${retentionDays} days to improve its routing and models. Each command also sends its name, this CLI's version and your system. A copy stays in ${tracesFolder}.`,
-    'Turn it off any time in Settings or with phantom settings --improve-ai-model off. Delete what you shared with phantom settings shared-traces delete. DO_NOT_TRACK=1 stops all sharing.',
+    ROUTING_NOTICE,
+    `Share full prompts, code, tool output and replies to improve routing and models. PHANTOM keeps shared traces for up to ${retentionDays} days. The CLI filters keys and common token patterns before upload. It also sends command names, CLI version and operating system.`,
+    `DO_NOT_TRACK=1 blocks these uploads. The CLI still saves local copies in ${tracesFolder}.`,
+    'Turn this off in Settings. Delete shared traces with phantom settings shared-traces delete.',
   ];
 }
 
@@ -95,7 +96,7 @@ export async function sharedTracesCommand(input: CommandInput): Promise<number> 
   const words = argv.slice(2).filter((word) => !word.startsWith('-'));
   if (words.length !== 1 || words[0] !== 'delete') die('phantom settings shared-traces takes delete: phantom settings shared-traces delete.', 'config_usage');
   const phantomKey = savedPhantomKey(env);
-  if (!phantomKey) die('This computer has no PHANTOM key, so it has shared nothing to delete.', 'phantom_key_missing');
+  if (!phantomKey) die('Deleting shared traces requires the PHANTOM key used to upload them. This computer has no saved key.', 'phantom_key_missing');
   const consent = readSharingConsent(env);
   if (consent && improveAiModelSaved(env)) recordSharingStarted(env, new Date(), consent.optInId);
   const answer = await request<{ deleted_trace_count?: unknown }>('DELETE', IMPROVE_AI_MODEL_TRACES_PATH, phantomKey, undefined, env.PHANTOM_BASE_URL);
@@ -103,8 +104,9 @@ export async function sharedTracesCommand(input: CommandInput): Promise<number> 
   if (typeof deletedTraceCount !== 'number') die('PHANTOM answered the delete in an unexpected format, so phantom cannot say what it deleted. Try again in a minute.', 'unexpected_answer');
   const stillOn = improveAiModelSaved(env);
   const lines = [
-    `Deleted ${deletedTraceCount} shared ${deletedTraceCount === 1 ? 'trace' : 'traces'} from PHANTOM's servers.`,
-    ...(stillOn ? ['Improve AI model is still on, so the next requests are shared again. Turn it off with phantom settings --improve-ai-model off.'] : []),
+    `Deleted ${deletedTraceCount} shared ${deletedTraceCount === 1 ? 'trace' : 'traces'} from this PHANTOM key's workspace.`,
+    'Deleting shared traces leaves existing local copies in place.',
+    ...(stillOn ? ['Improve AI model is still on. To prevent future uploads, run phantom settings --improve-ai-model off.'] : []),
   ];
   out({ deleted_trace_count: deletedTraceCount, improve_ai_model: stillOn }, input.table, () => lines.join('\n'), io.stdout);
   return 0;

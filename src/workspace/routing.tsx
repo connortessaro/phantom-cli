@@ -34,11 +34,12 @@ export const ROW_HELP: Record<Exclude<SettingsRow, 'sensitivity'>, string> = {
   standard: 'Standard: choose a low-cost model for everyday work.',
   frontier: 'Frontier: choose a stronger model for hard steps and retries.',
   log: 'Local request log: save per-request stats on this computer for Sessions (space to toggle).',
-  'improve-ai-model': "Improve AI model: share prompts and answers, with keys and token patterns removed, to improve PHANTOM's routing and models.",
+  'improve-ai-model': 'Save local copies and share prompts and replies to improve PHANTOM. Routing works either way.',
 };
 
 function rowHelp(state: Shared, row: SettingsRow): string {
   if (row === 'sensitivity') return SENSITIVITY_HELP[rowValue(state, row) as Sensitivity];
+  if (row === CHECKBOX_ROW && state.data.doNotTrack) return 'DO_NOT_TRACK blocks uploads here. This option saves local copies. Other sessions may upload.';
   return ROW_HELP[row];
 }
 

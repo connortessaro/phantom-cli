@@ -66,7 +66,7 @@ export async function configFromFlags(input: CommandInput): Promise<number> {
     ...(flags['sensitivity'] !== undefined ? [`Sensitivity: ${config.sensitivity}, from the next phantom pi (one already running keeps its setting).`] : []),
     ...(flags['log'] !== undefined ? [`Request log: ${config.log ? 'on' : 'off'}.`] : []),
     ...(sharingFlagGiven ? ['', improveAiModelText(config.improveAiModel, folder)] : []),
-    ...(sharingFlagGiven && config.improveAiModel && doNotTrack(env) ? ['DO_NOT_TRACK is set in this shell, so nothing is shared while it is.'] : []),
+    ...(sharingFlagGiven && config.improveAiModel && doNotTrack(env) ? ['DO_NOT_TRACK is active in this shell.'] : []),
   ];
   out({ file: written, tiers: config.tiers, sensitivity: config.sensitivity, log: config.log, improve_ai_model: config.improveAiModel, traces_folder: folder }, input.table, () => lines.join('\n'), io.stdout);
   return 0;

@@ -6,6 +6,7 @@ import { loadCatalog, refreshCatalog, refreshCatalogInBackground, type Catalog }
 import { currentSession, readSession } from '../chatgpt/session.mts';
 import { chatgptCommand } from '../chatgpt/command.mts';
 import { CliError, die } from '../core/errors.mts';
+import { ROUTING_NOTICE } from '../core/claims.mts';
 import { apiBase } from '../core/request.mts';
 import { out, type CommandInput } from '../core/helpers.mts';
 import type { Env } from '../core/state.mts';
@@ -52,7 +53,7 @@ export async function reportCommand(input: CommandInput): Promise<number> {
   if (log.unreadable) input.io.stderr(`${log.unreadable} ${log.unreadable === 1 ? 'line' : 'lines'} of the request log could not be read, so the report leaves ${log.unreadable === 1 ? 'it' : 'them'} out.\n`);
   const report = summarize(log.records, since === undefined ? null : parseSince(since, new Date()));
   const improveAiModel = { on: improveAiModelOn(input.env), traces_folder: tracesFolder(input.env), ...tracesSize(input.env) };
-  out({ ...report, improve_ai_model: improveAiModel }, input.table, () => `${reportText(report)}\n${improveAiModelReportText(improveAiModel)}`, input.io.stdout);
+  out({ ...report, improve_ai_model: improveAiModel }, input.table, () => `${reportText(report)}\n${improveAiModelReportText(improveAiModel, doNotTrack(input.env))}`, input.io.stdout);
   return 0;
 }
 
@@ -85,11 +86,12 @@ export async function replayCommand(input: CommandInput): Promise<number> {
   return 0;
 }
 
-function improveAiModelReportText(t: { on: boolean | null; traces_folder: string; files: number; bytes: number }): string {
+function improveAiModelReportText(t: { on: boolean | null; traces_folder: string; files: number; bytes: number }, uploadsBlocked: boolean): string {
   const size = t.bytes < 1024 ? `${t.bytes} bytes` : t.bytes < 1024 ** 2 ? `${Math.round(t.bytes / 1024)} KB` : `${(t.bytes / 1024 ** 2).toFixed(1)} MB`;
-  const saved = t.files ? `${t.files} trace file${t.files === 1 ? '' : 's'}, ${size} in ${t.traces_folder}` : 'no traces saved';
-  const on = t.on === null ? "unknown, since local.json can't be read (phantom settings show says why)" : t.on ? 'on' : 'off';
-  return `Improve AI model (shares full prompts and answers): ${on}; ${saved}.`;
+  const saved = t.files ? `${t.files} trace file${t.files === 1 ? '' : 's'}, ${size} in ${t.traces_folder}` : 'no trace files';
+  const status = t.on === null ? 'Improve AI model status is unknown. Run phantom settings show to check local.json.'
+    : improveAiModelStatusText({ on: t.on, traces_folder: t.traces_folder, do_not_track: uploadsBlocked });
+  return `${status}\nLocal storage contains ${saved}.`;
 }
 
 type Status = ReturnType<typeof statusOf>;
@@ -127,6 +129,7 @@ function statusText(s: Status): string {
     phantomKeyText(s.phantom_key),
     `Sensitivity: ${s.sensitivity}`,
     improveAiModelStatusText(s.improve_ai_model),
+    ROUTING_NOTICE,
   ].join('\n');
 }
 
@@ -136,9 +139,11 @@ function phantomKeyText(key: Status['phantom_key']): string {
 }
 
 function improveAiModelStatusText(sharing: Status['improve_ai_model']): string {
-  if (!sharing.on) return 'Improve AI model: off (nothing is shared, and no prompts or answers are saved)';
-  if (sharing.do_not_track) return `Improve AI model: on, but DO_NOT_TRACK is set, so nothing is shared. Traces are saved in ${sharing.traces_folder}`;
-  return `Improve AI model: on, sharing each request's prompt and answer (keys and common token patterns removed) and each command's name with PHANTOM. Traces are saved in ${sharing.traces_folder}`;
+  if (!sharing.on) return 'Improve AI model is off. The CLI skips trace recording and uploads.';
+  const uploads = sharing.do_not_track
+    ? 'DO_NOT_TRACK blocks trace uploads and command telemetry.'
+    : 'The CLI filters keys and common token patterns from prompts and replies before upload. It also sends command names, CLI version and operating system.';
+  return `Improve AI model is on. ${uploads} The CLI saves local copies in ${sharing.traces_folder}.`;
 }
 
 async function modelsCommand(input: CommandInput): Promise<number> {
@@ -292,7 +297,7 @@ export async function startRouter(opts: {
 function sharingUploader(env: Env, config: LocalConfig, opts: { phantomKey: PhantomKeySource; accountKeys: Record<string, string>; relayToken: string; notify: (line: string) => void; warn: (line: string) => void }): TraceUploader | null {
   if (!config.improveAiModel) return null;
   if (doNotTrack(env)) {
-    opts.notify('DO_NOT_TRACK is set, so Improve AI model shares nothing this run. Traces are still saved on this computer.');
+    opts.notify(`DO_NOT_TRACK blocks trace uploads and command telemetry. The CLI still saves local traces. ${ROUTING_NOTICE}`);
     return null;
   }
   return traceUploader({

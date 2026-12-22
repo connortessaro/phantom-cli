@@ -175,13 +175,16 @@ export const COMMANDS: readonly CommandDefinition[] = [
                                     patterns removed on this computer, and
                                     each command's name, this CLI's version and
                                     your system with PHANTOM, which keeps
-                                    them for ${retentionDays} days to improve its routing and
-                                    models (${defaultSetting} by default). Traces are also
-                                    saved in local/traces beside local.json.
-                                    DO_NOT_TRACK=1 stops all sharing whatever
-                                    this says
-  settings shared-traces delete     delete everything this computer shared with
-                                    Improve AI model from PHANTOM's servers
+                                    shared traces for up to ${retentionDays} days to improve
+                                    routing and models (${defaultSetting} by default).
+                                    DO_NOT_TRACK=1 blocks trace uploads and
+                                    command telemetry. With this setting on,
+                                    local copies still go to local/traces.
+                                    Hosted routing sends messages and tool
+                                    results to PHANTOM even with sharing off.
+  settings shared-traces delete     delete all shared traces in this PHANTOM
+                                    key's workspace. Local copies and your
+                                    sharing setting stay unchanged
   settings show                     the tiers, where each key comes from and
                                     whether it is found (never the key), the
                                     ChatGPT sign-in and the PHANTOM key

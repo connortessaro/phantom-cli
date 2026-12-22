@@ -53,6 +53,12 @@ describe('the code keeps each claim', () => {
 });
 
 describe('every surface says what the claims say', () => {
+  it('does not imply that disabling improvement sharing also turns off hosted routing', () => {
+    for (const surface of [...SOURCE_SURFACES, fileSurface('README.md')]) {
+      expect(normalized(surface.text), surface.label).not.toMatch(/nothing is shared|shares nothing|stops all sharing/);
+    }
+  });
+
   it('takes how long PHANTOM keeps shared data from CLAIMS instead of typing it by hand in src/', () => {
     expect(SOURCE_SURFACES.flatMap(retentionStatements)).toEqual([]);
   });

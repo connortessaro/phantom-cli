@@ -11,6 +11,7 @@ import { redactSecrets, REDACTED } from '../../src/local/redact.mts';
 import {
   doNotTrack,
   forgetSharingStarted,
+  improveAiModelAsk,
   improveAiModelSaved,
   improveAiModelText,
   readSharingConsent,
@@ -173,13 +174,53 @@ describe('doNotTrack, Improve AI model saved, and the sharing moment', () => {
     }
     expect(on).not.toMatch(/zdr/i);
     const off = improveAiModelText(false, '/tmp/traces');
-    expect(off).toContain('shares nothing');
+    expect(off).toContain('stops saving and uploading new traces');
     expect(off).toContain(kept);
     expect(off).toContain('/tmp/traces');
+  });
+
+  it('distinguishes hosted routing from saving traces and optional uploads on each consent surface', async () => {
+    const env = tenv({ DO_NOT_TRACK: '1' });
+    const fetch = stubFetch(() => json({}));
+    const answers = [];
+    for (const words of [['--help'], ['settings', '--help'], ['settings', '--improve-ai-model', 'on', '--table'],
+      ['settings', 'show', '--table'], ['settings', '--improve-ai-model', 'off', '--table'], ['settings', 'show', '--table']]) {
+      const result = await cli(words, env);
+      expect(result.code, result.err).toBe(0);
+      answers.push(result.out);
+    }
+    expect(calls(fetch)).toEqual([]);
+    const dialog = improveAiModelAsk('/tmp/traces').join(' ');
+    for (const text of [...answers, dialog]) {
+      expect(text.replace(/\s+/g, ' ')).toMatch(/routing.*messages and tool results/i);
+      expect(text).not.toMatch(/nothing is shared|shares nothing|stops all sharing/i);
+    }
+    for (const text of [answers[2], answers[3], dialog]) {
+      expect(text).toContain('DO_NOT_TRACK');
+      expect(text).toMatch(/local cop|saved locally|local traces/i);
+    }
+    expect(dialog).toContain('phantom settings shared-traces delete');
   });
 });
 
 describe('phantom settings shared-traces delete', () => {
+  it('shows the active upload block in Report and keeps deletion separate from future uploads and local copies', async () => {
+    const env = tenv({ DO_NOT_TRACK: '1' });
+    writeLocalConfig(env, { ...STARTER, improveAiModel: true });
+    saveMadeKey(env, 'sk-phantom-planted-improve-ai-model');
+    const mock = stubFetch(() => json({ deleted_trace_count: 1 }));
+    const report = await cli(['report', '--table'], env);
+    const deletion = await cli(['settings', 'shared-traces', 'delete', '--table'], env);
+    expect(report.code, report.err).toBe(0);
+    expect(report.out).toContain('DO_NOT_TRACK');
+    expect(deletion.code, deletion.err).toBe(0);
+    expect(deletion.out).toContain('existing local copies');
+    expect(deletion.out).toContain("PHANTOM key's workspace");
+    expect(deletion.out).toContain('still on');
+    expect(deletion.out).not.toContain('the next requests are shared');
+    expect(calls(mock).map(c => c.method)).toEqual(['DELETE']);
+  });
+
   it('deletes with the PHANTOM key and prints how many traces it deleted', async () => {
     const env = tenv();
     saveMadeKey(env, 'sk-phantom-planted-improve-ai-model');
@@ -195,7 +236,7 @@ describe('phantom settings shared-traces delete', () => {
   it('refuses without a PHANTOM key, and makes none, or with an argument it does not know', async () => {
     const mock = stubFetch(() => json({ deleted_trace_count: 0 }));
     const withoutKey = await cli(['settings', 'shared-traces', 'delete'], tenv());
-    expect(withoutKey.error()).toMatchObject({ code: 'phantom_key_missing', message: 'This computer has no PHANTOM key, so it has shared nothing to delete.' });
+    expect(withoutKey.error()).toMatchObject({ code: 'phantom_key_missing', message: 'Deleting shared traces requires the PHANTOM key used to upload them. This computer has no saved key.' });
     expect(mock).not.toHaveBeenCalled();
     const env = tenv();
     saveMadeKey(env, 'sk-phantom-planted');
